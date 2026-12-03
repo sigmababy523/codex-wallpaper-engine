@@ -241,10 +241,10 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="ComposerLayoutBody"] {
   background-image: linear-gradient(180deg, rgba(255, 255, 255, .10), rgba(255, 255, 255, .02) 40%, rgba(0, 0, 0, .16)) !important;
   backdrop-filter: blur(${cBlur}px) saturate(150%) !important;
   -webkit-backdrop-filter: blur(${cBlur}px) saturate(150%) !important;
-  /* 圆角交给 radiusCss 统一管：这条规则的选择器是 4 个 .cwpe-glass，特异性高于
-     html.cwpe-radius×3，之前这里写死 16px，等于把「输入框圆角」滑杆按死 —— 用户拖到 30
-     看到的还是 16px，就是「圆角失效」。只保留形状相关以外的视觉。 */
-  border-radius: inherit !important;
+  /* 圆角这一条不要写：这条规则的选择器是 4 个 .cwpe-glass，特异性高于
+     html.cwpe-radius×3，写死数值就把「输入框圆角」滑杆按住不动（历史 bug）；
+     写成 inherit 更糟 —— 它的父级是个 0px 的定位层，内层直接被抹成直角。
+     圆角现在由 radiusCss + enforceRadius() 的 inline !important 独家负责。 */
   /* 边缘反光：顶边一道亮线、左右两条弱光、底边留一点回光。
    外投影故意做小：36px/40% 那档在「新对话 → 对话」的布局动画里会被裁切成一条硬边，
    看起来就是输入框周围闪一下黑框。现在最大只到 18px/28%。 */
