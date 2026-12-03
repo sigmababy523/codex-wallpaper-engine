@@ -5,8 +5,9 @@
  * 改一处漏两处（回环豁免的 bug 就是这么来的）。现在只有这一份实现。
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, lstatSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const PS_EXE = process.env.SystemRoot
   ? `${process.env.SystemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
@@ -64,6 +65,63 @@ export function findCodexExe() {
   }
   const fallback = ps("Get-ChildItem 'C:\\Program Files\\WindowsApps' -Directory -Filter 'OpenAI.Codex_*' -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty FullName");
   return fallback ? `${fallback}\\app\\ChatGPT.exe` : '';
+}
+
+/**
+ * Codex 的「应用执行别名」（App Execution Alias）—— 启动它才带着包身份。
+ *
+ * 为什么要用它而不是直接跑 WindowsApps 里的 ChatGPT.exe：
+ *   直接跑 exe 会绕开 AppX 激活，进程没有包身份。之后用户点原来的图标时，系统把那个
+ *   无身份的进程当成「应用实例」，它注册的 host 通道对不上，就弹
+ *   `Connection for host ID local not found`；而且单实例互斥认不到，点几次就多开几个实例。
+ *   走别名 = 和点图标同一套注册流程，单实例、host、IPC 全对得上。
+ */
+export function findCodexAlias() {
+  const root = join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps');
+  // 注意：AppX 别名是重解析点，fs.existsSync 会去解析目标然后返回 false，
+  // 只能用 lstat 判断它存在。
+  const exists = (p) => { try { lstatSync(p); return true; } catch { return false; } };
+  const direct = join(root, 'chatgpt-desktop.exe');
+  if (exists(direct)) return direct;
+  // 别名可能改名：在包别名目录里找任意 .exe
+  const out = ps(`Get-ChildItem '${root}\\OpenAI.Codex_*' -Filter *.exe -File -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName`);
+  return out && exists(out) ? out : '';
+}
+
+/** 启动 Codex 时优先用它：别名 → 直接 exe（老版本没有别名时兜底）。 */
+export function findCodexLauncher() {
+  return findCodexAlias() || findCodexExe();
+}
+
+/** Codex 的 AUMID（包族名!AppId）—— AppX 激活接口要的就是它。 */
+export function codexAumid() {
+  const pfn = ps('(Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1).PackageFamilyName');
+  return pfn ? `${pfn}!App` : '';
+}
+
+/**
+ * 用 AppX 激活接口启动 Codex，并把参数原样带进命令行。
+ *
+ * 为什么不 spawn exe：绕过 AppX 激活的进程没有包身份，用户点原来的图标时系统会
+ * 另起一个实例，还会弹 `Connection for host ID local not found`；多点是多开。
+ * ActivateApplication 走的是和点图标同一条注册路径，所以「带调试端口」和「是本体实例」
+ * 同时成立。
+ *
+ * @returns {{ ok: boolean, detail: string }}
+ */
+export function activateCodex(extraArgs = '') {
+  const script = join(dirname(fileURLToPath(import.meta.url)), 'activate-appx.ps1');
+  const aumid = codexAumid();
+  if (!aumid) return { ok: false, detail: 'no-aumid' };
+  try {
+    const out = execFileSync(PS_EXE, [
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script,
+      '-Aumid', aumid, '-Arguments', extraArgs,
+    ], { encoding: 'utf8', windowsHide: true, timeout: 30000 }).trim();
+    return { ok: out.startsWith('OK'), detail: out };
+  } catch (err) {
+    return { ok: false, detail: String((err && err.message) || err) };
+  }
 }
 
 /** Codex 主进程（排除 --type= 的渲染/GPU 子进程）：{ pid, age } 或 null。 */
