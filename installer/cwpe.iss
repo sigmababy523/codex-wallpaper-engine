@@ -35,6 +35,7 @@ WizardImageFile=wizard.bmp
 WizardSmallImageFile=wizard-small.bmp
 WizardImageStretch=yes
 UninstallDisplayName={#AppName}
+Uninstallable=yes
 UninstallDisplayIcon={app}\server\setup\启动Codex.vbs
 CloseApplications=yes
 RestartApplications=no
@@ -59,9 +60,12 @@ Name: "{app}\cache"; Permissions: users-modify
 [Icons]
 Name: "{group}\Codex（带壁纸）"; Filename: "{app}\server\setup\启动Codex.vbs"; WorkingDir: "{app}"
 Name: "{group}\卸载 {#AppName}"; Filename: "{uninstallexe}"
+Name: "{app}\卸载 {#AppName}"; Filename: "{uninstallexe}"; WorkingDir: "{app}"
 Name: "{autodesktop}\Codex（带壁纸）"; Filename: "{app}\server\setup\启动Codex.vbs"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [UninstallDelete]
+Type: files; Name: "{app}\*.lnk"
+Type: files; Name: "{app}\*.log"
 Type: filesandordirs; Name: "{app}\runtime"
 Type: files; Name: "{app}\install.log"
 
@@ -76,7 +80,8 @@ end;
 
 function KeepDataOnUninstall(): Boolean;
 begin
-  Result := WizardSilent() or
+  // 卸载阶段没有 WizardForm，WizardSilent() 会抛 'Cannot call WizardSilent during Uninstall'，必须用 UninstallSilent()
+  Result := UninstallSilent() or
     (MsgBox('要保留外观设置和缓存吗？' + #13#10 + #13#10 +
             '选「否」会一起删掉 data\ 和 cache\；选「是」下次装回来还是原来的样子。',
             mbConfirmation, MB_YESNO) = IDYES);
