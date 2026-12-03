@@ -20,7 +20,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { codexMain, findCodexExe, isElevated, killCodex, portOpen, waitPort } from './lib/win.mjs';
+import { activateCodex, codexMain, findCodexAlias, findCodexLauncher, isElevated, killCodex, portOpen, waitPort } from './lib/win.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const FORCE = process.argv.includes('--force');
@@ -36,13 +36,15 @@ const ARGS = [
   '--do-not-de-elevate',
 ];
 
-/** 提权时走 explorer + VBS 降权启动：explorer 在普通用户会话里，Codex 自然是中等完整性。 */
+/** 提权时走 explorer + VBS 降权启动：explorer 在普通用户会话里，Codex 自然是中等完整性。
+ *  窗口样式必须是 1（显示）：0 是 SW_HIDE，会把 Codex 主窗口一起藏掉，
+ *  用户看到"点了没反应"，再点一次就多开一个实例。 */
 function launchViaExplorer(exe) {
   const vbs = join(ROOT, 'data', 'launch-codex-tmp.vbs');
   const quote = (s) => '"' + String(s).replace(/"/g, '""') + '"';
   const body = [
     'Set sh = CreateObject("WScript.Shell")',
-    `sh.Run ${quote(quote(exe) + ' ' + ARGS.join(' '))}, 0, False`,
+    `sh.Run ${quote(quote(exe) + ' ' + ARGS.join(' '))}, 1, False`,
     '',
   ].join('\r\n');
   writeFileSync(vbs, '\ufeff' + body, 'utf16le');
@@ -50,13 +52,14 @@ function launchViaExplorer(exe) {
   return vbs;
 }
 
-const exe = findCodexExe();
+const exe = findCodexLauncher();
+const viaAlias = !!findCodexAlias();
 const cdp = await portOpen(PORT);
 const main = codexMain();
 const elevated = isElevated();
 
 if (CHECK) {
-  console.log(JSON.stringify({ exe, cdp, pid: main && main.pid, elevated }));
+  console.log(JSON.stringify({ exe, viaAlias, cdp, pid: main && main.pid, elevated }));
   process.exit(cdp ? 0 : 2);
 }
 
@@ -78,18 +81,24 @@ if (main) {
   await new Promise((r) => setTimeout(r, 1500));
 }
 
-console.log('启动：' + exe);
+// 首选：AppX 激活接口（等同点图标，参数照样带上）。这条路径下 Codex 是「本体实例」，
+// 之后用户点原来的图标只会把窗口叫到前面，不会另起一个，也不会弹 host 连接错误。
+const act = activateCodex(ARGS.join(' '));
+console.log('激活：' + act.detail);
 let vbs = '';
-try {
-  if (elevated) {
-    console.log('（当前是管理员身份 —— 走 explorer 降权启动，避免 Codex 连不上自己的 host 服务）');
-    vbs = launchViaExplorer(exe);
-  } else {
-    spawn(exe, ARGS, { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+if (!act.ok) {
+  console.log('AppX 激活没有成功，回退直接启动：' + exe);
+  try {
+    if (elevated) {
+      console.log('（当前是管理员身份 —— 走 explorer 降权启动，避免 Codex 连不上自己的 host 服务）');
+      vbs = launchViaExplorer(exe);
+    } else {
+      spawn(exe, ARGS, { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+    }
+  } catch (err) {
+    console.log('启动失败：' + (err && err.message || err));
+    process.exit(1);
   }
-} catch (err) {
-  console.log('启动失败：' + (err && err.message || err));
-  process.exit(1);
 }
 
 const ok = await waitPort(PORT, 20);
