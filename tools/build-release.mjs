@@ -140,26 +140,35 @@ function dirSize(p) {
   return total;
 }
 const mb = (n) => (n / 1024 / 1024).toFixed(1) + ' MB';
-console.log(`[build] 解压后 ${mb(dirSize(OUT))}`);
-
-execFileSync('powershell.exe', ['-NoProfile', '-Command',
-  `Compress-Archive -Path '${OUT}\\*' -DestinationPath '${ZIP}' -CompressionLevel Optimal -Force`,
-], { windowsHide: true, timeout: 600000 });
-console.log(`[build] zip: ${ZIP} (${mb(statSync(ZIP).size)})`);
-console.log('[build] 上传这个 zip 到 GitHub Release，正文用 README.md 的「安装」一节。');
 
 // ── 安装包（Inno Setup）────────────────────────────────────────────────────
-// 用户实际下载的是这个 exe；zip 只是它的载荷，也留作便携版。
+// 先编译 setup.exe：它的 [Files] 指向 OUT（纯便携载荷），所以必须在往 OUT 里塞 setup 之前跑。
 const ISCC_CANDIDATES = [
   join(process.env.LOCALAPPDATA || '', 'Programs', 'Inno Setup 6', 'ISCC.exe'),
   'C:\\Program Files (x86)\\Inno Setup 6\\ISCC.exe',
   'C:\\Program Files\\Inno Setup 6\\ISCC.exe',
 ];
 const iscc = ISCC_CANDIDATES.find((p) => existsSync(p));
+const setupExe = join(OUT_BASE, `cwpe-${VERSION}-setup.exe`);
+let haveSetup = false;
 if (iscc) {
+  rmSync(setupExe, { force: true });
   execFileSync(iscc, [join(ROOT, 'installer', 'cwpe.iss')], { stdio: 'inherit', windowsHide: true, timeout: 600000 });
-  const setupExe = join(OUT_BASE, `cwpe-${VERSION}-setup.exe`);
-  if (existsSync(setupExe)) console.log(`[build] setup: ${setupExe} (${mb(statSync(setupExe).size)})`);
+  haveSetup = existsSync(setupExe);
+  if (haveSetup) console.log(`[build] setup: ${setupExe} (${mb(statSync(setupExe).size)})`);
 } else {
   console.log('[build] 没找到 Inno Setup（ISCC.exe），跳过安装包。装一个：winget install JRSoftware.InnoSetup');
 }
+
+// ── zip：便携版 + 内含安装包 ───────────────────────────────────────────────
+// 用户拿到 zip 也想要 setup.exe，所以这里把它复制进载荷再压缩，压完再删掉副本
+// （OUT 保持"纯载荷"的语义，下次编译安装包时不会把 setup 自己装进 {app}）。
+const setupInOut = join(OUT, `cwpe-${VERSION}-setup.exe`);
+if (haveSetup) cpSync(setupExe, setupInOut);
+console.log(`[build] 解压后 ${mb(dirSize(OUT))}`);
+execFileSync('powershell.exe', ['-NoProfile', '-Command',
+  `Compress-Archive -Path '${OUT}\\*' -DestinationPath '${ZIP}' -CompressionLevel Optimal -Force`,
+], { windowsHide: true, timeout: 600000 });
+if (haveSetup) rmSync(setupInOut, { force: true });
+console.log(`[build] zip: ${ZIP} (${mb(statSync(ZIP).size)})`);
+console.log('[build] zip 里同时含便携版与 setup.exe；Release 附件两个都传。');
