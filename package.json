@@ -1,0 +1,25 @@
+{
+  "name": "codexpp-wallpaper-engine",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Codex++ 壁纸引擎：给 Codex 桌面端加上可调的壁纸 / 毛玻璃 / 圆角，壁纸库来自你自己的 Steam Wallpaper Engine",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "start": "node server/standalone.mjs",
+    "build": "node tools/build-release.mjs"
+  },
+  "dependencies": {
+    "dsh-plugin-wallpaper-engine": "1.4.2",
+    "dsh-plugin-wallpaper-engine-about-notice": "1.4.2",
+    "dsh-plugin-wallpaper-engine-mascot-avatar": "1.4.2",
+    "dsh-plugin-wallpaper-engine-media-bridge": "1.4.2",
+    "dsh-plugin-wallpaper-engine-fonts": "1.4.2",
+    "dsh-plugin-wallpaper-engine-glass": "1.4.2",
+    "dsh-plugin-wallpaper-engine-fx": "1.4.2",
+    "dsh-plugin-wallpaper-engine-parallax": "1.4.2"
+  }
+}

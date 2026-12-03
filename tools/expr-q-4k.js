@@ -1,0 +1,1 @@
+﻿(async () => { document.querySelector('#cwpe-fps [data-fps="15"]').click(); await new Promise(r=>setTimeout(r,300)); document.querySelector('#cwpe-fps [data-quality="0"]').click(); await new Promise(r=>setTimeout(r,2500)); const v=document.querySelector('#cwpe-layer video'); return JSON.stringify({q:'4k', w:v?v.videoWidth:0}); })()

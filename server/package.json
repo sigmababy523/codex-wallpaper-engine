@@ -1,0 +1,23 @@
+{
+  "name": "codexpp-wallpaper-engine-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Standalone localhost host for the DSH Wallpaper Engine plugin, serving wallpapers to the Codex++ extension.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "start": "node standalone.mjs"
+  },
+  "dependencies": {
+    "dsh-plugin-wallpaper-engine": "1.4.2",
+    "dsh-plugin-wallpaper-engine-about-notice": "1.4.2",
+    "dsh-plugin-wallpaper-engine-mascot-avatar": "1.4.2",
+    "dsh-plugin-wallpaper-engine-media-bridge": "1.4.2",
+    "dsh-plugin-wallpaper-engine-fonts": "1.4.2",
+    "dsh-plugin-wallpaper-engine-glass": "1.4.2",
+    "dsh-plugin-wallpaper-engine-fx": "1.4.2",
+    "dsh-plugin-wallpaper-engine-parallax": "1.4.2"
+  }
+}

@@ -1,0 +1,81 @@
+param([string]$Root = '', [switch]$Uninstall)
+# Register the background supervisor as a Scheduled Task.
+#   CodexPP-Supervisor : keeps wallpaper host + injector alive while Codex runs
+# ASCII only on purpose: PowerShell 5.1 reads BOM-less .ps1 as ANSI, and a single
+# non-ASCII byte here silently eats quotes and breaks the whole script.
+$ErrorActionPreference = 'Stop'
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+if (-not $Root) { $Root = Split-Path -Parent (Split-Path -Parent $here) }
+$Root = (Resolve-Path $Root).Path
+$serverDir = Join-Path $Root 'server'
+
+$supTask = 'CodexPP-Supervisor'
+$legacyHost = 'CodexPP-WallpaperEngine'
+$legacyInj = 'CodexPP-Injector'
+$oldTask  = 'CodexPP-CspGuard'
+
+if ($Uninstall) {
+  foreach ($n in @($supTask, $legacyHost, $legacyInj, $oldTask)) {
+    Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue
+  }
+  Write-Output 'tasks removed'
+  exit 0
+}
+
+Unregister-ScheduledTask -TaskName $oldTask -Confirm:$false -ErrorAction SilentlyContinue
+
+# node resolution order: bundled runtime\node.exe -> C:\Program Files\nodejs -> PATH.
+$node = Join-Path $Root 'runtime\node.exe'
+if (-not (Test-Path $node)) { $node = 'C:\Program Files\nodejs\node.exe' }
+if (-not (Test-Path $node)) {
+  $cmd = Get-Command node -ErrorAction SilentlyContinue
+  if ($cmd) { $node = $cmd.Source }
+}
+if (-not (Test-Path $node)) {
+  throw 'node.exe not found: run the installer once and let it download the runtime, or install Node.js 22+.'
+}
+Write-Output ("root: " + $Root)
+Write-Output ("node: " + $node)
+
+# Start node through wscript + VBS so no console window is attached to the task.
+# The VBS takes the install root as its first argument.
+function Register-HiddenTask {
+  param([string]$Name, [string]$VbsFile)
+  $vbs = Join-Path $Root ('server\setup\' + $VbsFile)
+  if (-not (Test-Path $vbs)) { throw ("missing " + $vbs) }
+  $wscript = Join-Path $env:SystemRoot 'System32\wscript.exe'
+  $action = New-ScheduledTaskAction -Execute $wscript -Argument ('"' + $vbs + '" "' + $Root + '"') -WorkingDirectory $Root
+  $trigger = New-ScheduledTaskTrigger -AtLogOn
+  $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+    -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -Hidden `
+    -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+  Register-ScheduledTask -TaskName $Name -Action $action -Trigger $trigger -Settings $settings `
+    -RunLevel Highest -Force | Out-Null
+  Write-Output ("registered: " + $Name)
+  Start-ScheduledTask -TaskName $Name
+  Start-Sleep -Seconds 2
+}
+
+foreach ($n in @($legacyHost, $legacyInj)) {
+  Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue
+}
+Register-HiddenTask -Name $supTask -VbsFile 'launch-supervisor.vbs'
+
+# Codex is an MSIX package: it cannot reach loopback until exempted.
+$pkg = 'OpenAI.Codex_2p2nqsd0c76g0'
+$exemptions = CheckNetIsolation.exe LoopbackExempt -s 2>&1 | Out-String
+# CheckNetIsolation prints the package name in lower case.
+if ($exemptions.ToLower() -notmatch [regex]::Escape($pkg.ToLower())) {
+  & CheckNetIsolation.exe LoopbackExempt -a "-n=$pkg" | Out-Null
+  Write-Output ("loopback exempt added: " + $pkg)
+} else {
+  Write-Output 'loopback exempt already present'
+}
+
+Start-Sleep -Seconds 8
+$conn = Get-NetTCPConnection -LocalPort 9327 -State Listen -ErrorAction SilentlyContinue
+Write-Output ("host listening: " + [bool]$conn)
+Write-Output '--- tasks ---'
+Get-ScheduledTask | Where-Object { $_.TaskName -like 'CodexPP*' } | ForEach-Object {
+  Write-Output ("  " + $_.TaskName + " = " + $_.State)
+}
