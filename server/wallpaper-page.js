@@ -241,7 +241,10 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="ComposerLayoutBody"] {
   background-image: linear-gradient(180deg, rgba(255, 255, 255, .10), rgba(255, 255, 255, .02) 40%, rgba(0, 0, 0, .16)) !important;
   backdrop-filter: blur(${cBlur}px) saturate(150%) !important;
   -webkit-backdrop-filter: blur(${cBlur}px) saturate(150%) !important;
-  border-radius: 16px !important;
+  /* 圆角交给 radiusCss 统一管：这条规则的选择器是 4 个 .cwpe-glass，特异性高于
+     html.cwpe-radius×3，之前这里写死 16px，等于把「输入框圆角」滑杆按死 —— 用户拖到 30
+     看到的还是 16px，就是「圆角失效」。只保留形状相关以外的视觉。 */
+  border-radius: inherit !important;
   /* 边缘反光：顶边一道亮线、左右两条弱光、底边留一点回光。
    外投影故意做小：36px/40% 那档在「新对话 → 对话」的布局动画里会被裁切成一条硬边，
    看起来就是输入框周围闪一下黑框。现在最大只到 18px/28%。 */
@@ -444,8 +447,25 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 .cwpe-seg button { font: 11px/1.2 inherit !important; padding: 3px 8px !important; border-radius: 6px !important; cursor: pointer !important; color: #cfd2da !important; background: rgba(255,255,255,.06) !important; border: 1px solid rgba(255,255,255,.16) !important; }
 .cwpe-seg button[data-on="1"] { background: #4f8cff !important; border-color: #4f8cff !important; color: #fff !important; }
 .cwpe-glassbox input[type="text"], .cwpe-radiusbox input[type="text"] { font: 11px/1.3 inherit !important; padding: 4px 6px !important; border-radius: 6px !important; border: 1px solid rgba(255,255,255,.18) !important; background: rgba(0,0,0,.25) !important; color: #e8e8ea !important; width: 100% !important; box-sizing: border-box !important; }
-.cwpe-crow { display: grid !important; grid-template-columns: 124px 1fr 46px !important; align-items: center !important; gap: 8px !important; font: 11px/1.5 inherit !important; color: #c3c6ce !important; }
+.cwpe-crow { display: grid !important; grid-template-columns: 112px 1fr 46px 22px !important; align-items: center !important; gap: 6px !important; font: 11px/1.5 inherit !important; color: #c3c6ce !important; }
 .cwpe-crow input[type="range"] { width: 100% !important; accent-color: #4f8cff !important; }
+/* 每一项滑杆后面那个「↺」：一键回到推荐值。做成小方块，不抢滑杆的注意力。 */
+.cwpe-reset {
+  font: 11px/1 inherit !important; width: 20px !important; height: 20px !important; padding: 0 !important;
+  display: inline-flex !important; align-items: center !important; justify-content: center !important;
+  border-radius: 5px !important; cursor: pointer !important;
+  color: #9aa3b5 !important; background: rgba(255,255,255,.05) !important;
+  border: 1px solid rgba(255,255,255,.14) !important;
+}
+.cwpe-reset:hover { color: #fff !important; background: rgba(79,140,255,.30) !important; border-color: rgba(79,140,255,.65) !important; }
+/* 分组小标题：外观页里「玻璃」「对话」两段的分隔 */
+.cwpe-sect {
+  margin: 10px 0 2px 0 !important; padding-top: 8px !important;
+  border-top: 1px solid rgba(255,255,255,.10) !important;
+  font: 11px/1.4 inherit !important; font-weight: 600 !important; letter-spacing: .04em !important;
+  color: #8b93a6 !important; text-transform: none !important;
+}
+.cwpe-sect:first-child { margin-top: 0 !important; padding-top: 0 !important; border-top: 0 !important; }
 /* Codex 的全局样式把 range 也重绘了（只剩一个能拖的圆点，没有轨道），这里恢复原生外观 */
 .cwpe-pane input[type="range"] {
   appearance: auto !important; -webkit-appearance: auto !important;
@@ -633,6 +653,8 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     }
     const next = chatCss();
     if (el.textContent !== next) el.textContent = next;
+    // 样式表只管「能赢的那部分」；输入框内层被 Codex 自己的 16px 压着，必须再走一遍 inline。
+    enforceRadius();
   }
 
   // 视差：状态挂在 window 上 + 缓动收敛 + 真离开才回正
@@ -774,28 +796,11 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     host.dataset.ready = '1';
     host.innerHTML = '';
     for (const [key, label, min, max, unit] of CHAT_ROWS) {
-      const row = document.createElement('label');
-      row.className = 'cwpe-crow';
-      const name = document.createElement('span');
-      name.textContent = label;
-      const input = document.createElement('input');
-      input.type = 'range';
-      input.min = String(min);
-      input.max = String(max);
-      input.value = String(cfg()[key]);
-      input.dataset.key = key;
-      const out = document.createElement('output');
-      out.textContent = String(cfg()[key]) + unit;
-      input.addEventListener('input', () => {
-        const value = Number(input.value);
-        out.textContent = value + unit;
-        saveCfg({ [key]: value });
+      addRangeRow(host, key, label, min, max, unit, (k, v) => {
         ensureChat();
         // 平滑度改了要立刻作用到缓动循环，不用重载
-        if (key === 'cwpeParallaxSmooth') PAR.ease = easeOf(value);
+        if (k === 'cwpeParallaxSmooth') PAR.ease = easeOf(v);
       });
-      row.append(name, input, out);
-      host.appendChild(row);
     }
   }
 
@@ -867,28 +872,9 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     sw.appendChild(custom);
     host.appendChild(sw);
 
-    // 滑杆
+    // 滑杆（和圆角页共用同一种行，行尾都有「↺」重置）
     for (const [key, name, min, max, unit] of GLASS_ROWS) {
-      const row = document.createElement('label');
-      row.className = 'cwpe-crow';
-      const span = document.createElement('span');
-      span.textContent = name;
-      const input = document.createElement('input');
-      input.type = 'range';
-      input.min = String(min); input.max = String(max);
-      input.value = String(cfg()[key]);
-      input.dataset.key = key;
-      const out = document.createElement('output');
-      out.textContent = String(cfg()[key]) + unit;
-      input.addEventListener('input', () => {
-        const v = Number(input.value);
-        out.textContent = v + unit;
-        saveCfg({ [key]: v });
-        ensureChat();
-        ensureStyle();          // 透明度/雾化走 cwpe 自己的 enforceGlass
-      });
-      row.append(span, input, out);
-      host.appendChild(row);
+      addRangeRow(host, key, name, min, max, unit, () => { ensureChat(); ensureStyle(); });
     }
 
     // 逐面开关
@@ -947,6 +933,19 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     ['cwpeBubbleRadius', '气泡圆角', 0, 60, 'px'],
   ];
 
+  /** 我自己的推荐值：每一项「重置」按钮回到这里，不是回到 0、也不是回到出厂值。
+   *  取值标准是「在 1080p 视频壁纸 + Codex 默认主题下看起来最舒服、开销也可接受」。 */
+  const BEST = {
+    glassAlpha: 62, glassBlur: 14, cwpeGlassFidelity: 90,
+    cwpeComposerAlpha: 78, cwpeComposerBlur: 26,
+    cwpePanelAlpha: 68, cwpeRightPanelAlpha: 24,
+    cwpeMsgAlpha: 50, cwpeMsgRadius: 18,
+    cwpeBubbleAlpha: 52, cwpeBubbleBlur: 12, cwpeBubbleRadius: 18,
+    cwpeParallaxDepth: 24, cwpeParallaxSmooth: 90,
+    cwpeRadiusSidebar: 18, cwpeRadiusComposer: 22,
+    contentDim: 0,
+  };
+
   /** 通用滑杆行：三个页签共用同一种行结构，省得每处各写一遍。 */
   function addRangeRow(host, key, name, min, max, unit, onChange) {
     const row = document.createElement('label');
@@ -960,13 +959,26 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     input.dataset.key = key;
     const out = document.createElement('output');
     out.textContent = String(cfg()[key]) + unit;
+    const reset = document.createElement('button');
+    reset.type = 'button';
+    reset.className = 'cwpe-reset';
+    reset.textContent = '↺';
+    reset.title = '重置为推荐值 ' + (BEST[key] ?? '') + unit;
+    reset.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const v = BEST[key] ?? Math.round((min + max) / 2);
+      input.value = String(v);
+      out.textContent = v + unit;
+      saveCfg({ [key]: v });
+      if (onChange) onChange(key, v);
+    });
     input.addEventListener('input', () => {
       const v = Number(input.value);
       out.textContent = v + unit;
       saveCfg({ [key]: v });
       if (onChange) onChange(key, v);
     });
-    row.append(span, input, out);
+    row.append(span, input, out, reset);
     host.appendChild(row);
   }
 
@@ -1244,6 +1256,37 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     document.documentElement.classList.toggle('cwpe-on', !!state.current);
     enforceGlass();
     glassifyPanels();
+    enforceRadius();
+  }
+
+  // ── 圆角的 inline 强制 ───────────────────────────────────────────────────
+  // 为什么需要它：Codex 给输入框内层（ComposerLayoutBody）写了 16px 圆角，样式表里同写法
+  // `[class*="ComposerLayoutBody"] { border-radius: 22px !important }` 抢不过 ——
+  // 表现就是「拖圆角滑杆，外框变了、看得见的那层没变」，也就是用户说的圆角失效。
+  // inline !important 的优先级仅次于动画，能稳定压过任何样式表规则；关掉圆角时逐条撤掉。
+  const RADIUS_TARGETS = [
+    { sel: 'aside.app-shell-left-panel', key: 'cwpeRadiusSidebar', def: 18, mk: (v) => '0 ' + v + 'px ' + v + 'px 0' },
+    { sel: '[class*="ComposerLayoutRoot"]', key: 'cwpeRadiusComposer', def: 22, mk: (v) => v + 'px' },
+    { sel: '[class*="ComposerLayoutBody"]', key: 'cwpeRadiusComposer', def: 22, mk: (v) => v + 'px' },
+    { sel: ':is([class*="ComposerLayoutRoot"], [class*="ComposerFooter"]) [class*="overflow-clip"]', key: 'cwpeRadiusComposer', def: 22, mk: (v) => v + 'px' },
+    { sel: '[data-local-conversation-final-assistant="true"]', key: 'cwpeMsgRadius', def: 18, mk: (v) => v + 'px' },
+    { sel: '[data-user-message-bubble]', key: 'cwpeBubbleRadius', def: 18, mk: (v) => v + 'px' },
+  ];
+
+  function enforceRadius() {
+    if (state.native) return;
+    const c = cfg();
+    const on = c.cwpeRadius !== false;
+    window.__CWPE_R = { on, composer: c.cwpeRadiusComposer, sidebar: c.cwpeRadiusSidebar };
+    for (const t of RADIUS_TARGETS) {
+      const v = clampNum(c[t.key], 0, 60, t.def);
+      const apply = on && v > 0;
+      for (const el of document.querySelectorAll(t.sel)) {
+        if (apply) el.style.setProperty('border-radius', t.mk(v), 'important');
+        else if (el.style.getPropertyValue('border-radius')) el.style.removeProperty('border-radius');
+      }
+    }
+    window.__CWPE_ENFORCE_R = enforceRadius;
   }
 
   // 侧栏等元素上 DreamSkin 的 !important 规则比样式表里能稳定压过的那条更靠后，
@@ -1497,7 +1540,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     switchTimer = setTimeout(() => {
       try { rootEl.classList.remove('cwpe-switching'); } catch { /* ignore */ }
     }, 520);
-    requestAnimationFrame(() => { try { enforceGlass(); } catch { /* ignore */ } });
+    requestAnimationFrame(() => { try { enforceGlass(); } catch { /* ignore */ } try { enforceRadius(); } catch { /* ignore */ } });
   }
 
   function hookRouteChanges() {
@@ -1557,6 +1600,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
               try { rootEl.classList.remove('cwpe-switching'); } catch { /* ignore */ }
             }, 520);
             try { enforceGlass(); } catch { /* ignore */ }
+            try { enforceRadius(); } catch { /* ignore */ }
           });
         }
       }
@@ -1951,9 +1995,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
       <div class="cwpe-tabs">
         <button class="cwpe-tab" data-tab="wall">壁纸</button>
         <button class="cwpe-tab" data-tab="look">外观</button>
-        <button class="cwpe-tab" data-tab="glass">玻璃</button>
         <button class="cwpe-tab" data-tab="radius">圆角</button>
-        <button class="cwpe-tab" data-tab="chat">对话</button>
       </div>
       <div class="cwpe-pane" data-pane="wall">
         <div class="cwpe-bar">
@@ -1968,10 +2010,14 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
         <div class="cwpe-wallbox" id="cwpe-wallbox"></div>
         <div class="cwpe-grid" id="cwpe-grid"></div>
       </div>
-      <div class="cwpe-pane" data-pane="look" hidden><div class="cwpe-lookbox" id="cwpe-lookbox"></div></div>
-      <div class="cwpe-pane" data-pane="glass" hidden><div class="cwpe-glassbox" id="cwpe-glassbox"></div></div>
+      <div class="cwpe-pane" data-pane="look" hidden>
+        <div class="cwpe-lookbox" id="cwpe-lookbox"></div>
+        <div class="cwpe-sect">玻璃</div>
+        <div class="cwpe-glassbox" id="cwpe-glassbox"></div>
+        <div class="cwpe-sect">对话</div>
+        <div class="cwpe-chatbox" id="cwpe-chatbox"></div>
+      </div>
       <div class="cwpe-pane" data-pane="radius" hidden><div class="cwpe-radiusbox" id="cwpe-radiusbox"></div></div>
-      <div class="cwpe-pane" data-pane="chat" hidden><div class="cwpe-chatbox" id="cwpe-chatbox"></div></div>
       <div class="cwpe-warn" id="cwpe-warn" hidden></div>`;
     document.body.appendChild(panel);
 
@@ -1990,6 +2036,8 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
   /** 切页签：一次只显示一页，杜绝「同一项在两处各出现一遍」。 */
   function showPane(name) {
     if (!panel) return;
+    // 旧版本存下来的 'glass' / 'chat' 页签已经并进外观：落到不存在的页时回外观
+    if (name && !panel.querySelector('[data-pane="' + name + '"]')) name = 'look';
     state.pane = name;
     for (const b of panel.querySelectorAll('[data-tab]')) {
       b.dataset.on = b.getAttribute('data-tab') === name ? '1' : '0';
@@ -2002,10 +2050,8 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 
   function syncPane(name) {
     if (name === 'wall') { syncWallBox(); refreshGrid(); }
-    else if (name === 'look') syncLookBox();
-    else if (name === 'glass') syncGlassBox();
+    else if (name === 'look') { syncLookBox(); syncGlassBox(); syncChatBox(); }
     else if (name === 'radius') syncRadiusBox();
-    else if (name === 'chat') syncChatBox();
   }
 
   function syncAllPanes() {
