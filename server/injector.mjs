@@ -13,18 +13,18 @@
  *   2. 把 wallpaper-page.js 的源码整段当表达式注入（新文档走
  *      addScriptToEvaluateOnNewDocument，已加载页面走 Runtime.evaluate）。
  *      源码由本进程从磁盘读，不走页面网络、也不用页面里的 eval；
- *   3. 每轮探测一次页面状态：客户端不在就补，页面 CSP 真的把壁纸挡住了就报出来
- *      （客户端会挂一枚「壁纸未加载」的胶囊，用户点一下重载）。
+ *   3. 每轮探测一次页面状态：客户端不在就补；页面被 CSP 挡住就修 —— 文档还年轻
+ *      （Codex 刚启动，没有 turn 在跑）自己 bypass + 重载，老文档挂一枚胶囊等用户点。
  *
  * 为什么不再用「页面里 fetch client.js 再 eval」：页面 CSP 是 default-src 'none'，
  * fetch 到 127.0.0.1:9327 直接被拦；而 CSP bypass 只对 bypass 之后创建的文档生效。
  * 注入器一旦比页面晚到（Codex 自己重新拉起、端口晚开、别的扩展先占了 CDP），
  * 旧加载器就永久失败 —— 页面里连按钮都不会出现，日志只剩 ERR Failed to fetch。
  *
- * 硬约束：注入时机真的错过时，当前文档里的壁纸本体（video / iframe / img）救不回来，
- * setBypassCSP 对已加载文档无效。那种情况下客户端会带一枚胶囊提示重载；重载会结束
- * 正在跑的 turn，所以默认不自动做。设 CWPE_INJECTOR_SAFE_RELOAD=1 可让注入器在
- * 页面还空着的时候自己重载一次。
+ * 修法的唯一可靠形态（实测）：先 Page.setBypassCSP，再 Page.reload。顺序反了只是白
+ * 重载一次 —— bypass 对已加载文档无效，但对之后创建的文档有效。胶囊点击走 CDP
+ * binding（Runtime.addBinding，不受页面 CSP 约束）把请求交给本进程，由本进程执行
+ * 这个动作，所以「点一下」是 100% 成，而不是像裸 location.reload 那样碰运气。
  */
 import { appendFileSync, readFileSync, statSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -39,6 +39,9 @@ const LOG = join(HERE, '..', 'injector.log');
 const APP_BASE = 'http://127.0.0.1:' + (process.env.CODEXP_WE_PORT || 9327);
 // 页面还空着时允许自动重载（默认关：重载会让 app-server 把这个 thread 判成无订阅者）。
 const SAFE_RELOAD = process.env.CWPE_INJECTOR_SAFE_RELOAD === '1';
+// 文档「年轻」的阈值：Codex 刚启动、页面刚建好，这时重载不会打断任何 turn，
+// 所以注入器可以自己修（bypass + 重载）。超过这个年龄的文档一律不动手。
+const COLD_DOC_MS = 20000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const short = (u) => String(u || '').slice(0, 40);
@@ -89,15 +92,17 @@ function clientPayload() {
 }
 
 // ── CDP ─────────────────────────────────────────────────────────────────────
+// id 必须全连接唯一：flatten 模式下 session 命令和根命令共用同一条 ws，
+// 各自从 0 开始数就会撞车，报 `Duplicate \`id\` in protocol request`（实测）。
+let cdpSeq = 0;
 class Session {
   constructor(ws, sessionId) {
     this.ws = ws;
     this.sessionId = sessionId;
-    this.id = 0;
     this.waiters = new Map();
   }
   send(method, params = {}, timeoutMs = 15000) {
-    const id = ++this.id;
+    const id = ++cdpSeq;
     return new Promise((resolve, reject) => {
       this.waiters.set(id, { resolve, reject });
       try {
@@ -117,11 +122,15 @@ class Session {
 }
 
 let ws = null;
-let rootId = 0;
 const rootWaiters = new Map();
 const sessions = new Map();     // sessionId -> Session
 const scriptIds = new Map();    // sessionId -> { id, key }
-let lastReloadAt = 0;           // 上次主动重载的时间戳（60 秒节流）
+// targetId -> sessionId：同一个 target 只挂一次。autoAttach 和 getTargets 会各挂一次，
+// 后挂的那条 session 发命令一律 timeout（实测报 `Duplicate id`/timeout addBinding），
+// 只会把日志刷脏。
+const targetSessions = new Map();
+let lastReloadAt = 0;           // 上次主动重载的时间戳（8 秒节流）
+let mainSession = null;         // Codex 页面的那条 session（注册 binding 只能走它）
 let lastInjectedAt = 0;         // 上次成功执行注入的时间戳
 let injectFailStreak = 0;       // 连续失败次数：多了就退避，别每轮都去打扰页面
 let hostOk = false;             // 宿主是否可达（判断「页面 fetch 失败」是不是 CSP 的锅）
@@ -130,11 +139,13 @@ let lastBlockedNote = '';       // 「时机错过」的日志去重
 // 页面状态一次问清：注入器所有决策都基于它，避免多次 evaluate 之间状态漂移。
 const STATE_EXPR = `JSON.stringify({
   booted: !!window.__CWPE_BOOTED__,
+  bridge: typeof window.__cwpeHost,
   key: window.__CWPE_ASSET_KEY__ || '',
   blocked: window.__CWPE_CSP_BLOCKED__ === true,
   chip: !!document.querySelector('.cwpe-csp-chip'),
   error: window.__CWPE_INJECT_ERROR__ || '',
   ready: document.readyState,
+  ageMs: Math.max(0, Math.round(Date.now() - (performance.timeOrigin || Date.now()))),
   cold: (document.readyState !== 'complete') || ((document.getElementById('root')?.innerText || '').trim().length < 20),
   title: document.title || ''
 })`;
@@ -147,7 +158,7 @@ const FETCH_PROBE_EXPR = `(async () => {
 })()`;
 
 function rootSend(method, params = {}, timeoutMs = 15000) {
-  const id = ++rootId;
+  const id = ++cdpSeq;
   return new Promise((resolve, reject) => {
     rootWaiters.set(id, { resolve, reject });
     try { ws.send(JSON.stringify({ id, method, params })); } catch (err) { rootWaiters.delete(id); reject(err); return; }
@@ -170,6 +181,49 @@ async function evalState(session) {
   const raw = await evalText((m, p, t) => session.send(m, p, t), STATE_EXPR, 5000);
   if (typeof raw !== 'string') return null;
   try { return JSON.parse(raw); } catch { return null; }
+}
+
+/**
+ * 页面 -> 注入器的回传通道（CDP binding，不受页面 CSP 约束）。
+ *
+ * 为什么需要它：页面 CSP 的 connect-src 不含 127.0.0.1:9327，页面里的 fetch 会被拦；
+ * 而胶囊按钮要「先开 bypass 再重载」，这个动作只有注入器能做。binding 是现成的双向
+ * 缺口 —— 实测 addBinding 后当前上下文立刻出现 window[name]，调用即送达。
+ */
+const BRIDGE = '__cwpeHost';
+
+function installBridge(session) {
+  // 必须在文档创建之前注册，新文档里才有这个函数；对已加载文档也同样立刻生效。
+  return session.send('Runtime.addBinding', { name: BRIDGE }, 4000).catch((err) => {
+    log(`binding 注册失败：${err.message}`);
+  });
+}
+
+/**
+ * 唯一的 100% 修法：先对这个 target 开 CSP bypass，再重载。
+ *
+ * 依据（实测）：setBypassCSP 对已加载文档无效 —— before/after 都还是
+ *「Failed to fetch (127.0.0.1:9327)」；但它对**之后创建的文档**有效，重载后的新文档
+ * blocked=false、fetch ok 200、壁纸立刻出来。顺序反了就只是白重载一次。
+ */
+async function repairReload(session, why) {
+  if (Date.now() - lastReloadAt < 8000) return false;
+  lastReloadAt = Date.now();
+  let bypassed = false;
+  try {
+    await session.send('Page.setBypassCSP', { enabled: true }, 4000);
+    bypassed = true;
+  } catch (err) {
+    log(`修复前开 bypass 失败（照试重载）：${err.message}`);
+  }
+  try {
+    await session.send('Page.reload', { ignoreCache: false }, 8000);
+  } catch (err) {
+    log(`修复重载失败：${err.message}`);
+    return false;
+  }
+  log(`已重载修复（${why}，bypass=${bypassed}）：新文档不吃页面 CSP，壁纸随即出现`);
+  return true;
 }
 
 async function isBooted(session) {
@@ -240,11 +294,20 @@ async function evalPayload(session, tag) {
 }
 
 async function preparePage(session, url, { paused = false } = {}) {
+  mainSession = session;    // 探测循环里要补 binding 时用它（页面级的第二条连接注册不了）
   // 关键约束（实测）：Codex 26.10 的 app:// 文档一旦被 Page.reload，就会退化成
   // 「骨架在、文本空白」，所以正常路径里不能有重载这个动作。
   // 无重载注入要求 bypass 在文档执行脚本之前就位 —— 这就是 autoAttach 用
   // waitForDebuggerOnStart:true 的原因：页面在创建时被暂停，bypass + 新文档脚本
   // 装好之后再放行。
+  // bypass 之前先把回传通道注册上：页面里那枚胶囊要靠它叫注入器来修。
+  await installBridge(session);
+  // 每次文档加载完再注册一次：实测 binding 不跨导航存活（重载后 window.__cwpeHost
+  // 变 undefined），不补的话胶囊下一次点击就退化成裸 location.reload。
+  session.send('Page.enable', {}, 4000)
+    .then(() => session.send('Page.setLifecycleEventsEnabled', { enabled: true }, 4000))
+    .catch(() => {});
+
   let bypassed = false;
   for (let attempt = 0; attempt < 3 && !bypassed; attempt++) {
     try {
@@ -280,22 +343,24 @@ async function preparePage(session, url, { paused = false } = {}) {
   if (!st) { log(`session 不可用，跳过 ${short(url)}`); return; }
 
   await ensureDocumentScript(session);
-  if (st.booted) {
+  if (st.booted && !st.blocked) {
     log(`客户端已在（${short(url)} bypass=${bypassed}）`);
     return;
   }
 
-  // 晚到的情形：bypass 对已加载文档无效。页面还空着（cold）时重载最划算 ——
-  // bypass 已经开在 target 上，重载后的新文档直接吃到 bypass + 新文档脚本。
-  if (bypassed && st.cold && Date.now() - lastReloadAt > 60000) {
-    lastReloadAt = Date.now();
-    log('晚到 + 空页面 -> bypass + 重载一次');
-    await session.send('Page.reload', { ignoreCache: false }, 8000).catch(() => {});
-    await waitReady(session);
-    await session.send('Page.setBypassCSP', { enabled: true }, 4000).catch(() => {});
+  // 晚到的情形：这个文档在 bypass 之前就建好了，CSP 已经把页面 fetch 拦掉。
+  // 文档还年轻（Codex 刚启动，没有正在跑的 turn）就自己修：bypass + 重载，
+  // 几秒后壁纸自己出来，用户什么都不用点。老文档不动手 —— 重载会打断正在
+  // 生成的回复，那种情况留给左下角胶囊由用户决定。
+  if (st.ageMs < COLD_DOC_MS && Date.now() - lastReloadAt > 8000) {
+    await evalPayload(session, 'page ready');    // 先把界面/胶囊就位，重载失败也有兜
+    if (await repairReload(session, `启动冷页面 age=${st.ageMs}ms`)) return;
   }
 
   await evalPayload(session, 'page ready');
+  if (st.blocked) {
+    log(`这个文档已被 CSP 挡住（${short(st.title) || 'app://'}）：胶囊已挂出，点一下即修复`);
+  }
   log(`prepared ${short(url)} bypass=${bypassed} paused=false booted=${await isBooted(session)}`);
 }
 
@@ -334,11 +399,36 @@ async function connect() {
     }
     if (m.sessionId && sessions.has(m.sessionId)) sessions.get(m.sessionId).settle(m);
 
+    // 页面里的胶囊点了「修复」：先 bypass 再重载，这条是 100% 生效的那条路。
+    if (m.method === 'Runtime.bindingCalled' && m.params && m.params.name === BRIDGE) {
+      const session = sessions.get(m.sessionId);
+      const raw = String(m.params.payload || '');
+      if (session) {
+        let kind = 'unknown';
+        try { kind = (JSON.parse(raw) || {}).t || 'unknown'; } catch { kind = raw.slice(0, 20); }
+        if (kind === 'repair') {
+          log('页面请求修复（胶囊）-> bypass + 重载');
+          repairReload(session, '用户点胶囊').catch((err) => log(`修复失败：${err.message}`));
+        }
+      }
+    }
+
+    // 新文档起来了：binding 不跨导航存活，掉一次就地补一次（胶囊点击全靠它）。
+    if (m.method === 'Page.loadEventFired') {
+      const session = sessions.get(m.sessionId);
+      if (session && session === mainSession) {
+        installBridge(session);
+        ensureDocumentScript(session).catch(() => {});
+      }
+    }
+
     if (m.method === 'Target.attachedToTarget') {
       const { sessionId, targetInfo, waitingForDebugger } = m.params;
       const session = new Session(ws, sessionId);
       sessions.set(sessionId, session);
-      if (targetInfo.type === 'page' && isCodexPage(targetInfo.url)) {
+      const dup = targetSessions.has(targetInfo.targetId);
+      if (!dup) targetSessions.set(targetInfo.targetId, sessionId);
+      if (targetInfo.type === 'page' && isCodexPage(targetInfo.url) && !dup) {
         // 不 await：preparePage 里有秒级的等待，await 会把整条消息循环堵住，
         // 别的 target 的暂停/放行全被延后（Codex 自己的 webview 会因此卡住）。
         preparePage(session, targetInfo.url, { paused: !!waitingForDebugger })
@@ -349,11 +439,13 @@ async function connect() {
       }
     }
     if (m.method === 'Target.detachedFromTarget') {
-      sessions.delete(m.params.sessionId);
-      scriptIds.delete(m.params.sessionId);
+      const sid = m.params.sessionId;
+      sessions.delete(sid);
+      scriptIds.delete(sid);
+      for (const [tid, s] of targetSessions) if (s === sid) targetSessions.delete(tid);
     }
   };
-  ws.onclose = () => { ws = null; sessions.clear(); scriptIds.clear(); lastReloadAt = 0; log('cdp closed; reconnect later'); };
+  ws.onclose = () => { ws = null; sessions.clear(); scriptIds.clear(); targetSessions.clear(); lastReloadAt = 0; log('cdp closed; reconnect later'); };
   ws.onerror = () => { /* close handler takes over */ };
 
   // 抢时序：autoAttach 必须是第一条命令。页面 target 一经创建就会被暂停，
@@ -368,10 +460,12 @@ async function connect() {
   const targets = await rootSend('Target.getTargets', {}, 8000).catch(() => ({ targetInfos: [] }));
   for (const ti of targets.targetInfos || []) {
     if (ti.type !== 'page' || !isCodexPage(ti.url)) continue;
+    if (targetSessions.has(ti.targetId)) continue;   // autoAttach 已经挂过了
     try {
       const { sessionId } = await rootSend('Target.attachToTarget', { targetId: ti.targetId, flatten: true }, 8000);
       const session = new Session(ws, sessionId);
       sessions.set(sessionId, session);
+      targetSessions.set(ti.targetId, sessionId);
       preparePage(session, ti.url, { paused: false }).catch((err) => log(`attach existing failed: ${err.message}`));
     } catch (err) {
       log(`attach ${short(ti.url)} 失败（继续）：${err.message}`);
@@ -491,20 +585,26 @@ async function probeAndRepair() {
   }
   injectFailStreak = 0;
 
+  // 页面里的回传通道要是丢了（换 target、session 重连后没补上），这里补一次；
+  // 只能走 session —— 同一个 target 上第二条连接调 Runtime.addBinding 会 timeout。
+  if (st.bridge !== 'function' && mainSession) await installBridge(mainSession);
+
   if (st.blocked) {
-    const note = `注入时机错过（bypass 晚于文档创建）：${short(st.title) || 'app://'} 里壁纸被页面 CSP 挡住，客户端已就位，等下一次文档重建`;
+    // 文档还年轻：没有 turn 在跑，自己修（bypass + 重载）最快，用户什么都不用点。
+    if (st.ageMs < COLD_DOC_MS && Date.now() - lastReloadAt > 8000) {
+      log(`页面被 CSP 挡住且文档刚建（age=${st.ageMs}ms）-> 自动 bypass + 重载`);
+      const ok = await withWs(page.webSocketDebuggerUrl, (send) => repairReload({ send }, '探测发现冷页面'));
+      if (ok) { lastBlockedNote = ''; return true; }
+    }
+    const note = `注入时机错过（bypass 晚于文档创建）：${short(st.title) || 'app://'} 里壁纸被页面 CSP 挡住`;
     if (note !== lastBlockedNote) {
       lastBlockedNote = note;
       log(note);
-      log('  重载一次能修好，但会结束正在跑的 turn；默认不自动做，页面左下角胶囊点一下就重载。');
+      log('  左下角胶囊点一下即修复（注入器先开 bypass 再重载，那条路 100% 生效）。');
     }
     if (SAFE_RELOAD && st.cold && Date.now() - lastReloadAt > 120000) {
-      lastReloadAt = Date.now();
       log('CWPE_INJECTOR_SAFE_RELOAD=1 且页面空着 -> 重载一次');
-      await withWs(page.webSocketDebuggerUrl, async (send) => {
-        await send('Page.setBypassCSP', { enabled: true }, 5000).catch(() => {});
-        await send('Page.reload', { ignoreCache: false }, 8000).catch(() => {});
-      });
+      await withWs(page.webSocketDebuggerUrl, (send) => repairReload({ send }, 'SAFE_RELOAD'));
     }
     return false;
   }

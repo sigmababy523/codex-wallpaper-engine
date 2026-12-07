@@ -2214,6 +2214,8 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
       syncTitle();
     } catch (err) {
       if (warn) { warn.hidden = false; warn.textContent = '连接壁纸服务失败（127.0.0.1:' + PORT + '）：' + err.message; }
+      // 拿不到库存就先把胶囊挂上：不用等注入器下一轮探测（15 秒），用户当场能修。
+      if (typeof showCspChip === 'function') showCspChip();
     }
   }
 
@@ -2298,10 +2300,11 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
   /**
    * 壁纸被页面 CSP 挡住的提示胶囊。
    *
-   * 什么时候会出现：注入器比页面晚到，CSP bypass 没赶上文档创建。页面 CSP 是
-   * default-src 'none'，壁纸的 video / iframe / img 全被拦 —— 按钮在、壁纸不出现。
-   * 这个状态在已加载的文档里补不回来（setBypassCSP 对已加载文档无效），只能重载；
-   * 而重载会结束正在跑的 turn，所以做成按钮，由用户自己点。
+   * 什么时候会出现：注入器比页面晚到，CSP bypass 没赶上文档创建。页面 CSP 的
+   * connect-src 不含 http://127.0.0.1:9327，界面的 fetch 全被拦 —— 按钮在、壁纸不出现。
+   * setBypassCSP 对已加载文档无效（实测 before/after 都是 Failed to fetch），但它是
+   * session 级的、对**之后创建的文档**有效。所以点一下不能用 location.reload，
+   * 而是通过 CDP binding 让注入器先 bypass 再 reload —— 那条路 100% 成。
    */
   let cspChip = null;
   function showCspChip() {
@@ -2323,6 +2326,19 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     ].join(';');
     b.addEventListener('click', (e) => {
       e.stopPropagation();
+      // 直接 location.reload() 只是白重载一次：新文档照样吃页面 CSP（实测）。
+      // 必须让注入器先给这条 target 开 setBypassCSP，再让它重载 —— 只有这个顺序
+      // 才 100% 生效，因为 bypass 是 session 级、只对之后创建的文档起作用。
+      b.textContent = '正在修复…';
+      try {
+        if (typeof window.__cwpeHost === 'function') {
+          window.__cwpeHost(JSON.stringify({ t: 'repair' }));
+          setTimeout(() => {
+            if (b.isConnected && window.__CWPE_CSP_BLOCKED__) b.textContent = '修复请求已发出…';
+          }, 2500);
+          return;
+        }
+      } catch { /* 没有桥就退回裸重载 */ }
       b.textContent = '正在重载…';
       location.reload();
     });
