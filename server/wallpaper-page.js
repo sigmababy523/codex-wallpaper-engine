@@ -1742,6 +1742,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     try {
       const res = await fetch(API('/wallpaper-engine/inventory'), { cache: 'no-store' });
       if (!res.ok) throw new Error('http ' + res.status);
+      hideCspChip();   // 连得上宿主 = CSP 没挡，胶囊该撤了
       if (hostWasDown) {
         hostWasDown = false;
         const warn = panel && panel.querySelector('#cwpe-warn');
@@ -2294,6 +2295,46 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     state.panelOpen = false;
   }
 
+  /**
+   * 壁纸被页面 CSP 挡住的提示胶囊。
+   *
+   * 什么时候会出现：注入器比页面晚到，CSP bypass 没赶上文档创建。页面 CSP 是
+   * default-src 'none'，壁纸的 video / iframe / img 全被拦 —— 按钮在、壁纸不出现。
+   * 这个状态在已加载的文档里补不回来（setBypassCSP 对已加载文档无效），只能重载；
+   * 而重载会结束正在跑的 turn，所以做成按钮，由用户自己点。
+   */
+  let cspChip = null;
+  function showCspChip() {
+    window.__CWPE_CSP_BLOCKED__ = true;
+    if (cspChip && cspChip.isConnected) return;
+    if (!document.body) return;       // 等注入器/守护循环下一次调
+    if (state.native) return;         // 一键原生：壁纸本来就不该出现
+    const b = document.createElement('div');
+    b.className = 'cwpe-csp-chip';
+    b.textContent = '壁纸未加载 · 点此修复';
+    b.title = '页面在注入之前就加载完了，CSP 挡住了壁纸。点一下重载页面（正在生成的回复会中断）。';
+    b.style.cssText = [
+      'position:fixed', 'left:10px', 'bottom:14px', 'z-index:2147483000',
+      'padding:4px 10px', 'border-radius:999px', 'cursor:pointer',
+      'background:rgba(120,60,20,.72)', 'color:#ffe9d6',
+      'font:11px/16px system-ui,"Segoe UI",sans-serif',
+      'border:1px solid rgba(255,190,120,.45)',
+      'box-shadow:0 2px 8px rgba(0,0,0,.35)', 'user-select:none',
+    ].join(';');
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      b.textContent = '正在重载…';
+      location.reload();
+    });
+    document.body.appendChild(b);
+    cspChip = b;
+  }
+  function hideCspChip() {
+    if (window.__CWPE_CSP_BLOCKED__ === false && !cspChip) return;
+    window.__CWPE_CSP_BLOCKED__ = false;
+    if (cspChip) { cspChip.remove(); cspChip = null; }
+  }
+
   /** 原生模式下唯一的入口：左下角一枚半透明小胶囊。inline 样式，不依赖被删掉的样式表。 */
   function buildNativeChip() {
     document.querySelectorAll('.cwpe-native-chip').forEach((n) => n.remove());
@@ -2530,6 +2571,8 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     window.__CWPE_RESTORE_NATIVE__ = enterNative;
     window.__CWPE_RESTORE_WALLPAPER__ = exitNative;
     window.__CWPE_HARD_TEARDOWN__ = hardTeardown;
+    // 注入器判定「CSP 把壁纸挡住了」时调这个，挂/撤提示胶囊
+    window.__CWPE_CSP_CHIP__ = (on) => { if (on) { showCspChip(); return 'shown'; } hideCspChip(); return 'hidden'; };
     // 调试出口：面板玻璃化的状态在这里能直接看/直接调，省得每次都靠截图猜
     window.__CWPE_DEBUG__ = {
       panels: () => ({
@@ -2598,6 +2641,8 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     every(() => {
       if (!document.body) return;
       if (state.native) return;   // 一键原生：别把刚撤掉的按钮和壁纸层又补回来
+      // 「壁纸被 CSP 挡住」的提示同样会被 React 重渲染带走，每轮补一次
+      if (window.__CWPE_CSP_BLOCKED__ && !document.querySelector('.cwpe-csp-chip')) showCspChip();
       if (!document.querySelector('.cwpe-fab') || !document.querySelector('.cwpe-panel')) {
         fab = null; panel = null; grid = null; dot = null;
         buildUi();
