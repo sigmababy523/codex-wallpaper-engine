@@ -6,40 +6,42 @@
  *   default-src 'none'; img-src 'self' app: blob: data: https:; frame-src 'self' blob: …
  * —— fetch / video / iframe 到 127.0.0.1 全被拦。
  *
- * 本进程做的两件事：
- *   1. 对 app:// 页面打开 CSP bypass（必须在文档加载前生效，所以对新页面直接用
- *      addScriptToEvaluateOnNewDocument 注入，对已加载页面补一次 reload）；
- *   2. 用同一份 addScriptToEvaluateOnNewDocument 注入 wallpaper-page.js，
- *      此后每次导航都会自动带上，不需要再连。
+ * 本进程做三件事：
+ *   1. 在 app:// 页面的文档创建之前打开 CSP bypass。autoAttach 用
+ *      waitForDebuggerOnStart:true，页面一创建就暂停在文档起点，bypass 与新文档脚本
+ *      装好之后再放行 —— 这条路径完全不碰 Page.reload；
+ *   2. 把 wallpaper-page.js 的源码整段当表达式注入（新文档走
+ *      addScriptToEvaluateOnNewDocument，已加载页面走 Runtime.evaluate）。
+ *      源码由本进程从磁盘读，不走页面网络、也不用页面里的 eval；
+ *   3. 每轮探测一次页面状态：客户端不在就补，页面 CSP 真的把壁纸挡住了就报出来
+ *      （客户端会挂一枚「壁纸未加载」的胶囊，用户点一下重载）。
  *
- * 只动 app:// 页面，不碰别的 target。
+ * 为什么不再用「页面里 fetch client.js 再 eval」：页面 CSP 是 default-src 'none'，
+ * fetch 到 127.0.0.1:9327 直接被拦；而 CSP bypass 只对 bypass 之后创建的文档生效。
+ * 注入器一旦比页面晚到（Codex 自己重新拉起、端口晚开、别的扩展先占了 CDP），
+ * 旧加载器就永久失败 —— 页面里连按钮都不会出现，日志只剩 ERR Failed to fetch。
+ *
+ * 硬约束：注入时机真的错过时，当前文档里的壁纸本体（video / iframe / img）救不回来，
+ * setBypassCSP 对已加载文档无效。那种情况下客户端会带一枚胶囊提示重载；重载会结束
+ * 正在跑的 turn，所以默认不自动做。设 CWPE_INJECTOR_SAFE_RELOAD=1 可让注入器在
+ * 页面还空着的时候自己重载一次。
  */
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, statSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import { buildPayload, buildLegacyLoader } from './inject-payload.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-// 注入的不是源码本身，而是一小段「去 pull 源码再执行」的加载器：
-// 30 KB 的源码直接塞进 Runtime.evaluate 时，实测会静默不执行（页面还是旧脚本）。
-const APP_BASE = 'http://127.0.0.1:' + (process.env.CODEXP_WE_PORT || 9327);
-const PAGE_SCRIPT = `(async () => {
-  try {
-    const res = await fetch(${JSON.stringify(APP_BASE + '/wallpaper-engine/client.js')} + '?_=' + Date.now(), { cache: 'no-store' });
-    if (!res.ok) return 'HTTP ' + res.status;
-    const src = await res.text();
-    window.__CWPE_ACTIVE__ = false;
-    window.__CWPE_BOOTED__ = false;
-    for (const sel of ['#cwpe-layer', '#cwpe-style', '.cwpe-fab', '.cwpe-panel']) {
-      document.querySelectorAll(sel).forEach((n) => n.remove());
-    }
-    (0, eval)(src);
-    return 'ok ' + src.length;
-  } catch (e) {
-    return 'ERR ' + (e && e.message);
-  }
-})()`;
+const CLIENT_FILE = join(HERE, 'wallpaper-page.js');
 const LOG = join(HERE, '..', 'injector.log');
+const APP_BASE = 'http://127.0.0.1:' + (process.env.CODEXP_WE_PORT || 9327);
+// 页面还空着时允许自动重载（默认关：重载会让 app-server 把这个 thread 判成无订阅者）。
+const SAFE_RELOAD = process.env.CWPE_INJECTOR_SAFE_RELOAD === '1';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const short = (u) => String(u || '').slice(0, 40);
 
 const log = (m) => {
   const line = `${new Date().toISOString()} ${m}`;
@@ -56,6 +58,37 @@ function debugPort() {
 
 const isCodexPage = (u) => typeof u === 'string' && u.startsWith('app://');
 
+// ── 注入载荷 ─────────────────────────────────────────────────────────────────
+// 源码跟着文件走：改了 wallpaper-page.js 就自动换代，不用重启注入器。
+let payloadCache = { key: 'init', code: '', mode: 'legacy', size: 0 };
+
+function clientPayload() {
+  let st = null;
+  try { st = statSync(CLIENT_FILE); } catch { st = null; }
+  if (!st) {
+    if (payloadCache.key !== 'missing') {
+      payloadCache = { key: 'missing', code: buildLegacyLoader(APP_BASE), mode: 'legacy', size: 0 };
+      log('读不到 wallpaper-page.js -> 退回页面内 fetch 加载器');
+    }
+    return payloadCache;
+  }
+  const key = `${st.size}:${Math.round(st.mtimeMs)}`;
+  if (payloadCache.key === key) return payloadCache;
+  try {
+    const src = readFileSync(CLIENT_FILE, 'utf8');
+    const code = buildPayload(src, { assetKey: key });
+    // 语法自检：新文档脚本一旦带语法错，这条注入会整个静默失效，必须在用之前拦住。
+    new vm.Script(code);
+    payloadCache = { key, code, mode: 'inline', size: src.length };
+    log(`客户端源码就绪：inline ${src.length}B`);
+  } catch (err) {
+    payloadCache = { key, code: buildLegacyLoader(APP_BASE), mode: 'legacy', size: 0 };
+    log(`客户端源码不可用（${err.message}）-> 退回页面内 fetch 加载器`);
+  }
+  return payloadCache;
+}
+
+// ── CDP ─────────────────────────────────────────────────────────────────────
 class Session {
   constructor(ws, sessionId) {
     this.ws = ws;
@@ -87,22 +120,128 @@ let ws = null;
 let rootId = 0;
 const rootWaiters = new Map();
 const sessions = new Map();     // sessionId -> Session
-const scriptIds = new Map();    // sessionId -> script identifier
-let lastReloadAt = 0; // 上次主动重载的时间戳（60 秒节流）
-let lastInjectedAt = 0; // 上次成功执行加载器的时间戳
+const scriptIds = new Map();    // sessionId -> { id, key }
+let lastReloadAt = 0;           // 上次主动重载的时间戳（60 秒节流）
+let lastInjectedAt = 0;         // 上次成功执行注入的时间戳
+let injectFailStreak = 0;       // 连续失败次数：多了就退避，别每轮都去打扰页面
+let hostOk = false;             // 宿主是否可达（判断「页面 fetch 失败」是不是 CSP 的锅）
+let lastBlockedNote = '';       // 「时机错过」的日志去重
 
-function rootSend(method, params = {}) {
+// 页面状态一次问清：注入器所有决策都基于它，避免多次 evaluate 之间状态漂移。
+const STATE_EXPR = `JSON.stringify({
+  booted: !!window.__CWPE_BOOTED__,
+  key: window.__CWPE_ASSET_KEY__ || '',
+  blocked: window.__CWPE_CSP_BLOCKED__ === true,
+  chip: !!document.querySelector('.cwpe-csp-chip'),
+  error: window.__CWPE_INJECT_ERROR__ || '',
+  ready: document.readyState,
+  cold: (document.readyState !== 'complete') || ((document.getElementById('root')?.innerText || '').trim().length < 20),
+  title: document.title || ''
+})`;
+
+const FETCH_PROBE_EXPR = `(async () => {
+  try {
+    const r = await fetch(${JSON.stringify(APP_BASE + '/wallpaper-engine/inventory')} + '?_=' + Date.now(), { cache: 'no-store' });
+    return r.ok ? 'ok' : 'http ' + r.status;
+  } catch (e) { return 'blocked'; }
+})()`;
+
+function rootSend(method, params = {}, timeoutMs = 15000) {
   const id = ++rootId;
   return new Promise((resolve, reject) => {
     rootWaiters.set(id, { resolve, reject });
     try { ws.send(JSON.stringify({ id, method, params })); } catch (err) { rootWaiters.delete(id); reject(err); return; }
-    setTimeout(() => { if (rootWaiters.has(id)) { rootWaiters.delete(id); reject(new Error('timeout ' + method)); } }, 15000);
+    setTimeout(() => { if (rootWaiters.has(id)) { rootWaiters.delete(id); reject(new Error('timeout ' + method)); } }, timeoutMs);
   });
+}
+
+const evalText = (send, expression, timeoutMs = 8000, awaitPromise = false) =>
+  send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise }, timeoutMs)
+    .then((r) => {
+      if (r && r.exceptionDetails) {
+        const ex = r.exceptionDetails;
+        return 'EXC ' + String((ex.exception && (ex.exception.description || ex.exception.value)) || ex.text || '');
+      }
+      return r && r.result ? r.result.value : undefined;
+    })
+    .catch((e) => 'ERR ' + e.message);
+
+async function evalState(session) {
+  const raw = await evalText((m, p, t) => session.send(m, p, t), STATE_EXPR, 5000);
+  if (typeof raw !== 'string') return null;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
+async function isBooted(session) {
+  const r = await session.send('Runtime.evaluate', {
+    // 只看 __CWPE_BOOTED__：一键原生模式下页面里没有 #cwpe-layer，不能因此判定「没客户端」
+    // 否则注入器会每隔一会儿重注入一次，把原生模式冲掉。
+    expression: '!!window.__CWPE_BOOTED__', returnByValue: true,
+  }, 4000).catch(() => null);
+  return !!(r && r.result && r.result.value === true);
+}
+
+async function waitBooted(session, ms) {
+  const until = Date.now() + ms;
+  for (;;) {
+    if (await isBooted(session)) return true;
+    if (Date.now() > until) return false;
+    await sleep(250);
+  }
+}
+
+/** 等当前文档就绪（不重载）。 */
+async function waitReady(session) {
+  for (let i = 0; i < 20; i++) {
+    await sleep(500);
+    const r = await session.send('Runtime.evaluate', { expression: 'document.readyState', returnByValue: true }, 4000).catch(() => null);
+    if (r && r.result && r.result.value === 'complete') return true;
+  }
+  return false;
+}
+
+/** 新文档脚本：换了源码就换一份，旧的先摘掉，避免同一文档跑两遍。 */
+async function ensureDocumentScript(session) {
+  const p = clientPayload();
+  const cur = scriptIds.get(session.sessionId);
+  if (cur && cur.key === p.key) return true;
+  if (cur && cur.id) {
+    await session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: cur.id }, 4000).catch(() => {});
+    scriptIds.delete(session.sessionId);
+  }
+  try {
+    const r = await session.send('Page.addScriptToEvaluateOnNewDocument', { source: p.code }, 8000);
+    scriptIds.set(session.sessionId, { id: r && r.identifier, key: p.key });
+    return true;
+  } catch (err) {
+    log(`注册新文档脚本失败：${err.message}`);
+    return false;
+  }
+}
+
+/** 在当前文档里执行注入载荷。 */
+async function evalPayload(session, tag) {
+  const p = clientPayload();
+  const legacy = p.mode === 'legacy';
+  const out = await evalText(
+    (m, params, t) => session.send(m, params, t),
+    p.code,
+    legacy ? 25000 : 12000,
+    legacy,
+  );
+  const text = String(out ?? '');
+  if (text.startsWith('EXC ') || text.startsWith('ERR ')) {
+    log(`${tag} 失败：${text.slice(0, 160)}`);
+    return false;
+  }
+  lastInjectedAt = Date.now();
+  log(`${tag} -> ${p.mode}${text ? ' ' + text.slice(0, 40) : ''}`);
+  return true;
 }
 
 async function preparePage(session, url, { paused = false } = {}) {
   // 关键约束（实测）：Codex 26.10 的 app:// 文档一旦被 Page.reload，就会退化成
-  // 「骨架在、文本空白」，所以注入路径里不能再有重载这个动作。
+  // 「骨架在、文本空白」，所以正常路径里不能有重载这个动作。
   // 无重载注入要求 bypass 在文档执行脚本之前就位 —— 这就是 autoAttach 用
   // waitForDebuggerOnStart:true 的原因：页面在创建时被暂停，bypass + 新文档脚本
   // 装好之后再放行。
@@ -112,127 +251,53 @@ async function preparePage(session, url, { paused = false } = {}) {
       await session.send('Page.setBypassCSP', { enabled: true }, 4000);
       bypassed = true;
     } catch (err) {
-      if (attempt === 2) log(`bypass failed ${String(url).slice(0, 40)}: ${err.message}`);
-      else await new Promise((r) => setTimeout(r, 300));
+      if (attempt === 2) log(`CSP bypass 失败 ${short(url)}：${err.message}`);
+      else await sleep(300);
     }
-  }
-  try {
-    if (!scriptIds.has(session.sessionId)) {
-      const r = await session.send('Page.addScriptToEvaluateOnNewDocument', { source: PAGE_SCRIPT }, 6000);
-      scriptIds.set(session.sessionId, r && r.identifier);
-    }
-  } catch (err) {
-    log(`inject script failed: ${err.message}`);
   }
 
   if (paused) {
-    // 放行渲染进程；后续文档由上面注册的新文档脚本自动带客户端。
+    // 文档起点：注册好新文档脚本就够了，脚本会在文档执行时自己跑起来，
+    // 不需要再从外面 evaluate 一次（那条路会把同一个载荷跑两遍）。
+    await ensureDocumentScript(session);
     await session.send('Runtime.runIfWaitingForDebugger', {}, 5000)
-      .catch((err) => log(`runIfWaitingForDebugger failed: ${err.message}`));
+      .catch((err) => log(`放行渲染进程失败：${err.message}`));
     await waitReady(session);
-  }
-
-  const already = await session.send('Runtime.evaluate', {
-    // 只看 __CWPE_BOOTED__：一键原生模式下页面里没有 #cwpe-layer，不能因此判定「没客户端」
-    // 否则注入器会每隔一会儿重注入一次，把原生模式冲掉。
-    expression: '!!window.__CWPE_BOOTED__',
-    returnByValue: true,
-  }, 4000).catch(() => null);
-  if (already && already.result && already.result.value === true) {
-    log('客户端已在 -> 不重复注入');
-    log(`prepared ${String(url).slice(0, 40)} bypass=${bypassed} paused=${paused} session=${session.sessionId.slice(0, 8)}`);
+    if (await waitBooted(session, 6000)) {
+      log(`document start 注入成功（bypass=${bypassed}）`);
+      return;
+    }
+    // 新文档脚本没生效（极罕见：注册晚了）：补一次就地注入。
+    await evalPayload(session, 'document start 兜底');
+    log(`prepared ${short(url)} bypass=${bypassed} paused=true booted=${await isBooted(session)}`);
     return;
   }
 
-  // 冷页面判定：文档还没就绪，或 #root 里还没有文本 —— 这种状态下 reload 不会丢状态。
-  const cold = await session.send('Runtime.evaluate', {
-    expression: `(document.readyState !== 'complete') || ((document.getElementById('root')?.innerText || '').trim().length < 20)`,
-    returnByValue: true,
-  }, 4000).catch(() => null);
-  const isCold = !!(cold && cold.result && cold.result.value);
+  // 已加载页面：先确认这条 session 真的能用。Codex++ 会抢同一个 target，target 正在
+  // 导航时命令一律 timeout —— 不确认就直接动手，失败方式是一串 timeout，事后分不清
+  // 是 session 坏了还是页面坏了（19:03 那次日志就是这么脏的）。
+  const st = await evalState(session);
+  if (!st) { log(`session 不可用，跳过 ${short(url)}`); return; }
 
-  // 暂停起步（waitForDebuggerOnStart）时先直接试一次：bypass 若在文档创建之前生效，
-  // 这一次就能成，完全不用动页面。失败再退回「bypass + 重载一次」。
-  if (paused) {
-    const ok = await evalIntoSession(session, 'paused-start');
-    if (ok) {
-      log(`prepared ${String(url).slice(0, 40)} bypass=${bypassed} paused=true cold=${isCold} session=${session.sessionId.slice(0, 8)}`);
-      return;
-    }
+  await ensureDocumentScript(session);
+  if (st.booted) {
+    log(`客户端已在（${short(url)} bypass=${bypassed}）`);
+    return;
   }
 
-  if (bypassed && (isCold || Date.now() - lastReloadAt > 60000)) {
+  // 晚到的情形：bypass 对已加载文档无效。页面还空着（cold）时重载最划算 ——
+  // bypass 已经开在 target 上，重载后的新文档直接吃到 bypass + 新文档脚本。
+  if (bypassed && st.cold && Date.now() - lastReloadAt > 60000) {
     lastReloadAt = Date.now();
-    log(`页面无客户端 -> bypass + 重载一次（cold=${isCold}）`);
+    log('晚到 + 空页面 -> bypass + 重载一次');
     await session.send('Page.reload', { ignoreCache: false }, 8000).catch(() => {});
-    await reloadSameSession(session);
-  } else {
-    await evalIntoSession(session, paused ? 'paused-start' : 'page complete');
+    await waitReady(session);
+    await session.send('Page.setBypassCSP', { enabled: true }, 4000).catch(() => {});
   }
-  log(`prepared ${String(url).slice(0, 40)} bypass=${bypassed} paused=${paused} cold=${isCold} session=${session.sessionId.slice(0, 8)}`);
-}
 
-/** 等当前文档就绪（不重载）。 */
-async function waitReady(session) {
-  for (let i = 0; i < 20; i++) {
-    await new Promise((r) => setTimeout(r, 1000));
-    const r = await session.send('Runtime.evaluate', { expression: 'document.readyState', returnByValue: true }, 4000).catch(() => null);
-    if (r && r.result && r.result.value === 'complete') return true;
-  }
-  return false;
+  await evalPayload(session, 'page ready');
+  log(`prepared ${short(url)} bypass=${bypassed} paused=false booted=${await isBooted(session)}`);
 }
-
-/**
- * 在当前文档里执行加载器（默认路径）。
- * bypass 顺手开一下：对已加载文档无效，但不会造成任何副作用。
- * 加载器返回 "ERR ...CSP..." 时，只有 CWPE_INJECTOR_RELOAD=1 才退回「重载一次」。
- */
-async function evalIntoSession(session, tag) {
-  await session.send('Page.setBypassCSP', { enabled: true }, 3000).catch(() => {});
-  let out = '';
-  try {
-    const r = await session.send('Runtime.evaluate', {
-      expression: PAGE_SCRIPT, awaitPromise: true, userGesture: true, returnByValue: true,
-    }, 25000);
-    out = String((r && r.result && r.result.value) ?? '');
-  } catch (err) {
-    out = 'ERR ' + err.message;
-  }
-  log(`${tag} loader -> ${out.slice(0, 60)}`);
-  if (out.startsWith('ok')) { lastInjectedAt = Date.now(); return true; }
-  if (process.env.CWPE_INJECTOR_RELOAD === '1' && Date.now() - lastReloadAt > 60000) {
-    lastReloadAt = Date.now();
-    log('loader 未成功 -> 按 CWPE_INJECTOR_RELOAD=1 重载一次');
-    await session.send('Page.reload', { ignoreCache: false }, 6000).catch(() => {});
-    await reloadSameSession(session);
-    return true;
-  }
-  return false;
-}
-
-/** reload 后在原 session 上等文档就绪，再执行加载器。 */
-async function reloadSameSession(session) {
-  let ready = '';
-  for (let i = 0; i < 20; i++) {
-    await new Promise((r) => setTimeout(r, 1000));
-    try {
-      const r = await session.send('Runtime.evaluate', { expression: 'document.readyState', returnByValue: true }, 4000);
-      ready = r && r.result && r.result.value;
-    } catch { ready = ''; }
-    if (ready === 'complete') break;
-  }
-  log(`post-reload readyState=${ready || 'unknown'}`);
-  await session.send('Page.setBypassCSP', { enabled: true }, 5000).catch(() => {});
-  try {
-    const r = await session.send('Runtime.evaluate', {
-      expression: PAGE_SCRIPT, awaitPromise: true, userGesture: true, returnByValue: true,
-    }, 25000);
-    log(`post-reload loader -> ${String(r && r.result && r.result.value).slice(0, 60)}`);
-  } catch (err) {
-    log(`post-reload loader failed: ${err.message}`);
-  }
-}
-
 
 async function connect() {
   const port = debugPort();
@@ -241,14 +306,25 @@ async function connect() {
     // 端口探测要快：Codex 的 CDP 端点先起来、页面 target 几百毫秒后才创建，
     // 只有抢在 target 创建之前 setAutoAttach(waitForDebuggerOnStart) 才能做到
     // 「不重载注入」。慢一步就只剩冷页面 reload 这一条退路。
-    ver = await (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(700) })).json();
-  }
-  catch { return false; }
+    const res = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(500) });
+    ver = await res.json();
+  } catch { return false; }
 
   ws = new WebSocket(ver.webSocketDebuggerUrl);
-  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('ws open failed')); });
+  // 握手必须有超时：没有它，一次卡住的 upgrade 会把整条重连循环拖死 ——
+  // 表现就是 Codex 重启后注入器几十秒不重连，页面早就加载完了。
+  const opened = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 3000);
+    ws.onopen = () => { clearTimeout(timer); resolve(true); };
+    ws.onerror = () => { clearTimeout(timer); resolve(false); };
+  });
+  if (!opened) {
+    try { ws.close(); } catch { /* ignore */ }
+    ws = null;
+    return false;
+  }
 
-  ws.onmessage = async (ev) => {
+  ws.onmessage = (ev) => {
     const m = JSON.parse(ev.data);
     if (m.id && rootWaiters.has(m.id)) {
       const { resolve, reject } = rootWaiters.get(m.id);
@@ -263,13 +339,13 @@ async function connect() {
       const session = new Session(ws, sessionId);
       sessions.set(sessionId, session);
       if (targetInfo.type === 'page' && isCodexPage(targetInfo.url)) {
-        // 页面按 waitForDebuggerOnStart 暂停着交给我们：bypass + 新文档脚本装好
-        // 之后在 preparePage 里放行。整条路径没有 Page.reload。
-        await preparePage(session, targetInfo.url, { paused: !!waitingForDebugger || true });
+        // 不 await：preparePage 里有秒级的等待，await 会把整条消息循环堵住，
+        // 别的 target 的暂停/放行全被延后（Codex 自己的 webview 会因此卡住）。
+        preparePage(session, targetInfo.url, { paused: !!waitingForDebugger })
+          .catch((err) => log(`prepare 失败：${err.message}`));
       } else {
         // 别的 target（sandbox webview 等）也要放行，否则会一直卡在暂停。
-        await session.send('Runtime.runIfWaitingForDebugger', {}, 5000)
-          .catch(() => {});
+        session.send('Runtime.runIfWaitingForDebugger', {}, 5000).catch(() => {});
       }
     }
     if (m.method === 'Target.detachedFromTarget') {
@@ -280,25 +356,25 @@ async function connect() {
   ws.onclose = () => { ws = null; sessions.clear(); scriptIds.clear(); lastReloadAt = 0; log('cdp closed; reconnect later'); };
   ws.onerror = () => { /* close handler takes over */ };
 
-  await rootSend('Target.setDiscoverTargets', { discover: true });
+  // 抢时序：autoAttach 必须是第一条命令。页面 target 一经创建就会被暂停，
+  // bypass 与新文档脚本才有机会赶在文档脚本之前就位。
   await rootSend('Target.setAutoAttach', {
     autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'page' }],
-  });
+  }, 5000);
+  await rootSend('Target.setDiscoverTargets', { discover: true }, 5000);
 
-  // 已经开着的页面：不重载，只补 bypass + 直接 eval 加载器。
-  // 这一路只在「注入器比 Codex 晚启动」时才会走到；bypass 对已加载文档无效，
-  // 所以这里的结果通常是 ERR CSP —— 记一条日志，等下一次自然导航（点开对话、
-  // Codex++ 重启）时由新文档脚本接管。
-  const { targetInfos } = await rootSend('Target.getTargets');
-  for (const ti of targetInfos) {
+  // 已经开着的页面：不 await，避免拖住连接流程；能补的就补，补不了交给探测循环。
+  // 单个 target 掉线不能把整条连接判死 —— 它只是没吃到 bypass，探测循环还会兜。
+  const targets = await rootSend('Target.getTargets', {}, 8000).catch(() => ({ targetInfos: [] }));
+  for (const ti of targets.targetInfos || []) {
     if (ti.type !== 'page' || !isCodexPage(ti.url)) continue;
     try {
-      const { sessionId } = await rootSend('Target.attachToTarget', { targetId: ti.targetId, flatten: true });
+      const { sessionId } = await rootSend('Target.attachToTarget', { targetId: ti.targetId, flatten: true }, 8000);
       const session = new Session(ws, sessionId);
       sessions.set(sessionId, session);
-      await preparePage(session, ti.url, { paused: false });
+      preparePage(session, ti.url, { paused: false }).catch((err) => log(`attach existing failed: ${err.message}`));
     } catch (err) {
-      log(`attach existing failed: ${err.message}`);
+      log(`attach ${short(ti.url)} 失败（继续）：${err.message}`);
     }
   }
   log(`connected on ${port} (${ver.Browser})`);
@@ -310,12 +386,13 @@ async function connect() {
 // 用户打游戏时被弹窗打断——所以并入这个常驻进程（无窗口，stdio 全忽略）。
 const STANDALONE = join(HERE, 'standalone.mjs');
 let hostDownSince = 0;
-setInterval(async () => {
+async function checkHost() {
   let healthy = false;
   try {
-    const res = await fetch(`http://127.0.0.1:${process.env.CODEXP_WE_PORT || 9327}/wallpaper-engine/inventory`, { cache: 'no-store' });
+    const res = await fetch(`${APP_BASE}/wallpaper-engine/inventory`, { cache: 'no-store' });
     healthy = res.ok;
   } catch { healthy = false; }
+  hostOk = healthy;
   if (healthy) { hostDownSince = 0; return; }
   if (!hostDownSince) hostDownSince = Date.now();
   // 至少等 10 秒再动手，避免和任务自己的启动/重启抢端口
@@ -329,19 +406,21 @@ setInterval(async () => {
   } catch (err) {
     log(`spawn host failed: ${err.message}`);
   }
-}, 15000);
+}
+// 立刻问一次，别让第一分钟内「宿主明明活着」却因为 hostOk=false 漏判 CSP
+checkHost();
+setInterval(checkHost, 15000);
 
 // ── 独立连接的自检与修复 ───────────────────────────────────────────────────
 // autoAttach 拿到的 session 经常被 Codex++ 抢占，Page.setBypassCSP 直接 timeout。
-// 所以另开一条裸连接到 page target，自己做「探测 → bypass → reload → 注入」，
-// 不依赖 attach 时机。
+// 所以另开一条裸连接到 page target，自己做「探测 → 补注入」，不依赖 attach 时机。
 function withWs(wsUrl, fn) {
   return new Promise((resolve) => {
     const sock = new WebSocket(wsUrl);
     let n = 0;
     const waiters = new Map();
     let done = false;
-    const finish = (v) => { if (done) return; done = true; try { sock.close(); } catch {} resolve(v); };
+    const finish = (v) => { if (done) return; done = true; try { sock.close(); } catch { /* ignore */ } resolve(v); };
     sock.onmessage = (ev) => {
       const m = JSON.parse(ev.data);
       if (!m.id || !waiters.has(m.id)) return;
@@ -356,80 +435,114 @@ function withWs(wsUrl, fn) {
       setTimeout(() => { if (waiters.has(id)) { waiters.delete(id); rej(new Error('timeout ' + method)); } }, timeoutMs);
     });
     sock.onopen = async () => {
-      try { resolve(await fn(send)); } catch (e) { resolve({ error: e.message }); }
-      finally { finish(); }
+      try { resolve(await fn(send)); } catch (e) { resolve({ error: e.message }); } finally { finish(); }
     };
     sock.onerror = () => finish({ error: 'ws' });
-    setTimeout(() => finish({ error: 'ws-timeout' }), 40000);
+    setTimeout(() => finish({ error: 'ws-timeout' }), 60000);
   });
 }
 
 async function findCodexPage() {
   try {
-    const list = await (await fetch(`http://127.0.0.1:${debugPort()}/json/list`)).json();
+    const list = await (await fetch(`http://127.0.0.1:${debugPort()}/json/list`, { signal: AbortSignal.timeout(1500) })).json();
     return list.find((t) => t.type === 'page' && isCodexPage(t.url));
   } catch { return null; }
 }
 
-/** 探测 + 必要时重装。返回 true 表示页面已有客户端。 */
+/**
+ * 探测 + 必要时补注入。返回 true 表示页面已有可用客户端。
+ *
+ * 三种状态分开处理，别混成一句「没客户端」：
+ *   - 没注入      -> 就地补一次（表达式就是源码，不再依赖页面网络）
+ *   - 注入了但源码换代 -> 重注入
+ *   - 注入了、CSP 挡住 -> 客户端自己会挂「壁纸未加载」胶囊；这里只报一次根因
+ */
 async function probeAndRepair() {
   const page = await findCodexPage();
   if (!page) return false;
-  const probe = await withWs(page.webSocketDebuggerUrl, async (send) => {
-    const r = await send('Runtime.evaluate', { expression: '!!window.__CWPE_BOOTED__', returnByValue: true }, 6000);
-    return !!(r && r.result && r.result.value);
-  });
-  if (probe === true) return true;
-  log(`probe: 页面无客户端（${JSON.stringify(probe).slice(0, 40)}）-> 就地注入`);
-  const fresh = await findCodexPage();
-  if (!fresh) return false;
-  const out = await withWs(fresh.webSocketDebuggerUrl, async (send) => {
-    await send('Page.enable', {}, 5000).catch(() => {});
-    await send('Page.setBypassCSP', { enabled: true }, 5000).catch((e) => log(`reinstall bypass: ${e.message}`));
-    const r = await send('Runtime.evaluate', { expression: PAGE_SCRIPT, awaitPromise: true, returnByValue: true, userGesture: true }, 25000);
-    const val = r && r.result && r.result.value;
-    // 已经加载的文档拿不到 bypass —— 只能重载一次。60 秒节流，避免把页面刷成幻灯片。
-    if (val && String(val).startsWith('ok')) return val;
-    if (Date.now() - lastReloadAt < 60000) return val;
-    lastReloadAt = Date.now();
-    log('reinstall: 就地注入被拦 -> bypass + 重载一次');
-    await send('Page.reload', { ignoreCache: false }, 8000).catch(() => {});
-    for (let i = 0; i < 20; i++) {
-      await new Promise((r2) => setTimeout(r2, 1000));
-      const st = await send('Runtime.evaluate', { expression: 'document.readyState', returnByValue: true }, 4000).catch(() => null);
-      if (st && st.result && st.result.value === 'complete') break;
+  const want = clientPayload();
+  const st = await withWs(page.webSocketDebuggerUrl, async (send) => {
+    let s = await evalState({ send });
+    if (!s) return { booted: false, error: 'no-state' };
+    if (!s.booted || (s.key !== want.key && want.mode === 'inline')) {
+      const out = await evalText(send, want.code, want.mode === 'legacy' ? 25000 : 12000, want.mode === 'legacy');
+      await sleep(400);
+      s = (await evalState({ send })) || s;
+      s.reinjected = true;
+      s.injectOut = String(out ?? '').slice(0, 80);
+      if (!s.booted) return s;
     }
-    await send('Page.setBypassCSP', { enabled: true }, 5000).catch(() => {});
-    const r2 = await send('Runtime.evaluate', { expression: PAGE_SCRIPT, awaitPromise: true, returnByValue: true, userGesture: true }, 25000);
-    return r2 && r2.result && r2.result.value;
+    // 页面里能不能连到宿主：宿主本身可达、页面却连不上，那就只剩 CSP 一种解释。
+    if (hostOk) {
+      s.net = String(await evalText(send, FETCH_PROBE_EXPR, 8000, true)).slice(0, 60);
+      s.blocked = s.net === 'blocked';
+      if (s.blocked) {
+        await evalText(send, 'window.__CWPE_CSP_CHIP__ && window.__CWPE_CSP_CHIP__(true)', 4000);
+        s.chip = true;
+      }
+    }
+    return s;
   });
-  log(`reinstall -> ${JSON.stringify(out).slice(0, 60)}`);
-  return out && String(out).startsWith('ok');
+
+  if (!st || st.booted !== true) {
+    injectFailStreak++;
+    log(`probe: 页面仍无客户端（${JSON.stringify(st).slice(0, 160)}），第 ${injectFailStreak} 次`);
+    return false;
+  }
+  injectFailStreak = 0;
+
+  if (st.blocked) {
+    const note = `注入时机错过（bypass 晚于文档创建）：${short(st.title) || 'app://'} 里壁纸被页面 CSP 挡住，客户端已就位，等下一次文档重建`;
+    if (note !== lastBlockedNote) {
+      lastBlockedNote = note;
+      log(note);
+      log('  重载一次能修好，但会结束正在跑的 turn；默认不自动做，页面左下角胶囊点一下就重载。');
+    }
+    if (SAFE_RELOAD && st.cold && Date.now() - lastReloadAt > 120000) {
+      lastReloadAt = Date.now();
+      log('CWPE_INJECTOR_SAFE_RELOAD=1 且页面空着 -> 重载一次');
+      await withWs(page.webSocketDebuggerUrl, async (send) => {
+        await send('Page.setBypassCSP', { enabled: true }, 5000).catch(() => {});
+        await send('Page.reload', { ignoreCache: false }, 8000).catch(() => {});
+      });
+    }
+    return false;
+  }
+
+  lastBlockedNote = '';
+  return true;
 }
 
-setInterval(() => { probeAndRepair().catch(() => {}); }, 15000);
+// 探测节奏：前 2 分钟 5 秒一次（覆盖 Codex 启动那段竞态），之后 15 秒；
+// 连续失败退避到 2 分钟，避免每轮都去打扰页面。
+async function loopProbe() {
+  const startedAt = Date.now();
+  try { await probeAndRepair(); } catch { /* ignore */ }
+  const fast = Date.now() - startedAt < 120000 ? 5000 : 15000;
+  const delay = injectFailStreak >= 4 ? 120000 : fast;
+  setTimeout(loopProbe, delay);
+}
+loopProbe();
 
 // 向宿主报活：宿主在 45 秒收不到心跳时就重新拉起本进程（双向看护）。
 setInterval(() => {
-  fetch(`http://127.0.0.1:${process.env.CODEXP_WE_PORT || 9327}/wallpaper-engine/injector-alive`, {
-    method: 'POST', cache: 'no-store',
-  }).catch(() => {});
+  fetch(`${APP_BASE}/wallpaper-engine/injector-alive`, { method: 'POST', cache: 'no-store' }).catch(() => {});
 }, 10000);
 
-let backoff = 100;
+let backoff = 150;
 for (;;) {
   try {
     if (!ws) {
       const ok = await connect();
-      if (!ok) { await new Promise((r) => setTimeout(r, backoff)); continue; }
-      backoff = 100;
+      if (!ok) { await sleep(backoff); backoff = Math.min(backoff * 2, 1000); continue; }
+      backoff = 150;
     }
-    await new Promise((r) => setTimeout(r, 2000));
+    await sleep(1000);
   } catch (err) {
     log(`loop error: ${err.message}`);
     try { ws && ws.close(); } catch { /* ignore */ }
     ws = null;
-    await new Promise((r) => setTimeout(r, backoff));
+    await sleep(backoff);
     backoff = Math.min(backoff * 2, 1000);
   }
 }

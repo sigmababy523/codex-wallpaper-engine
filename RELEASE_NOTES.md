@@ -1,3 +1,22 @@
+## 1.0.1 —— 注入时机修复
+
+**问题**：Codex 重启后壁纸没出来，按钮也不见了，`injector.log` 里只剩一串
+
+```
+reinstall -> "ERR Failed to fetch (127.0.0.1:9327)"
+```
+
+**根因**：注入器连上 CDP 的时间晚于 Codex 页面的创建时间。`Page.setBypassCSP` 只对 bypass 之后新建的文档生效，对已经加载完的文档无效；而旧注入器是在页面里 `fetch('/wallpaper-engine/client.js')` 再 `eval` —— 页面 CSP 是 `default-src 'none'`，这条请求直接被拦。两者叠加，注入器一旦晚到就永久失败，每隔几分钟重试一次、每次都失败，页面上连按钮都不出现。放大这个竞态的三处细节：`new WebSocket` 的 onopen 没有超时；`ws.onmessage` 里 `await preparePage` 堵住整条消息循环；`paused: !!waitingForDebugger || true` 恒真。
+
+**改法**：
+
+1. 注入载荷改成内联执行（`server/inject-payload.mjs`）——把客户端源码当字面量拼进表达式，走 `Runtime.evaluate` / `addScriptToEvaluateOnNewDocument`，不再经过页面网络，也不再依赖页面里的 `eval`（CSP 同样禁它）。载荷在执行前用 `vm.Script` 做语法自检，源码坏了退回旧加载器兜底。
+2. 抢时序（`server/injector.mjs` 重写）——`Target.setAutoAttach`（`waitForDebuggerOnStart: true`）是连接后的第一条命令，页面一创建就被暂停在文档起点，bypass 和新文档脚本装好之后再放行，整条路径没有 `Page.reload`。ws 握手加 3 秒超时，`preparePage` 不再堵消息循环，`paused` 用真实值。
+3. 兜底可见（`server/wallpaper-page.js`）——真的晚了半步时，客户端挂一枚「壁纸未加载 · 点此修复」的胶囊（`window.__CWPE_CSP_CHIP__`），点一下重载。重载会中断正在生成的回复，所以不做自动重载，只在你点了才动。
+4. 单测（`tools/verify-inject-payload.mjs`，`npm test`）——vm 沙箱里钉住载荷的每条约束：可编译、换代先清状态、异常落 `__CWPE_INJECT_ERROR__`、载荷不含 `eval` / `new Function`、assetKey 转义。
+
+**注意**：本版只提交源码修复，安装包仍是 1.0.0 那次构建，下一版一并重打。
+
 ## Codex++ 壁纸引擎 1.0.0
 
 给 **Codex 桌面版**加一层壁纸和毛玻璃外观：视频 / 图片 / 场景壁纸铺在最下层，侧边栏、输入框、浮层面板全部半透明玻璃，圆角、模糊、透明度都能自己调。装完 Codex 左下角多一个壁纸按钮，所有设置都在里面。
