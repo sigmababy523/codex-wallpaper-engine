@@ -1,3 +1,19 @@
+## 1.0.2 —— 「点修复」100% 生效
+
+**问题**：1.0.1 之后胶囊能出现了，但点它经常白点一次 —— 页面重载了，壁纸还是不出来；有时还要等十几秒才看出结果。
+
+**根因**：胶囊点击只是 `location.reload()`。重载出来的新文档照样吃页面 CSP（`connect-src` 不含 `127.0.0.1:9327`），所以是碰运气。实测确认：`Page.setBypassCSP` 对已加载文档无效（before/after 都还是 `Failed to fetch`），但对**之后创建的文档**有效 —— 顺序必须是「先 bypass、再重载」，而页面自己没法先 bypass。
+
+**改法**：
+
+1. 胶囊点击改走 CDP binding（`Runtime.addBinding('__cwpeHost')`）把请求交给注入器；注入器收到后 `Page.setBypassCSP(true)` → `Page.reload`。实测从点击到壁纸回来 1.4 秒，连续两轮都成立。binding 不受页面 CSP 约束，页面里的 fetch 被拦也能用。
+2. binding 不跨导航存活（重载后 `window.__cwpeHost` 变 undefined，实测），所以注入器在 `Page.loadEventFired` 上重新注册一次，并在探测循环里兜底补。
+3. 冷启动自动修：文档年龄 < 20 秒（Codex 刚启动、没有 turn 在跑）时，注入器自己 bypass + 重载，用户什么都不用点。实测「页面先建、注入器晚到 400ms」的情形，1 秒恢复。
+4. 胶囊即时出现：客户端自己的首次拉取失败就挂胶囊（不再等注入器下一轮探测，最多省 15 秒）。
+5. 修掉 `Duplicate id in protocol request` / `timeout Runtime.addBinding` 那一串脏日志：session 命令和根命令现在共用一条 id 序列；同一个 target 不再被 autoAttach 和 getTargets 各挂一次（重复 session 发命令一律 timeout）。
+
+**注意**：本版只提交源码，安装包仍是 1.0.0 那次构建。
+
 ## 1.0.1 —— 注入时机修复
 
 **问题**：Codex 重启后壁纸没出来，按钮也不见了，`injector.log` 里只剩一串
