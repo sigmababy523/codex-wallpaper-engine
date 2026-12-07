@@ -130,6 +130,10 @@ const scriptIds = new Map();    // sessionId -> { id, key }
 // 只会把日志刷脏。
 const targetSessions = new Map();
 let lastReloadAt = 0;           // 上次主动重载的时间戳（8 秒节流）
+let lastRepairAt = 0;           // 上次「bypass + 重载」的时间戳（判断新文档有没有吃上 bypass）
+let lastRepairFailed = 0;       // 上次「重载了但照样被拦」的时间戳（进冷却，别再转圈）
+const REPAIR_COOLDOWN_MS = 300000;
+const PROCESS_STARTED_AT = Date.now();
 let mainSession = null;         // Codex 页面的那条 session（注册 binding 只能走它）
 let lastInjectedAt = 0;         // 上次成功执行注入的时间戳
 let injectFailStreak = 0;       // 连续失败次数：多了就退避，别每轮都去打扰页面
@@ -146,6 +150,7 @@ const STATE_EXPR = `JSON.stringify({
   error: window.__CWPE_INJECT_ERROR__ || '',
   ready: document.readyState,
   ageMs: Math.max(0, Math.round(Date.now() - (performance.timeOrigin || Date.now()))),
+  docBornAt: Math.round(performance.timeOrigin || Date.now()),
   cold: (document.readyState !== 'complete') || ((document.getElementById('root')?.innerText || '').trim().length < 20),
   title: document.title || ''
 })`;
@@ -206,9 +211,20 @@ function installBridge(session) {
  *「Failed to fetch (127.0.0.1:9327)」；但它对**之后创建的文档**有效，重载后的新文档
  * blocked=false、fetch ok 200、壁纸立刻出来。顺序反了就只是白重载一次。
  */
-async function repairReload(session, why) {
+async function repairReload(session, why, { docBornAt = 0, force = false } = {}) {
   if (Date.now() - lastReloadAt < 8000) return false;
+  // 防转圈：如果当前文档是在上一次「bypass + 重载」之后才建的，说明 bypass 压根没罩住
+  // 它，再重载一次只会再造一个同样的文档 —— 20:52 那次的 9.5 秒一循环就是这么转起来的
+  // （每次重载都产出「刚建的文档」，而「刚建」正是触发自动重载的条件）。
+  if (docBornAt && lastRepairAt && docBornAt > lastRepairAt && !force) {
+    if (Date.now() - lastRepairFailed > REPAIR_COOLDOWN_MS) {
+      lastRepairFailed = Date.now();
+      log(`上次重载后的新文档仍被 CSP 拦住（age=${Math.round((Date.now() - docBornAt) / 1000)}s）：停止自动重载 5 分钟，只留胶囊`);
+    }
+    return false;
+  }
   lastReloadAt = Date.now();
+  lastRepairAt = Date.now();
   let bypassed = false;
   try {
     await session.send('Page.setBypassCSP', { enabled: true }, 4000);
@@ -222,8 +238,18 @@ async function repairReload(session, why) {
     log(`修复重载失败：${err.message}`);
     return false;
   }
-  log(`已重载修复（${why}，bypass=${bypassed}）：新文档不吃页面 CSP，壁纸随即出现`);
-  return true;
+  log(`已重载修复（${why}，bypass=${bypassed}）`);
+  // 重载是否真的解决了问题，只认页面里的 fetch 结果 —— 不认我们自己那个 bypass 变量。
+  await sleep(3500);
+  const net = String(await evalText((m, p, t) => session.send(m, p, t), FETCH_PROBE_EXPR, 8000, true)).slice(0, 40);
+  if (net === 'ok') {
+    lastRepairFailed = 0;
+    log('修复结果：页面已能连到宿主（CSP 不再拦）');
+  } else {
+    lastRepairFailed = Date.now();
+    log(`修复结果：页面 fetch 仍是 ${net} —— bypass 对这个文档无效，进入 5 分钟冷却`);
+  }
+  return net === 'ok';
 }
 
 async function isBooted(session) {
@@ -354,7 +380,7 @@ async function preparePage(session, url, { paused = false } = {}) {
   // 生成的回复，那种情况留给左下角胶囊由用户决定。
   if (st.ageMs < COLD_DOC_MS && Date.now() - lastReloadAt > 8000) {
     await evalPayload(session, 'page ready');    // 先把界面/胶囊就位，重载失败也有兜
-    if (await repairReload(session, `启动冷页面 age=${st.ageMs}ms`)) return;
+    if (await repairReload(session, `启动冷页面 age=${st.ageMs}ms`, { docBornAt: st.docBornAt })) return;
   }
 
   await evalPayload(session, 'page ready');
@@ -408,7 +434,7 @@ async function connect() {
         try { kind = (JSON.parse(raw) || {}).t || 'unknown'; } catch { kind = raw.slice(0, 20); }
         if (kind === 'repair') {
           log('页面请求修复（胶囊）-> bypass + 重载');
-          repairReload(session, '用户点胶囊').catch((err) => log(`修复失败：${err.message}`));
+          repairReload(session, '用户点胶囊', { force: true }).catch((err) => log(`修复失败：${err.message}`));
         }
       }
     }
@@ -426,9 +452,16 @@ async function connect() {
       const { sessionId, targetInfo, waitingForDebugger } = m.params;
       const session = new Session(ws, sessionId);
       sessions.set(sessionId, session);
-      const dup = targetSessions.has(targetInfo.targetId);
-      if (!dup) targetSessions.set(targetInfo.targetId, sessionId);
-      if (targetInfo.type === 'page' && isCodexPage(targetInfo.url) && !dup) {
+      const prevId = targetSessions.get(targetInfo.targetId);
+      // 同一个 target 来了新 session：旧的那条已经废了（命令一律 timeout），
+      // 直接换人。以前这里是「有就跳过」，结果新 session 永远拿不到 bypass 和
+      // binding，日志里就只剩每 5 秒一条 `binding 注册失败：timeout`。
+      if (prevId && prevId !== sessionId) {
+        sessions.delete(prevId);
+        scriptIds.delete(prevId);
+      }
+      targetSessions.set(targetInfo.targetId, sessionId);
+      if (targetInfo.type === 'page' && isCodexPage(targetInfo.url)) {
         // 不 await：preparePage 里有秒级的等待，await 会把整条消息循环堵住，
         // 别的 target 的暂停/放行全被延后（Codex 自己的 webview 会因此卡住）。
         preparePage(session, targetInfo.url, { paused: !!waitingForDebugger })
@@ -544,6 +577,36 @@ async function findCodexPage() {
 }
 
 /**
+ * 拿一条「现在真的能用」的页面 session。
+ *
+ * 为什么不在探测里另开 ws 干修复：另开的连接一关，target 上那条 autoAttach
+ * session 就一起僵掉，之后的 `Runtime.addBinding` 全部 timeout（实测每 5 秒刷一条），
+ * bypass 也就再没人去设。修复动作统一走这条有主的 session。
+ */
+async function pageSession() {
+  if (mainSession && (await evalState(mainSession))) return mainSession;
+  const page = await findCodexPage();
+  if (!page) return null;
+  try {
+    const { sessionId } = await rootSend('Target.attachToTarget', { targetId: page.targetId, flatten: true }, 6000);
+    const session = new Session(ws, sessionId);
+    sessions.set(sessionId, session);
+    const prevId = targetSessions.get(page.targetId);
+    if (prevId && prevId !== sessionId) { sessions.delete(prevId); scriptIds.delete(prevId); }
+    targetSessions.set(page.targetId, sessionId);
+    mainSession = session;
+    await installBridge(session);
+    await session.send('Page.enable', {}, 4000).catch(() => {});
+    await session.send('Page.setBypassCSP', { enabled: true }, 4000).catch(() => {});
+    log('页面 session 已重建（旧的已失效）');
+    return session;
+  } catch (err) {
+    log(`重建页面 session 失败：${err.message}`);
+    return null;
+  }
+}
+
+/**
  * 探测 + 必要时补注入。返回 true 表示页面已有可用客户端。
  *
  * 三种状态分开处理，别混成一句「没客户端」：
@@ -587,13 +650,19 @@ async function probeAndRepair() {
 
   // 页面里的回传通道要是丢了（换 target、session 重连后没补上），这里补一次；
   // 只能走 session —— 同一个 target 上第二条连接调 Runtime.addBinding 会 timeout。
-  if (st.bridge !== 'function' && mainSession) await installBridge(mainSession);
+  if (st.bridge !== 'function') {
+    const s = await pageSession();
+    if (s) await installBridge(s);
+  }
 
   if (st.blocked) {
     // 文档还年轻：没有 turn 在跑，自己修（bypass + 重载）最快，用户什么都不用点。
-    if (st.ageMs < COLD_DOC_MS && Date.now() - lastReloadAt > 8000) {
+    // 前提是这个文档建立在上一次修复尝试之前 —— 否则 bypass 已经罩过它还是被拦，
+    // 再重载就是自触发死循环（重载会产出新的「刚建文档」，正好又满足自动修条件）。
+    if (st.ageMs < COLD_DOC_MS && st.docBornAt <= lastRepairAt && Date.now() - lastReloadAt > 8000) {
       log(`页面被 CSP 挡住且文档刚建（age=${st.ageMs}ms）-> 自动 bypass + 重载`);
-      const ok = await withWs(page.webSocketDebuggerUrl, (send) => repairReload({ send }, '探测发现冷页面'));
+      const s = await pageSession();
+      const ok = s ? await repairReload(s, '探测发现冷页面', { docBornAt: st.docBornAt }) : false;
       if (ok) { lastBlockedNote = ''; return true; }
     }
     const note = `注入时机错过（bypass 晚于文档创建）：${short(st.title) || 'app://'} 里壁纸被页面 CSP 挡住`;
@@ -604,7 +673,8 @@ async function probeAndRepair() {
     }
     if (SAFE_RELOAD && st.cold && Date.now() - lastReloadAt > 120000) {
       log('CWPE_INJECTOR_SAFE_RELOAD=1 且页面空着 -> 重载一次');
-      await withWs(page.webSocketDebuggerUrl, (send) => repairReload({ send }, 'SAFE_RELOAD'));
+      const s = await pageSession();
+      if (s) await repairReload(s, 'SAFE_RELOAD', { docBornAt: st.docBornAt });
     }
     return false;
   }
@@ -618,8 +688,11 @@ async function probeAndRepair() {
 async function loopProbe() {
   const startedAt = Date.now();
   try { await probeAndRepair(); } catch { /* ignore */ }
-  const fast = Date.now() - startedAt < 120000 ? 5000 : 15000;
+  // 「启动后 2 分钟内 5 秒一次」要用进程启动时间算，不能拿单次探测耗时算 ——
+  // 那样永远算出 5 秒，页面被拦时就变成 5 秒一轮的重载循环（实测 9.5 秒一循环）。
+  const fast = Date.now() - PROCESS_STARTED_AT < 120000 ? 5000 : 15000;
   const delay = injectFailStreak >= 4 ? 120000 : fast;
+  if (Date.now() - startedAt > 30000) log(`probe 单轮耗时 ${Date.now() - startedAt}ms`);
   setTimeout(loopProbe, delay);
 }
 loopProbe();
