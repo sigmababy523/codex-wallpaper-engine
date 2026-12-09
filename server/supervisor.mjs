@@ -7,6 +7,7 @@
 // 没装 Codex++、直接从图标点开的 Codex 拿不到这个端口，注入器就干等 —— 这就是"没注入"的真因。
 // 现在趁 Codex 刚起来（默认 45 秒内）带端口重启它；起太久了（怕打断输入）只提示不动手。
 import { appendFileSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { execFileSync, execSync, spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,6 +27,18 @@ const INJECTOR = join(HERE, 'injector.mjs');
 const GUARD = join(HERE, 'catalog-guard.mjs');
 const LAUNCHER = join(HERE, 'launch-codex.mjs');
 const PORT = Number(process.env.CODEXP_CDP_PORT || 9229);
+const LOCK_PORT = Number(process.env.CODEXP_SUPERVISOR_PORT || 9324);
+
+/** 单实例闸门：抢到 9324 的那个才是正主。
+ *  没有它，任务计划 + 启动文件夹两条自启同时生效时会互相 killOrphans 打架：
+ *  新进程把旧进程的宿主/注入器杀光，旧进程下一轮又拉起来，来回对撞。 */
+function acquireLock() {
+  return new Promise((resolve) => {
+    const srv = createServer();
+    srv.once('error', () => resolve(null));
+    srv.listen(LOCK_PORT, '127.0.0.1', () => resolve(srv));
+  });
+}
 
 function cfg() {
   try { return JSON.parse(readFileSync(join(ROOT, 'data', 'config.json'), 'utf8')); } catch { return {}; }
@@ -113,8 +126,8 @@ function hintOnce(pid) {
     'Codex 正在运行，但没有开调试端口，壁纸注入不进去。',
     '',
     '原因：这次是从图标/开始菜单直接打开的 Codex，没带 --remote-debugging-port。',
-    '修法：关掉 Codex，双击「安装.cmd」（或开始菜单里的快捷方式）重新启动。',
-  ].join('\\n');
+    '修法：关掉 Codex，双击桌面「Codex 壁纸」图标重新打开（会带端口启动）。',
+  ].join('\n');
   try {
     spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command',
       `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('${msg.replace(/'/g, "''")}','Codex++ 壁纸引擎')`],
@@ -168,6 +181,8 @@ const shutdown = () => {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
+const lock = await acquireLock();
+if (!lock) process.exit(0);   // 已有 supervisor 在跑：静默退出，别抢子进程
 log('supervisor started (autoAttach=' + AUTO_ATTACH + ' grace=' + GRACE_SECONDS + 's)');
 killOrphans();
 ensureLoopbackExempt();

@@ -22,10 +22,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { activateCodex, codexMain, findCodexAlias, findCodexLauncher, isElevated, killCodex, portOpen, waitPort } from './lib/win.mjs';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(HERE, '..');
 const FORCE = process.argv.includes('--force');
 const CHECK = process.argv.includes('--check');
 const PORT = Number(process.env.CODEXP_CDP_PORT || 9229);
+const LOCK_PORT = Number(process.env.CODEXP_SUPERVISOR_PORT || 9324);
 
 const ARGS = [
   `--remote-debugging-port=${PORT}`,
@@ -58,6 +60,21 @@ const cdp = await portOpen(PORT);
 const main = codexMain();
 const elevated = isElevated();
 
+/** 守护不在就顺手拉起来（9324 是它的单实例闸门）。
+ *  这样「双击桌面 Codex 壁纸」一条路径就够，不用指望计划任务还在 ——
+ *  那个任务被别的卸载程序顺手删过一次，壁纸就整夜没起来。 */
+async function ensureSupervisor() {
+  if (await portOpen(LOCK_PORT)) return true;
+  try {
+    spawn(process.execPath, [join(HERE, 'supervisor.mjs')], {
+      detached: true, stdio: 'ignore', windowsHide: true, cwd: HERE,
+    }).unref();
+    return await waitPort(LOCK_PORT, 10);
+  } catch {
+    return false;
+  }
+}
+
 if (CHECK) {
   console.log(JSON.stringify({ exe, viaAlias, cdp, pid: main && main.pid, elevated }));
   process.exit(cdp ? 0 : 2);
@@ -67,6 +84,7 @@ if (!exe) {
   console.log('找不到 Codex 安装（Get-AppxPackage 里没有 OpenAI.Codex）。先装一次 Codex 桌面版。');
   process.exit(1);
 }
+await ensureSupervisor();
 if (cdp) {
   console.log(`Codex 已经带着调试端口在跑（${PORT}），注入器能连上，不用再启动。`);
   process.exit(0);

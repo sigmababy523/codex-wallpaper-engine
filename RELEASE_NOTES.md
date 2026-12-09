@@ -1,3 +1,35 @@
+## 1.0.6 —— 壁纸选择按客户端隔离 + 引擎重启后自愈
+
+**问题**：官方 Codex 和 DSH 桌面的壁纸是共用切换 —— 在一边换壁纸，另一边立刻跟着变。
+
+**根因**：`DSH_WE_DATA_DIR=E:\AI\DSH\.dsh-wallpaper-engine` 是**用户级环境变量**，两个宿主进程都继承它。`standalone.mjs` 里写的是「没设才设」，于是 Codex 侧的数据目录隔离从未生效，两边读同一份 `config.json`，而壁纸选择就是 `settings.id`。
+
+**改法**：`standalone.mjs` 在 import 插件前**无条件**覆盖 `DSH_WE_DATA_DIR` 到引擎自己的 `data/`；首次启动从原共用 config 做一次性种子（保住用户当前壁纸）；`DSH_WE_UPLOAD_DIR` 仍指向共用上传库 —— 换壁纸分开，库还是同一批文件。
+
+**同版本内的耐久性改动**：
+
+1. `supervisor.mjs` 加 9324 单实例锁（第二个守护进程直接退出，不再抢端口）。
+2. `launch-codex.mjs` 启动前 `ensureSupervisor()`：桌面快捷方式走一条路就能把守护拉起来，不再赌计划任务还在。
+3. `install-tasks.ps1` 补注册启动文件夹 `CodexPP-Supervisor.lnk` 与桌面 `Codex-Wallpaper.lnk`；新增 `launch-codex.vbs`。
+4. `injector.mjs` 换 Codex 实例时清空修复账本（`curTargetId` 变化即重置），自触发闸门改成按 `lastRepairDocBorn` 精确比对；`prepare()` 注入后 1.2 秒复查 `blocked`，被拦就地重载修复。
+
+**验收**：双向写入不串 —— 改 9327 的 `scrim=0.61`，50532 保持 `0.20`；改 50532 的 `scrim=0.28`，9327 保持 `0.61`。两边 `settings.id` 仍为同一壁纸，`inventory.uploadDir` 仍指共用库，页面 `layer=true` 且在播。
+## 1.0.5 —— 修掉「重启 Codex 后壁纸不注入」：注入器改成单条页面连接
+
+**问题**：每次重启 Codex，注入器日志都刷同一串：`页面 session 已重建（旧的已失效）` → `注入时机错过（bypass 晚于文档创建）` → `binding 注册失败：timeout Runtime.addBinding` → `CSP bypass 失败：timeout Page.setBypassCSP` → `session 不可用，跳过`。壁纸不出现，只剩左下角胶囊。
+
+**根因**：注入器同时开两条连接到同一个页面 target —— 浏览器 ws 上的 flatten session（autoAttach + 手动 attach）和探测时另开的页面 ws。同一个 target 上出现两条 session 后，先拿到的哪怕还活着，命令回复也没人接手：`Target.attachToTarget` 明明成功，之后所有 session 级命令一律超时。于是 bypass 永远设不上，而 bypass 设不上 = 新文档必然被页面 CSP（`default-src 'none'`）拦住。
+
+**改法**：砍掉浏览器 ws 与 session 这一层，注入器只保留一条连接 —— 直接连 `/json/list` 里的 `webSocketDebuggerUrl`。bypass、`Runtime.addBinding`、`Page.addScriptToEvaluateOnNewDocument`、`Runtime.evaluate`、`Page.reload` 全走这一条；回复按 id 对上，不存在 sessionId 抢占。连上就 `Page.setBypassCSP`，把客户端注册进新文档脚本，冷文档（启动 3 分钟内）自动重载一次让新文档带着 bypass 起来；用户在打字（输入框有焦点）或文档超过 3 分钟时绝不自动重载，只挂胶囊。
+
+**验收**（本机实测）：
+
+1. 杀进程模拟注入器晚到 + 页面先建：新进程 1 秒内连上，日志 `probe 补注入` → `已重载修复（冷文档 age=5319ms，bypass=true）` → `修复结果：新文档已能连到宿主`，壁纸回来（video 3840x2160 播放中）。
+2. 单条页面 ws 独立验证：`Page.enable` / `setBypassCSP` / `addBinding` / `addScriptToEvaluateOnNewDocument` / `evaluate` / `reload` 全部即时返回、无超时；重载后新文档 `fetch 127.0.0.1:9327` 从 `blocked` 变 `ok 200`，新文档脚本标记生效。
+3. 自动重载有上限（单进程 4 次）与 5 分钟冷却，最近一次修复产出的文档不会再触发重载。
+
+**注意**：本版只提交源码，安装包仍是 1.0.0 那次构建。
+
 ## 1.0.4 —— 客户端瘦身：2680 行 → 1893 行，行为不变
 
 **问题**：`server/wallpaper-page.js` 一个文件 2680 行 / 134KB，同一件事往往写了两三份（面板玻璃的选择器清单两份、五个设置页各写一遍 build/sync、`render()` 里三段几乎一样的 img 创建），改一处要记得改三处。
