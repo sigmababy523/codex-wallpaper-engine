@@ -1,3 +1,17 @@
+## 1.0.7 —— 重启 Codex 后壁纸不出现（真根因）+ 去掉桌面快捷方式
+
+**问题**：点原生 Codex 图标启动后壁纸不出现，左下角只剩「壁纸未加载 · 点此修复」胶囊；重启电脑、重启 App 都复现。
+
+**根因**：自动修复的闸门写成了「焦点是不是输入框」。Codex 的输入框是常驻 contenteditable 且默认持有焦点，`typing` 恒为 true，于是「先开 bypass 再重载」这条唯一有效的修复路径永远被跳过，只挂胶囊。日志里的指纹是连续多轮 `probe: 页面仍无客户端 … blocked:true` 却从不出现「已重载修复」。
+
+**改法**：
+
+1. `injector.mjs`：`STATE_EXPR` 增加 `draftLen`（焦点元素内实际文字长度），自动修复闸门从 `!typing` 改成 `!draftLen` —— 只有输入框里真有没发出去的草稿时才拒绝自动重载。
+2. `injector.mjs`：新增 `firstAttach`，新 target 的第一次接入且已被 CSP 拦住时直接 `repairReload(force)`，不再依赖探测轮的时间窗。
+3. `wallpaper-page.js`：`showCspChip()` 内加 `autoRepair()`，被拦时自行通过 `__cwpeHost({t:'repair'})` 请求修复（sessionStorage 30 秒一次，防重载循环），用户不需要再点胶囊。
+4. `setup/install-tasks.ps1`：删掉桌面「Codex 壁纸」快捷方式，只保留启动文件夹里的守护快捷方式 —— 点原生 Codex 图标即可。
+
+**验证**：用 AUMID 激活原生 Codex（等同点原生图标）→ 守护 15 秒内带端口重启 → 日志 `已重载修复（首次接入就被拦 age=218916ms，bypass=true）` → `修复结果：新文档已能连到宿主（born 2s 前）` → 页面状态 `layer:true`、`fetchProbe: ok 200`、背景层内 1 个 iframe（1536×1691）。
 ## 1.0.6 —— 壁纸选择按客户端隔离 + 引擎重启后自愈
 
 **问题**：官方 Codex 和 DSH 桌面的壁纸是共用切换 —— 在一边换壁纸，另一边立刻跟着变。
