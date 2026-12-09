@@ -1642,6 +1642,20 @@ function startPanelObserver() {
     });
     document.body.appendChild(b);
     cspChip = b;
+    autoRepair();   // 不等用户点：自己把「bypass + 重载」发出去
+  }
+
+  const AUTO_REPAIR_KEY = 'cwpe.autoRepairAt';
+  /** 被 CSP 挡住时自动请求注入器修复一次；30 秒内只发一次，避免重载循环。 */
+  function autoRepair() {
+    if (state.native) return;
+    if (typeof window.__cwpeHost !== 'function') return;
+    let last = 0;
+    try { last = Number(sessionStorage.getItem(AUTO_REPAIR_KEY) || 0); } catch { last = 0; }
+    if (last && Date.now() - last < 30000) return;
+    try { sessionStorage.setItem(AUTO_REPAIR_KEY, String(Date.now())); } catch { /* ignore */ }
+    if (cspChip) cspChip.textContent = '壁纸未加载 · 自动修复中…';
+    try { window.__cwpeHost(JSON.stringify({ t: 'repair' })); } catch { /* ignore */ }
   }
 
   function hideCspChip() {

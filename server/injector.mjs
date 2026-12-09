@@ -94,6 +94,13 @@ const STATE_EXPR = `JSON.stringify({
   docBornAt: Math.round(performance.timeOrigin || Date.now()),
   cold: (document.readyState !== 'complete') || ((document.getElementById('root')?.innerText || '').trim().length < 20),
   typing: !!(document.activeElement && (document.activeElement.isContentEditable || /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName))),
+  draftLen: (() => {
+    const a = document.activeElement;
+    if (!a) return 0;
+    if (a.isContentEditable) return String(a.innerText || '').trim().length;
+    if (/^(INPUT|TEXTAREA)$/.test(a.tagName)) return String(a.value || '').trim().length;
+    return 0;
+  })(),
   title: document.title || ''
 })`;
 
@@ -116,6 +123,7 @@ let lastRepairAt = 0;      // 上次「bypass + 重载」的时间戳
 let lastRepairFailed = 0;  // 上次「重载了但照样被拦」的时间戳
 let lastRepairDocBorn = 0; // 上次重载「造出来的」那个文档的 bornAt
 let curTargetId = '';      // 当前连着的 CDP target（Codex 换实例就会变）
+let firstAttach = false;   // 这个 target 的第一次接入 = 用户刚点开 Codex
 let autoRepairs = 0;
 let injectFailStreak = 0;
 let hostOk = false;
@@ -292,9 +300,16 @@ async function prepare() {
   if (!st) { log('页面状态读不到（文档还在导航），交给探测循环'); return; }
   if (st.booted && !st.blocked) { log(`客户端已在（bypass=${bypassed}）`); return; }
 
+  // 第一次接到这个 target（= 用户刚点开 Codex）且已经被拦：直接重载，不等打字判定。
+  // Codex 的输入框默认就是 contenteditable 且常驻焦点，按「有没有焦点」判打字永远为真，
+  // 自动修复就永远不触发 —— 这是重启后壁纸不出现的真根因。刚开 App 时草稿必然为空。
+  if (st.blocked && firstAttach && !st.draftLen) {
+    if (await repairReload(`首次接入就被拦 age=${st.ageMs}ms`, { docBornAt: st.docBornAt, force: true })) return;
+  }
+
   // 冷文档（Codex 刚起来 / 页面刚建）：bypass + 重载，几秒后壁纸自己出来。
   // 用户正在输入框里打字时绝不重载：宁可留胶囊让他自己点。
-  if (st.docBornAt && st.ageMs < COLD_DOC_MS && (st.cold || st.blocked) && !st.typing) {
+  if (st.docBornAt && st.ageMs < COLD_DOC_MS && (st.cold || st.blocked) && !st.draftLen) {
     await injectNow('启动冷文档');
     if (await repairReload(`冷文档 age=${st.ageMs}ms`, { docBornAt: st.docBornAt })) return;
   }
@@ -302,7 +317,7 @@ async function prepare() {
   // 就地注入跑在「没 bypass 的老文档」里：客户端 booted 了，但它去拉宿主会被 CSP 拦。
   // 等它真拉一次再判，别把修复推迟到 15 秒后的探测轮。
   const after = await sleep(1200).then(() => readState()).catch(() => null);
-  if (after && after.blocked && after.ageMs < COLD_DOC_MS && !after.typing) {
+  if (after && after.blocked && after.ageMs < COLD_DOC_MS && !after.draftLen) {
     if (await repairReload(`注入后被拦 age=${after.ageMs}ms`, { docBornAt: after.docBornAt })) return;
   }
   if (st.blocked) log(`这个文档已被 CSP 挡住（${short(st.title) || 'app://'}）：胶囊已挂出，点一下即修复`);
@@ -368,6 +383,7 @@ async function openPageOnce() {
     // 换了 target = Codex 换了实例：上一实例的修复账本全部作废，否则新实例的冷文档
     // 会被当成「bypass 没罩住」而放弃修复。
     curTargetId = page.id;
+    firstAttach = true;
     autoRepairs = 0; lastRepairAt = 0; lastRepairDocBorn = 0; lastReloadAt = 0; lastRepairFailed = 0;
   }
   log(`connected page ${short(page.url)} (${page.id.slice(0, 8)})`);
@@ -403,7 +419,7 @@ async function probeAndRepair() {
 
   if (st.blocked && hostOk) {
     // 冷文档：自己修（bypass + 重载）；用户在用的老文档只留胶囊。
-    if (st.ageMs < COLD_DOC_MS && !st.typing && Date.now() - lastRepairAt > REPAIR_COOLDOWN_MS / 6) {
+    if (st.ageMs < COLD_DOC_MS && !st.draftLen && Date.now() - lastRepairAt > REPAIR_COOLDOWN_MS / 6) {
       if (await repairReload(`探测发现被拦 age=${st.ageMs}ms`, { docBornAt: st.docBornAt })) return true;
     }
     await ev('window.__CWPE_CSP_CHIP__ && window.__CWPE_CSP_CHIP__(true)', false, 4000).catch(() => {});
@@ -411,7 +427,7 @@ async function probeAndRepair() {
     if (note !== lastBlockedNote) {
       lastBlockedNote = note;
       log(note);
-      log('  左下角胶囊点一下即修复（注入器先开 bypass 再重载，那条路 100% 生效）。');
+      log('  自动修复：先开 bypass 再重载（输入框草稿为空时自动做；有草稿才留胶囊）。');
     }
     return false;
   }
