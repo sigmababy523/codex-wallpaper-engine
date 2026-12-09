@@ -61,6 +61,33 @@ foreach ($n in @($legacyHost, $legacyInj)) {
 }
 Register-HiddenTask -Name $supTask -VbsFile 'launch-supervisor.vbs'
 
+# Belt and braces. The task alone was not enough: it got deleted once (another
+# app's uninstaller removed it), and after the next reboot nothing started the
+# engine, so the wallpaper stayed off for a day. A Startup-folder shortcut covers
+# that, and the desktop launcher starts Codex WITH the debug port. Both go through
+# VBS; the supervisor's 9324 lock keeps the two autostart paths from fighting.
+function New-HiddenShortcut {
+  param([string]$Path, [string]$VbsFile, [string]$Description, [string]$Icon)
+  $sh = New-Object -ComObject WScript.Shell
+  $lnk = $sh.CreateShortcut($Path)
+  $lnk.TargetPath = (Join-Path $env:SystemRoot 'System32\wscript.exe')
+  $lnk.Arguments = '"' + (Join-Path $Root ('server\setup\' + $VbsFile)) + '" "' + $Root + '"'
+  $lnk.WorkingDirectory = $Root
+  if ($Icon -and (Test-Path $Icon)) { $lnk.IconLocation = $Icon + ',0' }
+  $lnk.Description = $Description
+  $lnk.Save()
+  Write-Output ('shortcut: ' + $Path)
+}
+$startupDir = [Environment]::GetFolderPath('Startup')
+$desktopDir = [Environment]::GetFolderPath('Desktop')
+$codexIcon = Get-ChildItem 'C:\Program Files\WindowsApps' -Directory -Filter 'OpenAI.Codex_*' -ErrorAction SilentlyContinue |
+  Sort-Object Name -Descending | Select-Object -First 1
+if ($codexIcon) { $codexIcon = Join-Path $codexIcon.FullName 'app\ChatGPT.exe' }
+New-HiddenShortcut -Path (Join-Path $startupDir 'CodexPP-Supervisor.lnk') -VbsFile 'launch-supervisor.vbs' `
+  -Description 'Codex wallpaper supervisor (logon fallback)' -Icon $codexIcon
+New-HiddenShortcut -Path (Join-Path $desktopDir 'Codex-Wallpaper.lnk') -VbsFile 'launch-codex.vbs' `
+  -Description 'Start Codex with the debug port' -Icon $codexIcon
+
 # Codex is an MSIX package: it cannot reach loopback until exempted.
 $pkg = 'OpenAI.Codex_2p2nqsd0c76g0'
 $exemptions = CheckNetIsolation.exe LoopbackExempt -s 2>&1 | Out-String

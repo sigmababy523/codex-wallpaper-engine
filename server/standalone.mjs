@@ -30,13 +30,29 @@ import { fileURLToPath } from 'node:url';
 const PORT_ROOT = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(PORT_ROOT, '..', 'data');
 const CACHE_DIR = join(PORT_ROOT, '..', 'cache');
-if (!process.env.DSH_WE_DATA_DIR) process.env.DSH_WE_DATA_DIR = DATA_DIR;
+// ⚠️ 必须**无条件**覆盖 DSH_WE_DATA_DIR：用户机器上它是**全局用户环境变量**
+// （实测 = E:\AI\DSH\.dsh-wallpaper-engine），子进程原样继承 —— 只写「没设才设」等于没隔离，
+// 官方 Codex 与 DSH 桌面读同一份 config.json，任何一边换壁纸另一边跟着变。
+const INHERITED_DATA_DIR = String(process.env.DSH_WE_DATA_DIR || '').trim();
+process.env.DSH_WE_DATA_DIR = DATA_DIR;
 if (!process.env.DSH_WE_CACHE_DIR) process.env.DSH_WE_CACHE_DIR = CACHE_DIR;
+// 上传库仍与 DSH 共用：换壁纸要分开，但「库里有哪些壁纸」是同一批文件，不要因为隔离而double导入。
+if (!process.env.DSH_WE_UPLOAD_DIR) {
+  const sharedUploads = INHERITED_DATA_DIR ? join(INHERITED_DATA_DIR, 'uploads') : '';
+  if (sharedUploads && existsSync(sharedUploads)) process.env.DSH_WE_UPLOAD_DIR = sharedUploads;
+}
 try {
   mkdirSync(DATA_DIR, { recursive: true });
-  const seed = join(homedir(), '.dsh-wallpaper-engine', 'config.json');
   const target = join(DATA_DIR, 'config.json');
-  if (!existsSync(target) && existsSync(seed)) copyFileSync(seed, target);
+  if (!existsSync(target)) {
+    // 一次性种子：优先继承当前共用的那份配置（保住用户此刻的壁纸），再退旧的 homedir 位置。
+    const seeds = [INHERITED_DATA_DIR && join(INHERITED_DATA_DIR, 'config.json'), join(homedir(), '.dsh-wallpaper-engine', 'config.json')].filter(Boolean);
+    const hit = seeds.find((p) => existsSync(p));
+    if (hit) {
+      copyFileSync(hit, target);
+      console.log('[cwpe] seeded config from ' + hit);
+    }
+  }
 } catch (err) {
   console.error('[cwpe] data dir seed failed (continuing):', err && err.message);
 }
