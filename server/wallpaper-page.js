@@ -64,10 +64,6 @@
     cwpeWallpaper: true, cwpeRadius: true,
     // 浮层面板（会话摘要卡 / 右侧产物面板）：满不透明的一张板子最扎眼，单独给一档。
     cwpeGlassPanels: true, cwpePanelAlpha: 62, cwpeRightPanelAlpha: 0,
-    // 桌面时钟：在壁纸上画时间（和 Wallpaper Engine 里那种「壁纸自带时间」一样）。
-    // 秒 / 日期 / 12 小时制 / 字号 / 位置各自独立，默认居中大号。
-    cwpeClock: false, cwpeClockSec: true, cwpeClockDate: true, cwpeClock24: true,
-    cwpeClockSize: 72, cwpeClockPos: 'mc',
   };
   function cfg() {
     try { return Object.assign({}, defaults, JSON.parse(localStorage.getItem(CFG_KEY) || '{}')); }
@@ -110,8 +106,6 @@
 #${LAYER_ID} > video, #${LAYER_ID} > img, #${LAYER_ID} > iframe, #${LAYER_ID} > .cwpe-slide{position: absolute !important;inset: 0 !important;width: 100% !important;height: 100% !important;border: 0 !important;margin: 0 !important;padding: 0 !important;}
 #${LAYER_ID} > .cwpe-slide{transition: opacity 900ms ease !important;opacity: 0 !important;}
 #${LAYER_ID} > .cwpe-slide.cwpe-on{opacity: 1 !important;}
-#${LAYER_ID} > #cwpe-clock{position: absolute !important;inset: 0 !important;display: flex !important;flex-direction: column !important;justify-content: center !important;align-items: center !important;padding: 6vh 6vw !important;pointer-events: none !important;transform: none !important;color: #fff !important;font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif !important;font-weight: 600 !important;line-height: 1 !important;font-variant-numeric: tabular-nums !important;text-shadow: 0 2px 24px rgba(0,0,0,.55), 0 1px 3px rgba(0,0,0,.5) !important;}
-#${LAYER_ID} > #cwpe-clock > .cwpe-clk-date{font-size: .32em !important;font-weight: 500 !important;letter-spacing: .08em !important;opacity: .92 !important;margin-top: .3em !important;}
 html.cwpe-on, html.cwpe-on body{background: transparent !important;}
 html.cwpe-glass body{background: transparent !important;}
 ${c.cwpeGlassSidebar === false ? '' : `html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass aside.app-shell-left-panel {
@@ -163,6 +157,14 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 .cwpe-fps > span{font-size: 11px !important;color: #9a9aa6 !important;margin-right: 2px !important;}
 .cwpe-fps-q{font-size: 11px !important;color: #9a9aa6 !important;margin-left: 6px !important;}
 .cwpe-fps-note{flex: 1 0 100% !important;font-size: 11px !important;color: #8a8a96 !important;margin-top: 2px !important;}
+.cwpe-props{display: flex !important;flex-direction: column !important;gap: 5px !important;padding: 6px 10px 4px !important;}
+.cwpe-props-tip{font-size: 11px !important;color: #8a8a96 !important;}
+.cwpe-prop{display: flex !important;align-items: center !important;gap: 8px !important;padding: 0 !important;flex-wrap: nowrap !important;}
+.cwpe-prop-label{flex: 1 1 auto !important;min-width: 0 !important;overflow: hidden !important;text-overflow: ellipsis !important;white-space: nowrap !important;font-size: 11px !important;color: #cfcfd6 !important;margin-right: 0 !important;}
+.cwpe-prop select{padding: 2px 6px !important;border-radius: 6px !important;border: 1px solid rgba(255,255,255,.16) !important;background: #232329 !important;color: #cfcfd6 !important;font-size: 11px !important;max-width: 48% !important;}
+.cwpe-prop input[type="range"]{width: 118px !important;}
+.cwpe-prop input[type="color"]{width: 34px !important;height: 20px !important;padding: 0 !important;border: 1px solid rgba(255,255,255,.16) !important;border-radius: 5px !important;background: transparent !important;}
+.cwpe-prop output{font-size: 11px !important;color: #9a9aa6 !important;font-variant-numeric: tabular-nums !important;min-width: 32px !important;text-align: right !important;}
 .cwpe-chip{padding: 3px 9px !important;border-radius: 999px !important;border: 1px solid rgba(255,255,255,.16) !important;background: #232329 !important;color: #cfcfd6 !important;font-size: 11px !important;line-height: 16px !important;cursor: pointer !important;font-family: inherit !important;}
 .cwpe-chip:hover{background: #2e2e37 !important;}
 .cwpe-chip[data-on="1"]{border-color: #4f8cff !important;color: #eaf1ff !important;background: rgba(79, 140, 255, .18) !important;}
@@ -806,105 +808,182 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     for (const b of rows[1].querySelectorAll('[data-tex]')) b.dataset.on = Number(b.dataset.tex) === sceneTex() ? '1' : '0';
   }
 
-  // ── 桌面时钟：壁纸上的时间 / 日期 ─────────────────────────────────────────
-  // 九宫格定位：值 → [align-items, justify-content]，外面靠 padding 留白。
-  const CLOCK_POS = {
-    tl: ['flex-start', 'flex-start'], tc: ['flex-start', 'center'], tr: ['flex-start', 'flex-end'],
-    ml: ['center', 'flex-start'], mc: ['center', 'center'], mr: ['center', 'flex-end'],
-    bl: ['flex-end', 'flex-start'], bc: ['flex-end', 'center'], br: ['flex-end', 'flex-end'],
-  };
-  const CLOCK_POS_NAME = [['tl', '左上'], ['tc', '上'], ['tr', '右上'], ['ml', '左'], ['mc', '中'], ['mr', '右'], ['bl', '左下'], ['bc', '下'], ['br', '右下']];
+  // ── 壁纸属性：壁纸自己在 project.json 里声明的开关（时钟 / 日期 / 颜色…）────────
+  // Wallpaper Engine 里「壁纸显示时间」是这张壁纸的属性，不是谁在外面画的：
+  // 把属性表读上来，打开那张壁纸自己的 clock，它就把时间画在自己的画面上。
+  let propsState = { token: '', props: [], loading: false, overrides: {} };
 
-  const pad2 = (n) => (n < 10 ? '0' + n : String(n));
-
-  function clockTime() {
-    const c = cfg(); const d = new Date(); const h24 = d.getHours();
-    const h = c.cwpeClock24 === false ? (h24 % 12 || 12) : h24;
-    let s = (c.cwpeClock24 === false ? String(h) : pad2(h)) + ':' + pad2(d.getMinutes());
-    if (c.cwpeClockSec !== false) s += ':' + pad2(d.getSeconds());
-    if (c.cwpeClock24 === false) s += h24 < 12 ? ' AM' : ' PM';
-    return s;
+  /** 属性 token：propsUrl 末段（同时是设置里 userProps 的键）。 */
+  function propsToken() {
+    const url = String((state.current && state.current.propsUrl) || '');
+    const i = url.lastIndexOf('/');
+    return i >= 0 ? url.slice(i + 1) : '';
   }
 
-  function clockDate() {
-    const d = new Date();
-    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' 周' + '日一二三四五六'[d.getDay()];
+  /** 正在跑的渲染 iframe。跨源拿不到 contentWindow.__wp，热更新走 postMessage。 */
+  function liveFrameEl() {
+    const l = document.getElementById(LAYER_ID);
+    const f = l && l.querySelector('iframe');
+    return f && f.contentWindow ? f : null;
   }
 
-  /** 只改文字和排版，不重建节点（重建会闪）。 */
-  function paintClock() {
-    const el = document.getElementById('cwpe-clock');
-    if (!el) return;
-    const c = cfg();
-    const size = Math.max(12, Math.min(400, Number(c.cwpeClockSize) || 72));
-    const [ai, jc] = CLOCK_POS[String(c.cwpeClockPos || 'mc')] || CLOCK_POS.mc;
-    el.style.setProperty('font-size', size + 'px', 'important');
-    el.style.setProperty('align-items', ai, 'important');
-    el.style.setProperty('justify-content', jc, 'important');
-    const t = el.querySelector('.cwpe-clk-time');
-    if (t) t.textContent = clockTime();
-    const dt = el.querySelector('.cwpe-clk-date');
-    if (dt) { dt.textContent = c.cwpeClockDate === false ? '' : clockDate(); dt.hidden = c.cwpeClockDate === false; }
-  }
-
-  /** 开着就保证层里有节点，关着就摘掉；切壁纸后 render() 会重建层，所以 render 末尾也要调一次。 */
-  function ensureClock() {
-    const host = document.getElementById(LAYER_ID);
-    const el = document.getElementById('cwpe-clock');
-    if (cfg().cwpeClock === false || !host) { if (el) el.remove(); return; }
-    if (!el) {
-      const node = document.createElement('div');
-      node.id = 'cwpe-clock'; node.dataset.cwpeClock = '1';
-      const t = document.createElement('div'); t.className = 'cwpe-clk-time';
-      const d = document.createElement('div'); d.className = 'cwpe-clk-date';
-      node.append(t, d); host.appendChild(node);
+  /** 当前壁纸的属性覆盖值 → 渲染页 URL 参数（开播时一次性带上，省一次往返）。 */
+  function propsParam() {
+    const token = propsToken();
+    const all = (state.settings && state.settings.userProps) || {};
+    const own = token && all[token];
+    if (!own || !Object.keys(own).length) return '';
+    try {
+      return encodeURIComponent(JSON.stringify(own));
+    } catch {
+      return '';
     }
-    paintClock();
   }
 
-  function buildClockRow(host) {
-    addToggleRow(host, 'cwpeClock', '时间显示', () => { ensureClock(); syncClockRow(); });
+  /** 读属性定义 + 当前值（生效值 = 已有覆盖 ?? project.json 默认值，全由宿主算好）。 */
+  async function loadProps(force) {
+    const token = propsToken();
+    if (!token) { propsState = { token: '', props: [], loading: false, overrides: {} }; syncPropsRow(); return; }
+    if (!force && propsState.token === token) return;
+    propsState = { token: token, props: propsState.token === token ? propsState.props : [], loading: true, overrides: {} };
+    syncPropsRow();
+    try {
+      const d = await getJson('/wallpaper-engine/props/' + encodeURIComponent(token));
+      if (propsState.token !== token) return;
+      propsState = { token: token, loading: false, overrides: (d && d.overrides) || {}, props: (d && d.props) || [] };
+    } catch {
+      propsState = { token: token, props: [], loading: false, overrides: {} };
+    }
+    syncPropsRow();
+  }
+
+  /** 热更新到正在跑的壁纸：渲染页收到 postMessage → 场景脚本的 applyUserProperties。 */
+  function applyProp(name, value) {
+    try {
+      const f = liveFrameEl();
+      if (f) f.contentWindow.postMessage({ __cwpeProps: 1, props: { [name]: value } }, '*');
+    } catch { /* 没就绪：值已落盘，下次加载由 props 参数补上 */ }
+  }
+
+  /** 写覆盖值：等于默认值就删掉这条（WE 语义），随设置一起落盘。 */
+  function saveProp(def, value) {
+    const token = propsState.token;
+    if (!token) return;
+    const all = Object.assign({}, state.settings.userProps || {});
+    const cur = Object.assign({}, all[token] || {});
+    if (value === def.default) delete cur[def.name]; else cur[def.name] = value;
+    if (Object.keys(cur).length) all[token] = cur; else delete all[token];
+    state.settings.userProps = all;
+    persist({ userProps: all });
+    def.value = value;
+    def.overridden = value !== def.default;
+    applyProp(def.name, value);
+  }
+
+  /** WE 颜色是 "r g b"（0–1 浮点）；<input type=color> 只吃 #rrggbb。 */
+  function weColorToCss(v) {
+    const raw = String(v == null ? '' : v).trim();
+    if (raw.charAt(0) === '#') return raw.length === 7 ? raw : '#ffffff';
+    const parts = raw.split(/\s+/).map(Number);
+    if (parts.length < 3 || parts.some((n) => !isFinite(n))) return '#ffffff';
+    return '#' + parts.slice(0, 3).map((n) => {
+      const b = Math.max(0, Math.min(255, Math.round(n * 255)));
+      return (b < 16 ? '0' : '') + b.toString(16);
+    }).join('');
+  }
+  function cssToWeColor(hex) {
+    const h = String(hex || '').replace('#', '');
+    if (h.length !== 6) return '1 1 1';
+    return [0, 2, 4].map((i) => {
+      const v = parseInt(h.slice(i, i + 2), 16) / 255;
+      return String(Math.round(v * 10000) / 10000);
+    }).join(' ');
+  }
+
+  const PROP_KINDS = { bool: 1, combo: 1, slider: 1, color: 1 };
+
+  function buildPropsRow(host) {
+    const box = document.createElement('div');
+    box.className = 'cwpe-props'; box.id = 'cwpe-props';
+    host.appendChild(box);
+  }
+
+  function propLine(def) {
     const row = document.createElement('div');
-    row.className = 'cwpe-fps'; row.id = 'cwpe-clock-row';
-    for (const [key, name] of [['cwpeClockSec', '秒'], ['cwpeClockDate', '日期'], ['cwpeClock24', '24 小时']]) {
-      const b = document.createElement('button');
-      b.className = 'cwpe-chip'; b.type = 'button'; b.dataset.clk = key; b.textContent = name;
-      b.addEventListener('click', () => { saveCfg({ [key]: cfg()[key] === false }); paintClock(); syncClockRow(); });
-      row.appendChild(b);
-    }
+    row.className = 'cwpe-fps cwpe-prop';
     const lab = document.createElement('span');
-    lab.className = 'cwpe-fps-q'; lab.textContent = '字号'; row.appendChild(lab);
-    const rng = document.createElement('input');
-    rng.type = 'range'; rng.min = '20'; rng.max = '240'; rng.step = '2'; rng.dataset.clkSize = '1';
-    rng.style.setProperty('width', '96px', 'important');
-    rng.addEventListener('input', () => { saveCfg({ cwpeClockSize: Number(rng.value) }); paintClock(); syncClockRow(); });
-    row.appendChild(rng);
-    const sel = document.createElement('select');
-    sel.dataset.clkPos = '1';
-    for (const [val, name] of CLOCK_POS_NAME) {
-      const o = document.createElement('option'); o.value = val; o.textContent = name; sel.appendChild(o);
+    lab.className = 'cwpe-prop-label'; lab.textContent = def.text || def.name;
+    lab.title = def.name;
+    row.appendChild(lab);
+    const v = def.value;
+    if (def.ptype === 'bool' || typeof v === 'boolean') {
+      const on = v === true;
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'cwpe-chip';
+      b.dataset.on = on ? '1' : '0';
+      b.textContent = on ? '开' : '关';
+      b.addEventListener('click', () => { saveProp(def, !on); syncPropsRow(); });
+      row.appendChild(b);
+    } else if (def.ptype === 'combo' && Array.isArray(def.options) && def.options.length) {
+      const sel = document.createElement('select');
+      def.options.forEach((o, i) => {
+        const op = document.createElement('option');
+        op.value = String(i); op.textContent = o.label || String(o.value);
+        sel.appendChild(op);
+      });
+      let idx = def.options.findIndex((o) => String(o.value) === String(v));
+      if (idx < 0) idx = 0;
+      sel.value = String(idx);
+      sel.addEventListener('change', () => {
+        const o = def.options[Number(sel.value)];
+        if (o) saveProp(def, o.value);
+      });
+      row.appendChild(sel);
+    } else if (def.ptype === 'slider') {
+      const min = Number.isFinite(def.min) ? def.min : 0;
+      const max = Number.isFinite(def.max) ? def.max : 100;
+      const step = Number.isFinite(def.step) && def.step > 0 ? def.step : 1;
+      const rng = document.createElement('input');
+      rng.type = 'range'; rng.min = String(min); rng.max = String(max); rng.step = String(step);
+      rng.value = String(Number(v) || min);
+      const out = document.createElement('output');
+      out.textContent = String(rng.value);
+      rng.addEventListener('input', () => { out.textContent = rng.value; saveProp(def, Number(rng.value)); });
+      row.appendChild(rng); row.appendChild(out);
+    } else if (def.ptype === 'color') {
+      const inp = document.createElement('input');
+      inp.type = 'color'; inp.value = weColorToCss(v);
+      inp.addEventListener('change', () => saveProp(def, cssToWeColor(inp.value)));
+      row.appendChild(inp);
+    } else {
+      return null;
     }
-    for (const [k, v] of [['padding', '2px 6px'], ['border-radius', '6px'], ['border', '1px solid rgba(255,255,255,.16)'],
-      ['background', '#232329'], ['color', '#cfcfd6'], ['font-size', '11px']]) sel.style.setProperty(k, v, 'important');
-    sel.addEventListener('change', () => { saveCfg({ cwpeClockPos: sel.value }); paintClock(); syncClockRow(); });
-    row.appendChild(sel);
-    host.appendChild(row);
+    return row;
   }
 
-  function syncClockRow() {
-    const row = panel && panel.querySelector('#cwpe-clock-row');
-    if (!row) return;
-    const c = cfg();
-    row.hidden = c.cwpeClock === false;
-    for (const b of row.querySelectorAll('[data-clk]')) b.dataset.on = c[b.dataset.clk] === false ? '0' : '1';
-    const rng = row.querySelector('[data-clk-size]');
-    if (rng) rng.value = String(Math.max(20, Math.min(240, Number(c.cwpeClockSize) || 72)));
-    const sel = row.querySelector('[data-clk-pos]');
-    if (sel) sel.value = CLOCK_POS[String(c.cwpeClockPos || 'mc')] ? String(c.cwpeClockPos) : 'mc';
+  /** 属性区：只有场景/网页壁纸有属性表；条数随壁纸变，整块重建。 */
+  function syncPropsRow() {
+    const box = panel && panel.querySelector('#cwpe-props');
+    if (!box) return;
+    const w = state.current;
+    const usable = !!(w && (w.type === 'scene' || w.type === 'web'));
+    box.hidden = !usable;
+    if (!usable) { box.replaceChildren(); return; }
+    const list = propsState.token === propsToken() ? propsState.props.filter((p) => PROP_KINDS[p.ptype]) : [];
+    box.replaceChildren();
+    if (!list.length) {
+      const tip = document.createElement('div');
+      tip.className = 'cwpe-props-tip';
+      tip.textContent = propsState.loading ? '读取壁纸属性…' : '这张壁纸没有可调属性';
+      box.appendChild(tip);
+      return;
+    }
+    for (const def of list) {
+      const line = propLine(def);
+      if (line) box.appendChild(line);
+    }
   }
 
-  setInterval(paintClock, 1000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) paintClock(); });
 
   function syncFpsRow() {
     const row = panel && panel.querySelector('#cwpe-fps');
@@ -925,7 +1004,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     box('wall', (host) => {
       buildFpsRow(host);
       buildSceneRow(host);
-      buildClockRow(host);
+      buildPropsRow(host);
       addToggleRow(host, 'cwpeParallax', '视差（跟随指针）', (key, on) => {
         if (!on) {
           PAR.tx = 0; PAR.ty = 0; PAR.x = 0; PAR.y = 0;
@@ -944,7 +1023,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 
   function syncWallBox() {
     if (syncBox('wall')) syncFpsRow();
-    syncClockRow();
+    syncPropsRow();
   }
 
   // ── 外观页：三个总开关 + 两个整体动作 ─────────────────────────────────────────
@@ -1425,7 +1504,7 @@ function startPanelObserver() {
     PAR.ty = clampNum(PAR.ty, -Math.max(d, 0), Math.max(d, 0));
     const el = document.getElementById(LAYER_ID);
     if (!el) return;
-    for (const node of el.children) if (node.dataset.cwpeClock !== '1') mediaEl(node);
+    for (const node of el.children) mediaEl(node);
     reapplyParallax();
   }
 
@@ -1471,15 +1550,14 @@ function startPanelObserver() {
     } else if (w.slides) {
       renderSlides(el, w);
     } else if ((w.type === 'scene' || w.type === 'web') && state.playing && (w.sceneLiveSrc || w.webLiveSrc)) {
-      el.appendChild(liveFrame(w));
+      const frame = liveFrame(w); el.appendChild(frame); frame.addEventListener('load', () => loadProps(true), { once: true });
     } else if (w.type === 'image' && w.media) {
       el.appendChild(stillEl(w.media));
     } else if (w.preview) {
       el.appendChild(stillEl(w.preview));   // 暂停/无 live 源时退到静态预览
     }
-    for (const node of el.children) if (node.dataset.cwpeClock !== '1') mediaEl(node);
+    for (const node of el.children) mediaEl(node);
     reapplyParallax();
-    ensureClock();   // 层刚被 replaceChildren 清空，时钟要重新挂上
     // 壁纸就位后才把玻璃写进具体元素（enforceGlass 用壁纸层在不在判定开关）
     enforceGlass(); glassifyPanels();
   }
@@ -1572,6 +1650,7 @@ function startPanelObserver() {
       'muted=' + (Number(cfg().volume) > 0 ? 'false' : 'true'),
       'src=' + encodeURIComponent(src),
       'mediaBase=' + encodeURIComponent(mediaBase),
+      propsParam() ? 'props=' + propsParam() : '',
     ].filter(Boolean).join('&');
     const f = document.createElement('iframe');
     f.allow = 'autoplay; fullscreen'; f.src = API('/wallpaper-engine/scene-live/index.html?' + q);
@@ -1728,7 +1807,7 @@ function startPanelObserver() {
     const list = (state.inventory && state.inventory.wallpapers) || [];
     const w = list.find((x) => x.id === id);
     if (!w) return;
-    state.current = w; state.playing = true; render(); syncPlayBtn(); refreshGrid(); syncTitle(); syncClockRow(); persist({ id });
+    state.current = w; state.playing = true; render(); syncPlayBtn(); refreshGrid(); syncTitle(); loadProps(true); persist({ id });
   }
 
   function syncTitle() {

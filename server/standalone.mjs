@@ -64,6 +64,11 @@ import { applyConnectEnv, connect, pickFolder, preflight, writeConnect, readConn
 import { createReadStream } from 'node:fs';
 import { statSync } from 'node:fs';
 import * as transcode from './transcode.mjs';
+import { patchRenderer } from './patch-renderer.mjs';
+
+// 渲染页补丁（场景画质档 + 壁纸属性通道）：npm 依赖里的 renderer.js 上游没有这两段，
+// 装完补一次；带标记即跳过，依赖升级后自动补回。
+patchRenderer({ quiet: true });
 
 const PORT = Number(process.env.CODEXP_WE_PORT || 9327);
 const HOST = '127.0.0.1';
