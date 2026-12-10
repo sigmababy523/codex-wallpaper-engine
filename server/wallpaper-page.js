@@ -64,8 +64,10 @@
     cwpeWallpaper: true, cwpeRadius: true,
     // 浮层面板（会话摘要卡 / 右侧产物面板）：满不透明的一张板子最扎眼，单独给一档。
     cwpeGlassPanels: true, cwpePanelAlpha: 62, cwpeRightPanelAlpha: 0,
-    // 时间开关：到点自动切到 cwpeSchedId 那张，出时段再切回 cwpeSchedPrev（跨午夜也算）。
-    cwpeSchedOn: false, cwpeSchedFrom: '09:00', cwpeSchedTo: '18:00', cwpeSchedId: '', cwpeSchedPrev: '',
+    // 桌面时钟：在壁纸上画时间（和 Wallpaper Engine 里那种「壁纸自带时间」一样）。
+    // 秒 / 日期 / 12 小时制 / 字号 / 位置各自独立，默认居中大号。
+    cwpeClock: false, cwpeClockSec: true, cwpeClockDate: true, cwpeClock24: true,
+    cwpeClockSize: 72, cwpeClockPos: 'mc',
   };
   function cfg() {
     try { return Object.assign({}, defaults, JSON.parse(localStorage.getItem(CFG_KEY) || '{}')); }
@@ -108,6 +110,8 @@
 #${LAYER_ID} > video, #${LAYER_ID} > img, #${LAYER_ID} > iframe, #${LAYER_ID} > .cwpe-slide{position: absolute !important;inset: 0 !important;width: 100% !important;height: 100% !important;border: 0 !important;margin: 0 !important;padding: 0 !important;}
 #${LAYER_ID} > .cwpe-slide{transition: opacity 900ms ease !important;opacity: 0 !important;}
 #${LAYER_ID} > .cwpe-slide.cwpe-on{opacity: 1 !important;}
+#${LAYER_ID} > #cwpe-clock{position: absolute !important;inset: 0 !important;display: flex !important;flex-direction: column !important;justify-content: center !important;align-items: center !important;padding: 6vh 6vw !important;pointer-events: none !important;transform: none !important;color: #fff !important;font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif !important;font-weight: 600 !important;line-height: 1 !important;font-variant-numeric: tabular-nums !important;text-shadow: 0 2px 24px rgba(0,0,0,.55), 0 1px 3px rgba(0,0,0,.5) !important;}
+#${LAYER_ID} > #cwpe-clock > .cwpe-clk-date{font-size: .32em !important;font-weight: 500 !important;letter-spacing: .08em !important;opacity: .92 !important;margin-top: .3em !important;}
 html.cwpe-on, html.cwpe-on body{background: transparent !important;}
 html.cwpe-glass body{background: transparent !important;}
 ${c.cwpeGlassSidebar === false ? '' : `html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass aside.app-shell-left-panel {
@@ -802,92 +806,105 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     for (const b of rows[1].querySelectorAll('[data-tex]')) b.dataset.on = Number(b.dataset.tex) === sceneTex() ? '1' : '0';
   }
 
-  // ── 时间开关：到点换壁纸、出时段换回来 ───────────────────────────────────
-  // 目标只有一张 + 一个时段：跨越午夜的写法（22:00 → 06:00）按「大于等于起点或小于终点」判。
-  // 用户自己在时段内手动换了别的壁纸就不抢回来 —— 只在「当前仍是定时那张」时恢复。
-  function inSchedWindow(from, to) {
-    const mins = (s) => {
-      const p = String(s || '').split(':');
-      const h = Number(p[0]); const m = Number(p[1]);
-      return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : NaN;
-    };
-    const a = mins(from); const b = mins(to);
-    if (!Number.isFinite(a) || !Number.isFinite(b) || a === b) return false;
-    const now = new Date();
-    const cur = now.getHours() * 60 + now.getMinutes();
-    return a < b ? (cur >= a && cur < b) : (cur >= a || cur < b);
+  // ── 桌面时钟：壁纸上的时间 / 日期 ─────────────────────────────────────────
+  // 九宫格定位：值 → [align-items, justify-content]，外面靠 padding 留白。
+  const CLOCK_POS = {
+    tl: ['flex-start', 'flex-start'], tc: ['flex-start', 'center'], tr: ['flex-start', 'flex-end'],
+    ml: ['center', 'flex-start'], mc: ['center', 'center'], mr: ['center', 'flex-end'],
+    bl: ['flex-end', 'flex-start'], bc: ['flex-end', 'center'], br: ['flex-end', 'flex-end'],
+  };
+  const CLOCK_POS_NAME = [['tl', '左上'], ['tc', '上'], ['tr', '右上'], ['ml', '左'], ['mc', '中'], ['mr', '右'], ['bl', '左下'], ['bc', '下'], ['br', '右下']];
+
+  const pad2 = (n) => (n < 10 ? '0' + n : String(n));
+
+  function clockTime() {
+    const c = cfg(); const d = new Date(); const h24 = d.getHours();
+    const h = c.cwpeClock24 === false ? (h24 % 12 || 12) : h24;
+    let s = (c.cwpeClock24 === false ? String(h) : pad2(h)) + ':' + pad2(d.getMinutes());
+    if (c.cwpeClockSec !== false) s += ':' + pad2(d.getSeconds());
+    if (c.cwpeClock24 === false) s += h24 < 12 ? ' AM' : ' PM';
+    return s;
   }
 
-  function schedTick() {
+  function clockDate() {
+    const d = new Date();
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' 周' + '日一二三四五六'[d.getDay()];
+  }
+
+  /** 只改文字和排版，不重建节点（重建会闪）。 */
+  function paintClock() {
+    const el = document.getElementById('cwpe-clock');
+    if (!el) return;
     const c = cfg();
-    if (c.cwpeSchedOn === false || !c.cwpeSchedId) return;
-    const curId = (state.current && state.current.id) || '';
-    const want = inSchedWindow(c.cwpeSchedFrom, c.cwpeSchedTo);
-    if (want && curId !== c.cwpeSchedId) {
-      saveCfg({ cwpeSchedPrev: curId });
-      selectWallpaper(c.cwpeSchedId);
-    } else if (!want && curId === c.cwpeSchedId && c.cwpeSchedPrev) {
-      const back = c.cwpeSchedPrev;
-      saveCfg({ cwpeSchedPrev: '' });
-      selectWallpaper(back);
+    const size = Math.max(12, Math.min(400, Number(c.cwpeClockSize) || 72));
+    const [ai, jc] = CLOCK_POS[String(c.cwpeClockPos || 'mc')] || CLOCK_POS.mc;
+    el.style.setProperty('font-size', size + 'px', 'important');
+    el.style.setProperty('align-items', ai, 'important');
+    el.style.setProperty('justify-content', jc, 'important');
+    const t = el.querySelector('.cwpe-clk-time');
+    if (t) t.textContent = clockTime();
+    const dt = el.querySelector('.cwpe-clk-date');
+    if (dt) { dt.textContent = c.cwpeClockDate === false ? '' : clockDate(); dt.hidden = c.cwpeClockDate === false; }
+  }
+
+  /** 开着就保证层里有节点，关着就摘掉；切壁纸后 render() 会重建层，所以 render 末尾也要调一次。 */
+  function ensureClock() {
+    const host = document.getElementById(LAYER_ID);
+    const el = document.getElementById('cwpe-clock');
+    if (cfg().cwpeClock === false || !host) { if (el) el.remove(); return; }
+    if (!el) {
+      const node = document.createElement('div');
+      node.id = 'cwpe-clock'; node.dataset.cwpeClock = '1';
+      const t = document.createElement('div'); t.className = 'cwpe-clk-time';
+      const d = document.createElement('div'); d.className = 'cwpe-clk-date';
+      node.append(t, d); host.appendChild(node);
     }
+    paintClock();
   }
 
-  function schedNote() {
-    const c = cfg();
-    if (c.cwpeSchedOn === false) return '关着';
-    if (!c.cwpeSchedId) return '选一张「用当前壁纸」当定时目标';
-    const list = (state.inventory && state.inventory.wallpapers) || [];
-    const t = (list.find((x) => x.id === c.cwpeSchedId) || {}).title || '目标已不在库里';
-    const on = inSchedWindow(c.cwpeSchedFrom, c.cwpeSchedTo);
-    return c.cwpeSchedFrom + '–' + c.cwpeSchedTo + ' 显示「' + t + '」，现在' + (on ? '在时段内' : '不在时段内');
-  }
-
-  function buildSchedRow(host) {
-    addToggleRow(host, 'cwpeSchedOn', '时间开关', () => { schedTick(); syncSchedRow(); });
+  function buildClockRow(host) {
+    addToggleRow(host, 'cwpeClock', '时间显示', () => { ensureClock(); syncClockRow(); });
     const row = document.createElement('div');
-    row.className = 'cwpe-fps'; row.id = 'cwpe-sched';
-    const lab = document.createElement('span'); lab.textContent = '时段'; row.appendChild(lab);
-    const mkInput = (key) => {
-      const el = document.createElement('input');
-      el.type = 'time'; el.value = String(cfg()[key] || ''); el.dataset.sched = key;
-      for (const [p, v] of [['padding', '2px 6px'], ['border-radius', '6px'], ['border', '1px solid rgba(255,255,255,.16)'],
-        ['background', '#232329'], ['color', '#cfcfd6'], ['font-size', '11px'], ['width', '84px'], ['color-scheme', 'dark']]) {
-        el.style.setProperty(p, v, 'important');
-      }
-      el.addEventListener('change', () => { saveCfg({ [key]: el.value || '09:00' }); schedTick(); syncSchedRow(); });
-      return el;
-    };
-    row.append(mkInput('cwpeSchedFrom'));
-    const dash = document.createElement('span'); dash.className = 'cwpe-fps-q'; dash.textContent = '→'; row.appendChild(dash);
-    row.append(mkInput('cwpeSchedTo'));
-    const use = document.createElement('button');
-    use.className = 'cwpe-chip'; use.type = 'button'; use.dataset.schedUse = '1'; use.textContent = '用当前壁纸';
-    use.addEventListener('click', () => {
-      if (!state.current) return;
-      saveCfg({ cwpeSchedId: state.current.id }); schedTick(); syncSchedRow();
-    });
-    row.appendChild(use);
-    const note = document.createElement('div');
-    note.className = 'cwpe-fps-note'; note.id = 'cwpe-sched-note'; row.appendChild(note);
+    row.className = 'cwpe-fps'; row.id = 'cwpe-clock-row';
+    for (const [key, name] of [['cwpeClockSec', '秒'], ['cwpeClockDate', '日期'], ['cwpeClock24', '24 小时']]) {
+      const b = document.createElement('button');
+      b.className = 'cwpe-chip'; b.type = 'button'; b.dataset.clk = key; b.textContent = name;
+      b.addEventListener('click', () => { saveCfg({ [key]: cfg()[key] === false }); paintClock(); syncClockRow(); });
+      row.appendChild(b);
+    }
+    const lab = document.createElement('span');
+    lab.className = 'cwpe-fps-q'; lab.textContent = '字号'; row.appendChild(lab);
+    const rng = document.createElement('input');
+    rng.type = 'range'; rng.min = '20'; rng.max = '240'; rng.step = '2'; rng.dataset.clkSize = '1';
+    rng.style.setProperty('width', '96px', 'important');
+    rng.addEventListener('input', () => { saveCfg({ cwpeClockSize: Number(rng.value) }); paintClock(); syncClockRow(); });
+    row.appendChild(rng);
+    const sel = document.createElement('select');
+    sel.dataset.clkPos = '1';
+    for (const [val, name] of CLOCK_POS_NAME) {
+      const o = document.createElement('option'); o.value = val; o.textContent = name; sel.appendChild(o);
+    }
+    for (const [k, v] of [['padding', '2px 6px'], ['border-radius', '6px'], ['border', '1px solid rgba(255,255,255,.16)'],
+      ['background', '#232329'], ['color', '#cfcfd6'], ['font-size', '11px']]) sel.style.setProperty(k, v, 'important');
+    sel.addEventListener('change', () => { saveCfg({ cwpeClockPos: sel.value }); paintClock(); syncClockRow(); });
+    row.appendChild(sel);
     host.appendChild(row);
   }
 
-  function syncSchedRow() {
-    const row = panel && panel.querySelector('#cwpe-sched');
+  function syncClockRow() {
+    const row = panel && panel.querySelector('#cwpe-clock-row');
     if (!row) return;
     const c = cfg();
-    row.hidden = c.cwpeSchedOn === false;
-    for (const el of row.querySelectorAll('[data-sched]')) el.value = String(c[el.dataset.sched] || '');
-    const use = row.querySelector('[data-sched-use]');
-    if (use) use.dataset.on = state.current && state.current.id === c.cwpeSchedId ? '1' : '0';
-    const note = row.querySelector('#cwpe-sched-note');
-    if (note) note.textContent = schedNote();
+    row.hidden = c.cwpeClock === false;
+    for (const b of row.querySelectorAll('[data-clk]')) b.dataset.on = c[b.dataset.clk] === false ? '0' : '1';
+    const rng = row.querySelector('[data-clk-size]');
+    if (rng) rng.value = String(Math.max(20, Math.min(240, Number(c.cwpeClockSize) || 72)));
+    const sel = row.querySelector('[data-clk-pos]');
+    if (sel) sel.value = CLOCK_POS[String(c.cwpeClockPos || 'mc')] ? String(c.cwpeClockPos) : 'mc';
   }
 
-  setInterval(schedTick, 20000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) schedTick(); });
-  setTimeout(schedTick, 4000);
+  setInterval(paintClock, 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) paintClock(); });
 
   function syncFpsRow() {
     const row = panel && panel.querySelector('#cwpe-fps');
@@ -908,7 +925,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     box('wall', (host) => {
       buildFpsRow(host);
       buildSceneRow(host);
-      buildSchedRow(host);
+      buildClockRow(host);
       addToggleRow(host, 'cwpeParallax', '视差（跟随指针）', (key, on) => {
         if (!on) {
           PAR.tx = 0; PAR.ty = 0; PAR.x = 0; PAR.y = 0;
@@ -927,7 +944,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 
   function syncWallBox() {
     if (syncBox('wall')) syncFpsRow();
-    syncSchedRow();
+    syncClockRow();
   }
 
   // ── 外观页：三个总开关 + 两个整体动作 ─────────────────────────────────────────
@@ -1408,7 +1425,7 @@ function startPanelObserver() {
     PAR.ty = clampNum(PAR.ty, -Math.max(d, 0), Math.max(d, 0));
     const el = document.getElementById(LAYER_ID);
     if (!el) return;
-    for (const node of el.children) mediaEl(node);
+    for (const node of el.children) if (node.dataset.cwpeClock !== '1') mediaEl(node);
     reapplyParallax();
   }
 
@@ -1460,8 +1477,9 @@ function startPanelObserver() {
     } else if (w.preview) {
       el.appendChild(stillEl(w.preview));   // 暂停/无 live 源时退到静态预览
     }
-    for (const node of el.children) mediaEl(node);
+    for (const node of el.children) if (node.dataset.cwpeClock !== '1') mediaEl(node);
     reapplyParallax();
+    ensureClock();   // 层刚被 replaceChildren 清空，时钟要重新挂上
     // 壁纸就位后才把玻璃写进具体元素（enforceGlass 用壁纸层在不在判定开关）
     enforceGlass(); glassifyPanels();
   }
@@ -1710,7 +1728,7 @@ function startPanelObserver() {
     const list = (state.inventory && state.inventory.wallpapers) || [];
     const w = list.find((x) => x.id === id);
     if (!w) return;
-    state.current = w; state.playing = true; render(); syncPlayBtn(); refreshGrid(); syncTitle(); syncSchedRow(); persist({ id });
+    state.current = w; state.playing = true; render(); syncPlayBtn(); refreshGrid(); syncTitle(); syncClockRow(); persist({ id });
   }
 
   function syncTitle() {
