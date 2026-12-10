@@ -15,7 +15,7 @@
 ## 下载哪个
 
 ```
-cwpe-1.0.13-setup.exe      ← 就这一个文件，装和卸都在里面（约 6 MB）
+cwpe-1.0.14-setup.exe      ← 就这一个文件，装和卸都在里面（约 6 MB）
 ```
 
 双击 setup 是标准的 Windows 安装向导：许可协议 → 选择安装位置（带磁盘占用提示）→ 选择附加任务（开机自启 / 安装后启动 Codex / 桌面快捷方式）→ 安装进度 → 完成。
@@ -25,7 +25,7 @@ cwpe-1.0.13-setup.exe      ← 就这一个文件，装和卸都在里面（约 
 
 ## 安装
 
-1. 双击 `cwpe-1.0.13-setup.exe`，UAC 确认一次
+1. 双击 `cwpe-1.0.14-setup.exe`，UAC 确认一次
 2. 同意许可协议（MIT）
 3. 选安装位置，默认 `C:\Program Files\CodexWallpaper`
 4. 勾选：开机自启（推荐）、安装完成后启动 Codex、需要的话再勾桌面快捷方式
@@ -105,7 +105,7 @@ cwpe-1.0.13-setup.exe      ← 就这一个文件，装和卸都在里面（约 
 ## 目录结构
 
 ```
-cwpe-1.0.13-setup.exe   安装包（Inno Setup 编译产物，就是这个 exe 干的活）
+cwpe-1.0.14-setup.exe   安装包（Inno Setup 编译产物，就是这个 exe 干的活）
 installer\
   ├ cwpe.iss           安装向导脚本：页面顺序、选项、装完调用哪个脚本
   ├ wizard.bmp         向导左侧图片
