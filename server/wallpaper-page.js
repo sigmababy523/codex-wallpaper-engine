@@ -148,7 +148,17 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 .cwpe-pane{display: flex !important;flex-direction: column !important;gap: 6px !important;padding: 8px 10px !important;min-height: 0 !important;overflow: auto !important;}
 .cwpe-pane[hidden]{display: none !important;}
 .cwpe-pane[data-pane="wall"]{flex: 1 !important;gap: 0 !important;padding: 0 !important;overflow: hidden !important;}
-.cwpe-wallbox{padding: 6px 10px 4px !important;}
+.cwpe-wallbox{padding: 6px 10px 4px !important;flex: 0 0 auto !important;min-height: 0 !important;}
+.cwpe-props{max-height: 168px !important;overflow-y: auto !important;overscroll-behavior: contain !important;padding-right: 4px !important;}
+.cwpe-props::-webkit-scrollbar{width: 8px !important;}
+.cwpe-props::-webkit-scrollbar-thumb{background: rgba(255,255,255,.22) !important;border-radius: 4px !important;}
+.cwpe-props-wrap{flex: 0 0 auto !important;min-height: 0 !important;}
+.cwpe-props-wrap[hidden]{display: none !important;}
+.cwpe-props-sum{cursor: pointer !important;user-select: none !important;font-size: 11px !important;color: #9a9aa6 !important;padding: 5px 10px 2px !important;list-style: none !important;display: flex !important;align-items: center !important;gap: 6px !important;letter-spacing: .02em !important;}
+.cwpe-props-sum::-webkit-details-marker{display: none !important;}
+.cwpe-props-sum::after{content: "▸" !important;font-size: 9px !important;opacity: .8 !important;transition: transform 120ms ease !important;}
+.cwpe-props-wrap[open] .cwpe-props-sum::after{transform: rotate(90deg) !important;}
+.cwpe-props-sum:hover{color: #e8e8ea !important;}
 .cwpe-sec{font-size: 11px !important;color: #8f939c !important;padding: 6px 2px 0 !important;letter-spacing: .02em !important;}
 .cwpe-bar{display: flex !important;gap: 6px !important;padding: 8px 10px !important;flex-wrap: wrap !important;background: #1e1e22 !important;}
 .cwpe-tbtn{padding: 5px 10px !important;border-radius: 7px !important;border: 1px solid rgba(255,255,255,.16) !important;background: #2a2a31 !important;color: #e8e8ea !important;font-size: 12px !important;cursor: pointer !important;user-select: none !important;font-family: inherit !important;}
@@ -159,7 +169,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 .cwpe-fps-note{flex: 1 0 100% !important;font-size: 11px !important;color: #8a8a96 !important;margin-top: 2px !important;}
 .cwpe-props{display: flex !important;flex-direction: column !important;gap: 5px !important;padding: 6px 10px 4px !important;}
 .cwpe-props-tip{font-size: 11px !important;color: #8a8a96 !important;}
-.cwpe-prop{display: flex !important;align-items: center !important;gap: 8px !important;padding: 0 !important;flex-wrap: nowrap !important;}
+.cwpe-prop{display: flex !important;align-items: center !important;gap: 8px !important;padding: 0 !important;flex-wrap: nowrap !important;min-height: 22px !important;}
 .cwpe-prop-label{flex: 1 1 auto !important;min-width: 0 !important;overflow: hidden !important;text-overflow: ellipsis !important;white-space: nowrap !important;font-size: 11px !important;color: #cfcfd6 !important;margin-right: 0 !important;}
 .cwpe-prop select{padding: 2px 6px !important;border-radius: 6px !important;border: 1px solid rgba(255,255,255,.16) !important;background: #232329 !important;color: #cfcfd6 !important;font-size: 11px !important;max-width: 48% !important;}
 .cwpe-prop input[type="range"]{width: 118px !important;}
@@ -181,7 +191,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 .cwpe-tut-primary{background: #2f6fe0 !important;border-color: #4f8cff !important;color: #fff !important;}
 .cwpe-tut-primary:hover{background: #3a7cf0 !important;}
 .cwpe-tut-note{margin-top: 12px !important;font-size: 12px !important;color: #9a9aa6 !important;}
-.cwpe-grid{flex: 1 !important;overflow-y: auto !important;padding: 8px 10px 12px !important;display: grid !important;grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)) !important;gap: 8px !important;align-content: start !important;background: #1e1e22 !important;min-height: 110px !important;}
+.cwpe-grid{flex: 1 !important;overflow-y: auto !important;padding: 8px 10px 12px !important;display: grid !important;grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)) !important;gap: 8px !important;align-content: start !important;background: #1e1e22 !important;min-height: 0 !important;}
 .cwpe-item{position: relative !important;border-radius: 9px !important;overflow: hidden !important;border: 1px solid rgba(255,255,255,.1) !important;cursor: pointer !important;background-color: #2a2a31 !important;background-size: cover !important;background-position: center !important;min-height: 108px !important;user-select: none !important;}
 .cwpe-item:hover{border-color: rgba(255,255,255,.34) !important;}
 .cwpe-item.cur{border-color: #3fa76b !important;outline: 2px solid rgba(63,167,107,.35) !important;}
@@ -903,9 +913,16 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
   const PROP_KINDS = { bool: 1, combo: 1, slider: 1, color: 1 };
 
   function buildPropsRow(host) {
+    const det = document.createElement('details');
+    det.className = 'cwpe-props-wrap'; det.id = 'cwpe-props-wrap';
+    const sum = document.createElement('summary');
+    sum.className = 'cwpe-props-sum'; sum.id = 'cwpe-props-sum';
+    sum.textContent = '壁纸属性';
+    det.appendChild(sum);
     const box = document.createElement('div');
     box.className = 'cwpe-props'; box.id = 'cwpe-props';
-    host.appendChild(box);
+    det.appendChild(box);
+    host.appendChild(det);
   }
 
   function propLine(def) {
@@ -961,13 +978,15 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     return row;
   }
 
-  /** 属性区：只有场景/网页壁纸有属性表；条数随壁纸变，整块重建。 */
+  /** 属性区：只有场景/网页壁纸有属性表；条数随壁纸变，整块重建。默认收起，避免把壁纸网格挤没。 */
   function syncPropsRow() {
+    const wrap = panel && panel.querySelector('#cwpe-props-wrap');
     const box = panel && panel.querySelector('#cwpe-props');
-    if (!box) return;
+    const sum = panel && panel.querySelector('#cwpe-props-sum');
+    if (!box || !wrap) return;
     const w = state.current;
     const usable = !!(w && (w.type === 'scene' || w.type === 'web'));
-    box.hidden = !usable;
+    wrap.hidden = !usable;
     if (!usable) { box.replaceChildren(); return; }
     const list = propsState.token === propsToken() ? propsState.props.filter((p) => PROP_KINDS[p.ptype]) : [];
     box.replaceChildren();
@@ -976,12 +995,14 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
       tip.className = 'cwpe-props-tip';
       tip.textContent = propsState.loading ? '读取壁纸属性…' : '这张壁纸没有可调属性';
       box.appendChild(tip);
+      if (sum) sum.textContent = '壁纸属性';
       return;
     }
     for (const def of list) {
       const line = propLine(def);
       if (line) box.appendChild(line);
     }
+    if (sum) sum.textContent = '壁纸属性 · ' + list.length + ' 项';
   }
 
 
