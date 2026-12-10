@@ -159,6 +159,8 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 .cwpe-props-sum::after{content: "▸" !important;font-size: 9px !important;opacity: .8 !important;transition: transform 120ms ease !important;}
 .cwpe-props-wrap[open] .cwpe-props-sum::after{transform: rotate(90deg) !important;}
 .cwpe-props-sum:hover{color: #e8e8ea !important;}
+.cwpe-props-quick{display: flex !important;gap: 6px !important;flex-wrap: wrap !important;padding: 0 10px 4px !important;}
+.cwpe-props-quick[hidden]{display: none !important;}
 .cwpe-sec{font-size: 11px !important;color: #8f939c !important;padding: 6px 2px 0 !important;letter-spacing: .02em !important;}
 .cwpe-bar{display: flex !important;gap: 6px !important;padding: 8px 10px !important;flex-wrap: wrap !important;background: #1e1e22 !important;}
 .cwpe-tbtn{padding: 5px 10px !important;border-radius: 7px !important;border: 1px solid rgba(255,255,255,.16) !important;background: #2a2a31 !important;color: #e8e8ea !important;font-size: 12px !important;cursor: pointer !important;user-select: none !important;font-family: inherit !important;}
@@ -875,6 +877,20 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     } catch { /* 没就绪：值已落盘，下次加载由 props 参数补上 */ }
   }
 
+  /** 重开渲染 iframe：保留原有查询参数，只换 props（值已落盘，propsParam 读的就是它）。 */
+  function reloadLiveFrame() {
+    const f = liveFrameEl();
+    if (!f) return;
+    const src = f.getAttribute('src') || '';
+    const i = src.indexOf('?');
+    if (i < 0) return;
+    const base = src.slice(0, i);
+    const parts = src.slice(i + 1).split('&').filter((x) => x && !x.startsWith('props='));
+    const p = propsParam();
+    if (p) parts.push('props=' + p);
+    f.setAttribute('src', base + '?' + parts.join('&'));
+  }
+
   /** 写覆盖值：等于默认值就删掉这条（WE 语义），随设置一起落盘。 */
   function saveProp(def, value) {
     const token = propsState.token;
@@ -888,6 +904,8 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     def.value = value;
     def.overridden = value !== def.default;
     applyProp(def.name, value);
+    // 只认「加载时带进去的 props」的壁纸：把渲染 iframe 重开一次，新值随 props 参数进来。
+    if (def.ptype !== 'slider' && def.ptype !== 'color') reloadLiveFrame();
   }
 
   /** WE 颜色是 "r g b"（0–1 浮点）；<input type=color> 只吃 #rrggbb。 */
@@ -911,6 +929,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
   }
 
   const PROP_KINDS = { bool: 1, combo: 1, slider: 1, color: 1 };
+  const TIME_RE = /time|date|clock|时间|日期|时钟/i;
 
   function buildPropsRow(host) {
     const det = document.createElement('details');
@@ -919,6 +938,10 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     sum.className = 'cwpe-props-sum'; sum.id = 'cwpe-props-sum';
     sum.textContent = '壁纸属性';
     det.appendChild(sum);
+    const quick = document.createElement('div');
+    quick.className = 'cwpe-props-quick'; quick.id = 'cwpe-props-quick';
+    quick.hidden = true;
+    host.appendChild(quick);   // 必须在 <details> 外面：details 收起时内部节点高度算 0
     const box = document.createElement('div');
     box.className = 'cwpe-props'; box.id = 'cwpe-props';
     det.appendChild(box);
@@ -990,6 +1013,35 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     if (!usable) { box.replaceChildren(); return; }
     const list = propsState.token === propsToken() ? propsState.props.filter((p) => PROP_KINDS[p.ptype]) : [];
     box.replaceChildren();
+    // 时间/日期这类开关直接摊在收起状态下，不用展开属性表就能关掉壁纸自带的时钟。
+    // 场景壁纸常见形状是「时间组件」分组里放一个「开关/switch」，所以分组名也要算进判据。
+    const quick = panel.querySelector('#cwpe-props-quick');
+    if (quick) {
+      quick.replaceChildren();
+      const hot = [];
+      let grp = '';
+      for (const d of propsState.props || []) {
+        if (d.ptype === 'group') { grp = String(d.text || d.name || ''); continue; }
+        if (!(d.ptype === 'bool' || typeof d.value === 'boolean')) continue;
+        const own = TIME_RE.test(String(d.text || '') + ' ' + d.name);
+        const inGroup = grp && TIME_RE.test(grp);
+        if (!own && !inGroup) continue;
+        const label = own ? (d.text || d.name) : (grp.split('/')[0].replace(/组件|component/i, '').trim() || d.text || d.name);
+        hot.push({ def: d, label });
+      }
+      for (const h of hot) {
+        const def = h.def;
+        const on = def.value === true;
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'cwpe-chip';
+        b.dataset.on = on ? '1' : '0';
+        b.textContent = h.label + (on ? '：开' : '：关');
+        b.title = def.name;
+        b.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); saveProp(def, !on); syncPropsRow(); });
+        quick.appendChild(b);
+      }
+      quick.hidden = hot.length === 0;
+    }
     if (!list.length) {
       const tip = document.createElement('div');
       tip.className = 'cwpe-props-tip';
