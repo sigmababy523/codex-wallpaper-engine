@@ -108,7 +108,9 @@ begin
   UninstallBtn := TNewButton.Create(WizardForm);
   UninstallBtn.Parent := WizardForm;
   UninstallBtn.Caption := '卸载';
-  UninstallBtn.SetBounds(ScaleX(12), WizardForm.ClientHeight - ScaleY(46), ScaleX(88), ScaleY(26));
+  // 和右边「下一步 / 取消」同一行、同一高度：直接取它们的几何，不硬编码 Y。
+  UninstallBtn.SetBounds(ScaleX(12), WizardForm.CancelButton.Top,
+                         ScaleX(88), WizardForm.CancelButton.Height);
   UninstallBtn.OnClick := @UninstallClick;
 end;
 
