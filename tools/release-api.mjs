@@ -47,13 +47,20 @@ const notes = [
   '- 安装包版本号改由构建脚本传入（此前固定 1.0.0）',
 ].join('\n');
 
+// 远端 main 的 sha：本地 HEAD 可能因为 API 推送而和远端不同（parent 不一样），target_commitish 必须是 GitHub 认识的提交。
+let target = '';
+try {
+  const ref = await call(`${API}/git/ref/heads/main`, 'GET');
+  target = ref.object.sha;
+} catch { /* 拿不到就不传，默认落默认分支 */ }
+
 let rel;
 try {
   rel = await call(`${API}/releases/tags/${TAG}`, 'GET');
   console.log(`release ${TAG} 已存在: ${rel.html_url}`);
 } catch {
   rel = await call(`${API}/releases`, 'POST', {
-    tag_name: TAG, target_commitish: sha, name: `Codex 壁纸引擎 ${VER}`, body: notes, draft: DRAFT, prerelease: false,
+    tag_name: TAG, target_commitish: target || undefined, name: `Codex 壁纸引擎 ${VER}`, body: notes, draft: DRAFT, prerelease: false,
   });
   console.log(`created release ${rel.html_url}`);
 }
