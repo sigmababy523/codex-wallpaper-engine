@@ -65,7 +65,8 @@ try {
   console.log(`created release ${rel.html_url}`);
 }
 
-const assets = [`cwpe-${VER}-win64.zip`, `cwpe-${VER}-setup.exe`];
+// 只传一个 exe：安装窗口里自带「卸载」，不用再发便携 zip。
+const assets = [`cwpe-${VER}-setup.exe`];
 const have = new Set((rel.assets || []).map((a) => a.name));
 for (const name of assets) {
   const p = join(ROOT, 'release', name);

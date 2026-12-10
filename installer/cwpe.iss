@@ -78,6 +78,39 @@ Type: files; Name: "{app}\install.log"
 [Code]
 var
   BootCode: Integer;
+  UninstallBtn: TNewButton;
+
+// 安装窗口左下的「卸载」：直接调安装目录里 Inno 自己生成的反安装器 unins000.exe，
+// 停服务、撤自启、问保不保留 data 都走原有流程，不另写一套删除逻辑。
+procedure UninstallClick(Sender: TObject);
+var
+  Uninstaller: String;
+  ResultCode: Integer;
+begin
+  Uninstaller := ExpandConstant('{app}\unins000.exe');
+  if not FileExists(Uninstaller) then
+  begin
+    MsgBox('这个位置没有安装记录：' + #13#10 + ExpandConstant('{app}') + #13#10 + #13#10 +
+           '把上面的「安装位置」改成实际装过的目录，再点「卸载」。', mbInformation, MB_OK);
+    Exit;
+  end;
+  if MsgBox('卸载 Codex 壁纸引擎？' + #13#10 + #13#10 +
+            '会停掉后台服务、撤掉开机自启；外观设置和缓存会再问你一次保不保留。',
+            mbConfirmation, MB_YESNO) <> IDYES then
+    Exit;
+  WizardForm.Hide;
+  Exec(Uninstaller, '', ExpandConstant('{app}'), SW_SHOW, ewNoWait, ResultCode);
+  WizardForm.Close;
+end;
+
+procedure InitializeWizard;
+begin
+  UninstallBtn := TNewButton.Create(WizardForm);
+  UninstallBtn.Parent := WizardForm;
+  UninstallBtn.Caption := '卸载';
+  UninstallBtn.SetBounds(ScaleX(12), WizardForm.ClientHeight - ScaleY(46), ScaleX(88), ScaleY(26));
+  UninstallBtn.OnClick := @UninstallClick;
+end;
 
 function PowerShell(): String;
 begin
