@@ -50,13 +50,30 @@ function applyProps(wire) {
   }
 }
 const propsParam = params.get("props");
+let initialProps = null;
 if (propsParam) {
   try {
-    applyProps(JSON.parse(decodeURIComponent(propsParam)));
+    initialProps = JSON.parse(decodeURIComponent(propsParam));
   } catch (e) {
     console.warn("[webwallgl] props 参数解析失败", e && e.message);
   }
 }
+// 场景脚本是异步装载的：构造完立刻 setProperties 会被丢掉，所以按短间隔重放，
+// 直到 getProperties() 里能读到同样的值（或重试耗尽）就停。
+function settleProps(tries = 8) {
+  if (!initialProps || tries <= 0) return;
+  applyProps(initialProps);
+  let done = false;
+  try {
+    const cur = typeof inst.getProperties === "function" ? inst.getProperties() : null;
+    done = !!cur && Object.keys(initialProps).every((k) => {
+      const want = initialProps[k] && typeof initialProps[k] === "object" ? initialProps[k].value : initialProps[k];
+      return String(cur[k]) === String(want);
+    });
+  } catch { done = false; }
+  if (!done) setTimeout(() => settleProps(tries - 1), 400);
+}
+settleProps();
 window.addEventListener("message", (e) => {
   const d = e.data;
   if (!d || d.__cwpeProps !== 1) return;

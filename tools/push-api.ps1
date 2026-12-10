@@ -36,13 +36,19 @@ function WhoIs([string]$s) {
 }
 $who = WhoIs $authorLine; $whoC = WhoIs $committerLine
 
-# 1) 远端 main 当前 sha 校验
+# 1) 远端 main 当前 sha 校验：允许远端已含等价提交（上一次走 API 建 commit，sha 必然与本地不同）
 $ref = Api 'Get' '/git/ref/heads/main' $null
 Write-Host "remote main=$($ref.object.sha)"
-if ($ref.object.sha -ne $parent) { throw "远端 main 不是预期 parent，停止（可能已有人推过）" }
+$baseSha = $ref.object.sha
+$remoteCommit = Api 'Get' "/git/commits/$baseSha" $null
+if ($baseSha -ne $parent) {
+  Write-Host "远端 main 不是本地 parent（$parent），改用远端 sha 作 parent，tree 一致性照旧校验"
+}
 
-# 2) 变更文件 -> blob
-$files = @('README.md', 'package.json', 'server/wallpaper-page.js', 'server/transcode.mjs')
+# 2) 变更文件 -> blob（文件名从提交本身算，别写死：加文件/删文件都不用手改）
+$changed = @(git diff --name-only "$parent" "$head")
+$existsNow = @(git ls-tree -r --name-only HEAD)
+$files = @($changed | Where-Object { $existsNow -contains $_ })
 $tmp = Join-Path $env:TEMP 'cwpe-blob.bin'
 $entries = @()
 foreach ($f in $files) {
@@ -57,8 +63,8 @@ foreach ($f in $files) {
 }
 Remove-Item $tmp -Force -ErrorAction SilentlyContinue
 
-# 3) tree（base 用 parent 的 tree，保证与本地 HEAD 的 tree 一致）
-$baseTree = (git rev-parse "$parent^{tree}").Trim()
+# 3) tree（base 用远端 main 的 tree：本地 parent 与远端可能只是 sha 不同、内容相同）
+$baseTree = $remoteCommit.tree.sha
 $newTree = Api 'Post' '/git/trees' @{ base_tree = $baseTree; tree = $entries }
 Write-Host "tree local=$tree remote=$($newTree.sha)"
 if ($newTree.sha -ne $tree) { throw "tree 不一致，停止" }
@@ -67,7 +73,7 @@ if ($newTree.sha -ne $tree) { throw "tree 不一致，停止" }
 $c = Api 'Post' '/git/commits' @{
   message = $msg.TrimEnd()
   tree = $newTree.sha
-  parents = @($parent)
+  parents = @($baseSha)
   author = @{ name = $who.name; email = $who.email; date = $who.date }
   committer = @{ name = $whoC.name; email = $whoC.email; date = $whoC.date }
 }
