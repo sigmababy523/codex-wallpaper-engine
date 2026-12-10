@@ -1,15 +1,21 @@
-﻿; cwpe 安装包（Inno Setup 6）
+; cwpe 安装包（Inno Setup 6）
 ; 这就是 B 站/微信/网易云那类安装包的同类做法：一个 exe 里装文件 + 脚本，
 ; 打开后是向导（欢迎 → 许可 → 目录 → 选项 → 安装进度 → 完成），
 ; 装完在「应用和功能」里出现条目，自带卸载器。
 ;
 ; 编译：ISCC.exe installer\cwpe.iss
-; 产物：release\cwpe-1.0.0-setup.exe
+; 带版本（build-release.mjs 就是这么调的）：
+;   ISCC.exe /DAppVersion=1.0.12 /DPayload=E:\...\release\cwpe-1.0.12-win64 installer\cwpe.iss
+; 产物：release\cwpe-<AppVersion>-setup.exe
 
 #define AppName "Codex 壁纸引擎"
-#define AppVersion "1.0.0"
+#ifndef AppVersion
+  #define AppVersion "1.0.0"
+#endif
 #define AppPublisher "cwpe"
-#define Payload "..\release\cwpe-1.0.0-win64"
+#ifndef Payload
+  #define Payload "..\release\cwpe-1.0.0-win64"
+#endif
 
 [Setup]
 AppId={{5D1B7C2A-9E44-4F61-9A3B-7C0E5A2D1F88}
