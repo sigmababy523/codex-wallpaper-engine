@@ -64,6 +64,8 @@
     cwpeWallpaper: true, cwpeRadius: true,
     // 浮层面板（会话摘要卡 / 右侧产物面板）：满不透明的一张板子最扎眼，单独给一档。
     cwpeGlassPanels: true, cwpePanelAlpha: 62, cwpeRightPanelAlpha: 0,
+    // 时间开关：到点自动切到 cwpeSchedId 那张，出时段再切回 cwpeSchedPrev（跨午夜也算）。
+    cwpeSchedOn: false, cwpeSchedFrom: '09:00', cwpeSchedTo: '18:00', cwpeSchedId: '', cwpeSchedPrev: '',
   };
   function cfg() {
     try { return Object.assign({}, defaults, JSON.parse(localStorage.getItem(CFG_KEY) || '{}')); }
@@ -712,6 +714,181 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     return n > 0 ? n : 0;
   }
 
+  // ── 场景壁纸画质：抗锯齿 + 渲染倍率 ─────────────────────────────────────
+  // 引擎默认 antiAliasing='off'、canvas 以 1× CSS 像素渲染，桌面上就是硬锯齿边；
+  // 这两档直接传给 scene-live 渲染页（`aa` / `renderDpr` 两个 URL 参数）。
+  const SCENE_AA_OPTIONS = [['off', '抗锯齿关'], ['fxaa', 'FXAA'], ['msaa2', 'MSAA 2×'], ['msaa4', 'MSAA 4×']];
+  const SCENE_DPR_OPTIONS = [['0', '原生'], ['1.25', '1.25×'], ['1.5', '1.5×'], ['2', '2×']];
+  const SCENE_POST_OPTIONS = [['high', '后处理开'], ['medium', '后处理中'], ['low', '后处理低'], ['off', '后处理关']];
+  const SCENE_TEX_OPTIONS = [['0', '纹理自动'], ['1', '纹理全'], ['0.5', '纹理半']];
+
+  function sceneAA() {
+    const v = String(cfg().cwpeSceneAA || 'msaa4');
+    return ['off', 'fxaa', 'msaa2', 'msaa4'].includes(v) ? v : 'msaa4';
+  }
+
+  function sceneDpr() {
+    const n = Number(cfg().cwpeSceneDpr);
+    return [1.25, 1.5, 2].includes(n) ? n : 0;
+  }
+
+  function scenePost() {
+    const v = String(cfg().cwpeScenePost || 'high');
+    return ['off', 'low', 'medium', 'high'].includes(v) ? v : 'high';
+  }
+
+  /** 场景内视频贴图分辨率：0 = 引擎自适应，1 = 全分辨率，0.5 = 半分辨率。 */
+  function sceneTex() {
+    const n = Number(cfg().cwpeSceneTex);
+    return [1, 0.5].includes(n) ? n : 0;
+  }
+
+  function applySceneQuality(kind, val) {
+    if (kind === 'aa') saveCfg({ cwpeSceneAA: val });
+    else if (kind === 'post') saveCfg({ cwpeScenePost: val });
+    else if (kind === 'tex') saveCfg({ cwpeSceneTex: Number(val) || 0 });
+    else saveCfg({ cwpeSceneDpr: Number(val) || 0 });
+    const w = state.current;
+    if (w && (w.type === 'scene' || w.type === 'web') && state.playing) render();
+    syncSceneRow();
+  }
+
+  function buildSceneRow(host) {
+    const row = document.createElement('div');
+    row.className = 'cwpe-fps'; row.id = 'cwpe-scene';
+    const alabel = document.createElement('span');
+    alabel.textContent = '场景'; row.appendChild(alabel);
+    for (const [val, name] of SCENE_AA_OPTIONS) {
+      const b = document.createElement('button');
+      b.className = 'cwpe-chip'; b.type = 'button'; b.dataset.aa = val;
+      b.textContent = name; b.addEventListener('click', () => applySceneQuality('aa', val)); row.appendChild(b);
+    }
+    const dlabel = document.createElement('span');
+    dlabel.className = 'cwpe-fps-q'; dlabel.textContent = '渲染倍率'; row.appendChild(dlabel);
+    for (const [val, name] of SCENE_DPR_OPTIONS) {
+      const b = document.createElement('button');
+      b.className = 'cwpe-chip'; b.type = 'button'; b.dataset.sdpr = val;
+      b.textContent = name; b.addEventListener('click', () => applySceneQuality('dpr', val)); row.appendChild(b);
+    }
+    host.appendChild(row);
+
+    const row2 = document.createElement('div');
+    row2.className = 'cwpe-fps'; row2.id = 'cwpe-scene2';
+    for (const [val, name] of SCENE_POST_OPTIONS) {
+      const b = document.createElement('button');
+      b.className = 'cwpe-chip'; b.type = 'button'; b.dataset.post = val;
+      b.textContent = name; b.addEventListener('click', () => applySceneQuality('post', val)); row2.appendChild(b);
+    }
+    const tlabel = document.createElement('span');
+    tlabel.className = 'cwpe-fps-q'; tlabel.textContent = '纹理分辨率'; row2.appendChild(tlabel);
+    for (const [val, name] of SCENE_TEX_OPTIONS) {
+      const b = document.createElement('button');
+      b.className = 'cwpe-chip'; b.type = 'button'; b.dataset.tex = val;
+      b.textContent = name; b.addEventListener('click', () => applySceneQuality('tex', val)); row2.appendChild(b);
+    }
+    host.appendChild(row2);
+  }
+
+  function syncSceneRow() {
+    const rows = panel ? panel.querySelectorAll('#cwpe-scene, #cwpe-scene2') : [];
+    if (!rows.length) return;
+    const w = state.current;
+    // 只有场景/网页壁纸走渲染页，视频和图片用不到这几档
+    const live = !!(w && (w.type === 'scene' || w.type === 'web'));
+    for (const row of rows) row.hidden = !live;
+    for (const b of rows[0].querySelectorAll('[data-aa]')) b.dataset.on = b.dataset.aa === sceneAA() ? '1' : '0';
+    for (const b of rows[0].querySelectorAll('[data-sdpr]')) b.dataset.on = Number(b.dataset.sdpr) === sceneDpr() ? '1' : '0';
+    for (const b of rows[1].querySelectorAll('[data-post]')) b.dataset.on = b.dataset.post === scenePost() ? '1' : '0';
+    for (const b of rows[1].querySelectorAll('[data-tex]')) b.dataset.on = Number(b.dataset.tex) === sceneTex() ? '1' : '0';
+  }
+
+  // ── 时间开关：到点换壁纸、出时段换回来 ───────────────────────────────────
+  // 目标只有一张 + 一个时段：跨越午夜的写法（22:00 → 06:00）按「大于等于起点或小于终点」判。
+  // 用户自己在时段内手动换了别的壁纸就不抢回来 —— 只在「当前仍是定时那张」时恢复。
+  function inSchedWindow(from, to) {
+    const mins = (s) => {
+      const p = String(s || '').split(':');
+      const h = Number(p[0]); const m = Number(p[1]);
+      return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : NaN;
+    };
+    const a = mins(from); const b = mins(to);
+    if (!Number.isFinite(a) || !Number.isFinite(b) || a === b) return false;
+    const now = new Date();
+    const cur = now.getHours() * 60 + now.getMinutes();
+    return a < b ? (cur >= a && cur < b) : (cur >= a || cur < b);
+  }
+
+  function schedTick() {
+    const c = cfg();
+    if (c.cwpeSchedOn === false || !c.cwpeSchedId) return;
+    const curId = (state.current && state.current.id) || '';
+    const want = inSchedWindow(c.cwpeSchedFrom, c.cwpeSchedTo);
+    if (want && curId !== c.cwpeSchedId) {
+      saveCfg({ cwpeSchedPrev: curId });
+      selectWallpaper(c.cwpeSchedId);
+    } else if (!want && curId === c.cwpeSchedId && c.cwpeSchedPrev) {
+      const back = c.cwpeSchedPrev;
+      saveCfg({ cwpeSchedPrev: '' });
+      selectWallpaper(back);
+    }
+  }
+
+  function schedNote() {
+    const c = cfg();
+    if (c.cwpeSchedOn === false) return '关着';
+    if (!c.cwpeSchedId) return '选一张「用当前壁纸」当定时目标';
+    const list = (state.inventory && state.inventory.wallpapers) || [];
+    const t = (list.find((x) => x.id === c.cwpeSchedId) || {}).title || '目标已不在库里';
+    const on = inSchedWindow(c.cwpeSchedFrom, c.cwpeSchedTo);
+    return c.cwpeSchedFrom + '–' + c.cwpeSchedTo + ' 显示「' + t + '」，现在' + (on ? '在时段内' : '不在时段内');
+  }
+
+  function buildSchedRow(host) {
+    addToggleRow(host, 'cwpeSchedOn', '时间开关', () => { schedTick(); syncSchedRow(); });
+    const row = document.createElement('div');
+    row.className = 'cwpe-fps'; row.id = 'cwpe-sched';
+    const lab = document.createElement('span'); lab.textContent = '时段'; row.appendChild(lab);
+    const mkInput = (key) => {
+      const el = document.createElement('input');
+      el.type = 'time'; el.value = String(cfg()[key] || ''); el.dataset.sched = key;
+      for (const [p, v] of [['padding', '2px 6px'], ['border-radius', '6px'], ['border', '1px solid rgba(255,255,255,.16)'],
+        ['background', '#232329'], ['color', '#cfcfd6'], ['font-size', '11px'], ['width', '84px'], ['color-scheme', 'dark']]) {
+        el.style.setProperty(p, v, 'important');
+      }
+      el.addEventListener('change', () => { saveCfg({ [key]: el.value || '09:00' }); schedTick(); syncSchedRow(); });
+      return el;
+    };
+    row.append(mkInput('cwpeSchedFrom'));
+    const dash = document.createElement('span'); dash.className = 'cwpe-fps-q'; dash.textContent = '→'; row.appendChild(dash);
+    row.append(mkInput('cwpeSchedTo'));
+    const use = document.createElement('button');
+    use.className = 'cwpe-chip'; use.type = 'button'; use.dataset.schedUse = '1'; use.textContent = '用当前壁纸';
+    use.addEventListener('click', () => {
+      if (!state.current) return;
+      saveCfg({ cwpeSchedId: state.current.id }); schedTick(); syncSchedRow();
+    });
+    row.appendChild(use);
+    const note = document.createElement('div');
+    note.className = 'cwpe-fps-note'; note.id = 'cwpe-sched-note'; row.appendChild(note);
+    host.appendChild(row);
+  }
+
+  function syncSchedRow() {
+    const row = panel && panel.querySelector('#cwpe-sched');
+    if (!row) return;
+    const c = cfg();
+    row.hidden = c.cwpeSchedOn === false;
+    for (const el of row.querySelectorAll('[data-sched]')) el.value = String(c[el.dataset.sched] || '');
+    const use = row.querySelector('[data-sched-use]');
+    if (use) use.dataset.on = state.current && state.current.id === c.cwpeSchedId ? '1' : '0';
+    const note = row.querySelector('#cwpe-sched-note');
+    if (note) note.textContent = schedNote();
+  }
+
+  setInterval(schedTick, 20000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) schedTick(); });
+  setTimeout(schedTick, 4000);
+
   function syncFpsRow() {
     const row = panel && panel.querySelector('#cwpe-fps');
     if (!row) return;
@@ -724,24 +901,33 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
       const txt = state.fpsNote || '';
       note.textContent = txt; note.hidden = !txt;
     }
+    syncSceneRow();
   }
 
   function buildWallBox() {
     box('wall', (host) => {
       buildFpsRow(host);
+      buildSceneRow(host);
+      buildSchedRow(host);
       addToggleRow(host, 'cwpeParallax', '视差（跟随指针）', (key, on) => {
-        if (on) return;
-        PAR.tx = 0; PAR.ty = 0; PAR.x = 0; PAR.y = 0;
-        const l = document.getElementById(LAYER_ID);
-        if (l) { l.style.setProperty('--cwpe-px', '0px'); l.style.setProperty('--cwpe-py', '0px'); }
+        if (!on) {
+          PAR.tx = 0; PAR.ty = 0; PAR.x = 0; PAR.y = 0;
+          const l = document.getElementById(LAYER_ID);
+          if (l) { l.style.setProperty('--cwpe-px', '0px'); l.style.setProperty('--cwpe-py', '0px'); }
+        }
+        resizeLayerMedia();
       });
-      addRangeRows(host, WALL_ROWS, (k, v) => { if (k === 'cwpeParallaxSmooth') PAR.ease = easeOf(v); });
+      addRangeRows(host, WALL_ROWS, (k, v) => {
+        if (k === 'cwpeParallaxSmooth') PAR.ease = easeOf(v);
+        if (k === 'cwpeParallaxDepth') resizeLayerMedia();
+      });
     });
     syncWallBox();
   }
 
   function syncWallBox() {
     if (syncBox('wall')) syncFpsRow();
+    syncSchedRow();
   }
 
   // ── 外观页：三个总开关 + 两个整体动作 ─────────────────────────────────────────
@@ -1195,13 +1381,35 @@ function startPanelObserver() {
     return f === 'fill' ? 'fill' : f === 'contain' ? 'contain' : 'cover';
   }
 
-/** 铺满视口的媒体节点：多留 8% 余量给视差位移（Tailwind preflight 的 max-width:100% 要压掉）。 */
+/** 视差位移最多 ±depth px，媒体只需要这么大余量：关视差就是 100%，一点不做多余放大。 */
+  function layerHeadroom() {
+    if (!parallaxEnabled()) return 0;
+    return Math.round(clampNum(cfg().cwpeParallaxDepth, 0, 120, 60));
+  }
+
+  /** 铺满视口的媒体节点（Tailwind preflight 的 max-width:100% 要压掉）。 */
   function mediaEl(node) {
-    for (const [k, v] of [['width', '120%'], ['height', '120%'], ['left', '-10%'], ['top', '-10%'],
+    const d = layerHeadroom();
+    const size = d ? 'calc(100% + ' + d * 2 + 'px)' : '100%';
+    const off = d ? '-' + d + 'px' : '0px';
+    for (const [k, v] of [['width', size], ['height', size], ['left', off], ['top', off],
       ['right', 'auto'], ['bottom', 'auto'], ['max-width', 'none'], ['max-height', 'none']]) {
       node.style.setProperty(k, v, 'important');
     }
     return node;
+  }
+
+  /** 视差开关/幅度变了：只改在场节点的尺寸，不重建（重建会打断视频播放位置）。 */
+  function resizeLayerMedia() {
+    const d = layerHeadroom();
+    PAR.x = clampNum(PAR.x, -Math.max(d, 0), Math.max(d, 0));
+    PAR.y = clampNum(PAR.y, -Math.max(d, 0), Math.max(d, 0));
+    PAR.tx = clampNum(PAR.tx, -Math.max(d, 0), Math.max(d, 0));
+    PAR.ty = clampNum(PAR.ty, -Math.max(d, 0), Math.max(d, 0));
+    const el = document.getElementById(LAYER_ID);
+    if (!el) return;
+    for (const node of el.children) mediaEl(node);
+    reapplyParallax();
   }
 
   function stillEl(src) {
@@ -1261,9 +1469,9 @@ function startPanelObserver() {
   // ── 视频抽帧副本 ─────────────────────────────────────────────────────────
   function transcodeKey(w, cap, maxw) { return String(w.id) + ':' + String(cap) + ':' + String(maxw || 0); }
 
-  function transcodeUrl(w, cap) {
+  function transcodeUrl(w, cap, maxw) {
     const map = state.transcodeReady || (state.transcodeReady = {});
-    return map[transcodeKey(w, cap)] || '';
+    return map[transcodeKey(w, cap, maxw)] || '';
   }
   async function maybeUpgradeToTranscoded(w, cap, maxw, video, attempt) {
     if (attempt > 40) return;                       // 约两分钟还不成就算了
@@ -1273,7 +1481,9 @@ function startPanelObserver() {
       const res = await fetch(API(q), { cache: 'no-store' });
       const st = await res.json();
       if (st && st.state === 'skipped') {
-        state.fpsNote = '源 ' + (st.sourceFps || '?') + 'fps，不用抽帧'; syncFpsRow();
+        state.fpsNote = '源 ' + (st.sourceFps || '?') + 'fps'
+          + (st.sourceWidth ? ' / ' + st.sourceWidth + 'w' : '') + '，不用转码，直接用原片';
+        syncFpsRow();
         return;
       }
       if (st && st.ready && st.url) {
@@ -1337,6 +1547,10 @@ function startPanelObserver() {
       isWeb ? 'webSandbox=strict' : '',
       'fit=' + ({ cover: 'cover', contain: 'contain', fill: 'stretch' }[cfg().fit] || 'cover'),
       'sceneFps=' + fps,
+      'aa=' + sceneAA(),
+      'post=' + scenePost(),
+      'vidscale=' + sceneTex(),
+      'renderDpr=' + sceneDpr(),
       'muted=' + (Number(cfg().volume) > 0 ? 'false' : 'true'),
       'src=' + encodeURIComponent(src),
       'mediaBase=' + encodeURIComponent(mediaBase),
@@ -1496,7 +1710,7 @@ function startPanelObserver() {
     const list = (state.inventory && state.inventory.wallpapers) || [];
     const w = list.find((x) => x.id === id);
     if (!w) return;
-    state.current = w; state.playing = true; render(); syncPlayBtn(); refreshGrid(); syncTitle(); persist({ id });
+    state.current = w; state.playing = true; render(); syncPlayBtn(); refreshGrid(); syncTitle(); syncSchedRow(); persist({ id });
   }
 
   function syncTitle() {
