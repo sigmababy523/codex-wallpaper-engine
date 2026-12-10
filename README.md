@@ -67,7 +67,7 @@ cwpe-1.0.0-win64.zip      ← 便携版，解压即用；里面也带了上面�
 
 **场景画质（抗锯齿 / 渲染倍率 / 后处理 / 纹理分辨率）**：场景与网页壁纸走 `webwallgl` 渲染页，引擎的质量档默认 `antiAliasing: 'off'`，WebGL 上下文也是 `antialias: false` —— 桌面端就是硬锯齿边。面板「壁纸」组新增两排：「场景 · 抗锯齿」（关 / FXAA / MSAA 2× / MSAA 4×，默认 MSAA 4×）与「渲染倍率」（原生 / 1.25× / 1.5× / 2×，默认原生），第二排是「后处理」（开 / 中 / 低 / 关，默认开）与「纹理分辨率」（自动 / 全 / 半，默认自动）。客户端把它们拼进渲染页 URL（`aa` / `renderDpr` / `post` / `vidscale`），`lib/webwallgl/renderer.js` 读后经 `createScene({ quality: { antiAliasing, postProcessing }, renderDpr, videoTexScale })` 交给引擎；实际生效值可以从 `data\diag\http.jsonl` 里 `quality: aa=… particles=… post=…` 这行核对。软件渲染（无 GPU）时引擎会自己把 AA 打回 off。纹理分辨率只作用于场景里的**视频贴图**（`videoTexScale`，0=自适应/1=全/0.5=半），静态贴图分辨率由 pkg 自身决定，引擎没开放这层。
 
-**时间显示（桌面时钟）**：面板「壁纸」组的「时间显示」，在壁纸上叠一层时钟 —— 对应 Wallpaper Engine 里那种自带大时钟的壁纸。打开后下方出现一行：秒 / 日期 / 24 小时三个开关、字号滑杆（48–240px，默认 72）、位置下拉（九宫格，默认居中）。数字每秒重绘，日期形如 `2026-12-10 周四`。时钟挂在壁纸层里但不吃视差：`#${LAYER_ID} > #cwpe-clock` 把 `transform` 固定成 `none`，壁纸随鼠标晃动时文字不动；换壁纸、层被重建后会自动重新挂上（`ensureClock()`），关掉开关立刻摘掉节点。样式全内联并带 `!important`，不受面板主题影响。参数存本地（`cwpeClock*`），改完马上生效。
+**壁纸属性（壁纸自己带的开关）**：场景 / 网页壁纸在 `project.json` 的 `general.properties` 里声明自己的可调项 —— 「时间」「日期」「雪花」「镜头抖动」「时间位置」这些，Wallpaper Engine 属性面板画的就是这张表。面板「壁纸」组现在原样画出来：布尔项给「开 / 关」chip，选项给下拉，滑杆给 range + 数值，颜色给取色器；只读项和引擎不支持的类型跳过，一项都没有时写「这张壁纸没有可调属性」。改过的值写进设置的 `userProps[<壁纸 token>]`（等于默认值就从里面删掉，跟 WE 语义一致），开播时拼进渲染页 URL 的 `props`，改动则用 `postMessage({ __cwpeProps: 1, props })` 送进渲染页 → `inst.setProperties()` → 场景脚本的 `applyUserProperties`，和 WE 面板同一条链路。壁纸把时间画在自己画面上，而不是叠一层我们自己的时钟。
 
 ## 卸载
 

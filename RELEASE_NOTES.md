@@ -1,3 +1,17 @@
+## 1.0.10 —— 壁纸原生属性（壁纸自己的「时间」开关）；撤掉自绘时钟
+
+**需求澄清（第二次）**：要的不是我们自己叠一层时钟，也不是按时间段换壁纸，而是 Wallpaper Engine 里**壁纸自身的属性开关** —— 比如那张壁纸自带 `time 时间 1` / `date 日期 1`，在 WE 属性面板里打开它，壁纸就把时间画在自己的画面上。
+
+**新增**：面板「壁纸」组 → 属性区。从 `/wallpaper-engine/props/<token>` 读 `project.json` 的 `general.properties`，按类型画控件：bool → 「开 / 关」chip、combo → 下拉、slider → 滑杆 + 数值、color → 取色器；只读项和不支持的类型跳过。值写进设置的 `userProps[<token>]`（等于默认值就删掉这条覆盖，与 WE 一致），开播时拼进渲染页 URL 的 `props` 参数；改动走 `postMessage({ __cwpeProps: 1, props })` → 渲染页 `inst.setProperties()` → 场景脚本 `applyUserProperties`。
+
+**根因（跨源）**：宿主页是 `app://` 源、渲染页是 `http://127.0.0.1`，父页读 `iframe.contentWindow.__wp` 直接抛 `DOMException SecurityError`。所以渲染页 `lib/webwallgl/renderer.js` 加了两条接收通道：URL `props`（初值）+ `message`（热更新）。
+
+**删除**：`cwpeClock` / `paintClock` / `ensureClock` / `buildClockRow` / `syncClockRow` / `#cwpe-clock` 样式全部移除（`render()` 里残留的一处 `ensureClock()` 调用会让整个客户端抛错，一并清掉）。
+
+**验证（本机实测）**：
+- `[4K] CS2`（3455588157）读出 10 行属性（Embers / Day / Clock / Date / Logo / Clock Shake / Day Shake …），点 Clock → 设置里落 `{"clock":false}`。
+- 「冰公主 by Wlop」（2802243144）读出 14 行；`time 时间 1` 关掉后壁纸上的大号时间立即消失、面板 chip 变「关」，`date 日期 1` 保持打开；值落盘为 `{"newproperty2":false}`。截图：`data\shot-binggong-on.png` / `data\shot-binggong-time-off.png`。
+
 ## 1.0.9 —— 壁纸时间显示（桌面时钟）；移除 1.0.8 误做的「定时切换」
 
 **需求澄清**：1.0.8 里理解的「时间开关」是按时间段自动换壁纸，实际要的是**壁纸上的时间显示** —— Wallpaper Engine 里那种自带大时钟的壁纸（参考图：`2026 12 10 THU / 11:36:45`）。所以这一版把定时切换整块删掉，改成时钟叠加层。
