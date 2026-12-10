@@ -11,7 +11,7 @@ $H = @{ Authorization = "Basic $b64"; 'User-Agent' = 'cwpe'; Accept = 'applicati
 $api = "https://api.github.com/repos/$owner/$name"
 
 function Api($method, $path, $body) {
-  $args2 = @{ Uri = "$api$path"; Method = $method; Headers = $H; TimeoutSec = 40 }
+  $args2 = @{ Uri = "$api$path"; Method = $method; Headers = $H; TimeoutSec = 40; UseBasicParsing = $true }
   if ($body) { $args2.Body = ([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json $body -Depth 8 -Compress))); $args2.ContentType = 'application/json' }
   (Invoke-WebRequest @args2).Content | ConvertFrom-Json
 }
