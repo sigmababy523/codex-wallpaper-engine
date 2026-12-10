@@ -153,7 +153,7 @@ const setupExe = join(OUT_BASE, `cwpe-${VERSION}-setup.exe`);
 let haveSetup = false;
 if (iscc) {
   rmSync(setupExe, { force: true });
-  execFileSync(iscc, [join(ROOT, 'installer', 'cwpe.iss')], { stdio: 'inherit', windowsHide: true, timeout: 600000 });
+  execFileSync(iscc, [`/DAppVersion=${VERSION}`, `/DPayload=${OUT}`, join(ROOT, 'installer', 'cwpe.iss')], { stdio: 'inherit', windowsHide: true, timeout: 600000 });
   haveSetup = existsSync(setupExe);
   if (haveSetup) console.log(`[build] setup: ${setupExe} (${mb(statSync(setupExe).size)})`);
 } else {
