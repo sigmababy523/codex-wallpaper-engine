@@ -160,15 +160,18 @@ if (iscc) {
   console.log('[build] 没找到 Inno Setup（ISCC.exe），跳过安装包。装一个：winget install JRSoftware.InnoSetup');
 }
 
-// ── zip：便携版 + 内含安装包 ───────────────────────────────────────────────
-// 用户拿到 zip 也想要 setup.exe，所以这里把它复制进载荷再压缩，压完再删掉副本
-// （OUT 保持"纯载荷"的语义，下次编译安装包时不会把 setup 自己装进 {app}）。
+// ── zip（按需）：默认只出 setup.exe —— 安装窗口里自带「卸载」，一个 exe 就够。
+// 要便携版（免管理员、解压即用）再加 --zip。
 const setupInOut = join(OUT, `cwpe-${VERSION}-setup.exe`);
-if (haveSetup) cpSync(setupExe, setupInOut);
-console.log(`[build] 解压后 ${mb(dirSize(OUT))}`);
-execFileSync('powershell.exe', ['-NoProfile', '-Command',
-  `Compress-Archive -Path '${OUT}\\*' -DestinationPath '${ZIP}' -CompressionLevel Optimal -Force`,
-], { windowsHide: true, timeout: 600000 });
-if (haveSetup) rmSync(setupInOut, { force: true });
-console.log(`[build] zip: ${ZIP} (${mb(statSync(ZIP).size)})`);
-console.log('[build] zip 里同时含便携版与 setup.exe；Release 附件两个都传。');
+if (process.argv.includes('--zip')) {
+  if (haveSetup) cpSync(setupExe, setupInOut);
+  console.log(`[build] 解压后 ${mb(dirSize(OUT))}`);
+  execFileSync('powershell.exe', ['-NoProfile', '-Command',
+    `Compress-Archive -Path '${OUT}\\*' -DestinationPath '${ZIP}' -CompressionLevel Optimal -Force`,
+  ], { windowsHide: true, timeout: 600000 });
+  if (haveSetup) rmSync(setupInOut, { force: true });
+  console.log(`[build] zip: ${ZIP} (${mb(statSync(ZIP).size)})`);
+} else {
+  console.log(`[build] 只出安装包，zip 跳过（要便携版加 --zip）`);
+}
+if (haveSetup) console.log(`[build] Release 只传 ${setupExe}`);
