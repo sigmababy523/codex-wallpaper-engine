@@ -67,7 +67,9 @@ cwpe-1.0.0-win64.zip      ← 便携版，解压即用；里面也带了上面�
 
 **场景画质（抗锯齿 / 渲染倍率 / 后处理 / 纹理分辨率）**：场景与网页壁纸走 `webwallgl` 渲染页，引擎的质量档默认 `antiAliasing: 'off'`，WebGL 上下文也是 `antialias: false` —— 桌面端就是硬锯齿边。面板「壁纸」组新增两排：「场景 · 抗锯齿」（关 / FXAA / MSAA 2× / MSAA 4×，默认 MSAA 4×）与「渲染倍率」（原生 / 1.25× / 1.5× / 2×，默认原生），第二排是「后处理」（开 / 中 / 低 / 关，默认开）与「纹理分辨率」（自动 / 全 / 半，默认自动）。客户端把它们拼进渲染页 URL（`aa` / `renderDpr` / `post` / `vidscale`），`lib/webwallgl/renderer.js` 读后经 `createScene({ quality: { antiAliasing, postProcessing }, renderDpr, videoTexScale })` 交给引擎；实际生效值可以从 `data\diag\http.jsonl` 里 `quality: aa=… particles=… post=…` 这行核对。软件渲染（无 GPU）时引擎会自己把 AA 打回 off。纹理分辨率只作用于场景里的**视频贴图**（`videoTexScale`，0=自适应/1=全/0.5=半），静态贴图分辨率由 pkg 自身决定，引擎没开放这层。
 
-**壁纸属性（壁纸自己带的开关）**：场景 / 网页壁纸在 `project.json` 的 `general.properties` 里声明自己的可调项 —— 「时间」「日期」「雪花」「镜头抖动」「时间位置」这些，Wallpaper Engine 属性面板画的就是这张表。面板「壁纸」组现在原样画出来：布尔项给「开 / 关」chip，选项给下拉，滑杆给 range + 数值，颜色给取色器；只读项和引擎不支持的类型跳过，一项都没有时写「这张壁纸没有可调属性」。改过的值写进设置的 `userProps[<壁纸 token>]`（等于默认值就从里面删掉，跟 WE 语义一致），开播时拼进渲染页 URL 的 `props`，改动则用 `postMessage({ __cwpeProps: 1, props })` 送进渲染页 → `inst.setProperties()` → 场景脚本的 `applyUserProperties`，和 WE 面板同一条链路。壁纸把时间画在自己画面上，而不是叠一层我们自己的时钟。
+**壁纸属性（壁纸自己带的开关）**：场景 / 网页壁纸在 `project.json` 的 `general.properties` 里声明自己的可调项 —— 「时间」「日期」「雪花」「镜头抖动」「时间位置」这些，Wallpaper Engine 属性面板画的就是这张表。面板「壁纸」组现在原样画出来：布尔项给「开 / 关」chip，选项给下拉，滑杆给 range + 数值，颜色给取色器；只读项和引擎不支持的类型跳过，一项都没有时写「这张壁纸没有可调属性」。改过的值写进设置的 `userProps[<壁纸 token>]`（等于默认值就从里面删掉，跟 WE 语义一致），开播时拼进渲染页 URL 的 `props`。改动先 `postMessage({ __cwpeProps: 1, props })` 热送进渲染页 → `inst.setProperties()` → 场景脚本的 `applyUserProperties`，和 WE 面板同一条链路；布尔/选项/颜色这类改完还会把渲染 iframe 按新 `props` 重开一次，只认「加载时带进去的 props」的场景（不少 WE 场景就是这种）才能立刻生效。壁纸把时间画在自己画面上，而不是叠一层我们自己的时钟。
+
+属性表默认收成一行「壁纸属性 · N 项 ▸」，展开才铺开 —— 铺开状态会把下面的壁纸网格挤没。**时间/日期类开关**单独摊在收起状态之外的一行里，不用展开就能点：自己名字带 time/date/时间/日期/clock 的布尔项，以及「时间组件 / Time component」这类分组下的开关（分组名也参与匹配，标签取分组名，例如「时间：开」）。
 
 ## 卸载
 
