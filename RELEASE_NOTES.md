@@ -1,4 +1,12 @@
-## 1.0.10 —— 壁纸原生属性（壁纸自己的「时间」开关）；撤掉自绘时钟
+## 1.0.11 —— 属性区收起成一行：壁纸网格恢复可滚动
+
+**症状**：1.0.10 把属性表直接铺在「壁纸」页顶部，14 行属性把面板撑满，`.cwpe-pane[data-pane="wall"]` 是 `overflow: hidden`、`.cwpe-grid` 又被 `min-height: 110px` 顶着，结果网格被挤出可视区 —— 面板滑不动，换不了壁纸。
+
+**改法**：属性区外面套原生 `<details>`，默认收起，摘要行显示「壁纸属性 · N 项 ▸」；展开后 `.cwpe-props` 自己限高 168px 内部滚动（`overscroll-behavior: contain`，自定义 8px 滚动条）。同时 `.cwpe-grid` 的 `min-height` 由 110px 改 0，`.cwpe-wallbox` 设 `flex: 0 0 auto`，网格按剩余高度伸满。属性行加 `min-height: 22px`，不再挤成一坨。
+
+**验证（本机实测）**：`#cwpe-asset` 键从 `128298:*` 换成 `129714:*`；展开前 `.cwpe-grid` `clientHeight` 从 110 → 260（241 张壁纸，`scrollHeight` 7332，可滚），属性区 383px 内容压进 168px 视口并出现滚动条。截图：`data\_clock\shot-panel-collapsed.png`。
+
+**踩坑**：注入器按 `size:mtime` 缓存 payload，但只在页面「未 booted」时补注入；改完源码后单纯 `location.reload()` 之后页面仍报旧 `__CWPE_ASSET_KEY__`。把 `window.__CWPE_BOOTED__ = false` 置一次，注入器下一轮 probe 就会补注入。
 
 **需求澄清（第二次）**：要的不是我们自己叠一层时钟，也不是按时间段换壁纸，而是 Wallpaper Engine 里**壁纸自身的属性开关** —— 比如那张壁纸自带 `time 时间 1` / `date 日期 1`，在 WE 属性面板里打开它，壁纸就把时间画在自己的画面上。
 
