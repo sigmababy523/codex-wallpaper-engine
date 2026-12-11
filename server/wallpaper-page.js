@@ -311,13 +311,21 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 .cwpe-star:hover{color: #fff !important;background: rgba(10,10,12,.78) !important;transform: scale(1.08) !important;}
 .cwpe-star.on{color: #ffcf5c !important;background: rgba(20,16,8,.72) !important;box-shadow: 0 0 0 1px rgba(255,207,92,.45) inset, 0 2px 6px rgba(0,0,0,.35) !important;}
 .cwpe-star.on:hover{background: rgba(255,209,102,.28) !important;}
-.cwpe-grid{display: grid !important;grid-template-columns: repeat(3, minmax(0,1fr)) !important;gap: 8px !important;padding: 0 0 4px !important;
+.cwpe-grid{display: grid !important;grid-template-columns: repeat(2, minmax(0,1fr)) !important;gap: 8px !important;padding: 0 0 4px !important;
   margin-top: 8px !important;align-content: start !important;background: transparent !important;min-height: 0 !important;}
 .cwpe-item{position: relative !important;border-radius: 10px !important;overflow: hidden !important;border: 1px solid rgba(255,255,255,.08) !important;
+  aspect-ratio: 16 / 9 !important;
   cursor: pointer !important;background-color: #26262e !important;background-size: cover !important;background-position: center !important;
   user-select: none !important;transition: border-color 120ms ease, transform 120ms ease !important;}
 .cwpe-item:hover{border-color: rgba(255,255,255,.3) !important;transform: translateY(-1px) !important;}
 .cwpe-item.cur{border-color: #3fa76b !important;box-shadow: 0 0 0 2px rgba(63,167,107,.28) !important;}
+/* 对话框毛玻璃：只加背景模糊和内描边，不动尺寸/排布（边框走 inset 阴影，避免撑开布局） */
+html.cwpe-glass [data-local-conversation-final-assistant="true"]{backdrop-filter: blur(14px) saturate(1.45) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(1.45) !important;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.12), 0 10px 26px rgba(0,0,0,.18) !important;}
+html.cwpe-glass [data-user-message-bubble]{backdrop-filter: blur(14px) saturate(1.5) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(1.5) !important;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.16), 0 6px 18px rgba(0,0,0,.16) !important;}
 .cwpe-item .meta{position: absolute !important;left: 0 !important;right: 0 !important;bottom: 0 !important;padding: 14px 7px 6px !important;
   font-size: 10.5px !important;line-height: 1.35 !important;background: linear-gradient(to bottom, rgba(10,10,12,0), rgba(10,10,12,.9)) !important;}
 .cwpe-item .nm{display: -webkit-box !important;-webkit-line-clamp: 2 !important;-webkit-box-orient: vertical !important;overflow: hidden !important;word-break: break-all !important;color: #f0f0f2 !important;}
@@ -1866,7 +1874,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     for (const w of list) {
       const it = mk('div', 'cwpe-item' + (w.id === curId ? ' cur' : ''));
       it.dataset.wid = w.id;
-      imp(it, { 'min-height': '96px', height: '96px', 'background-color': '#2a2a31' });
+      imp(it, { 'aspect-ratio': '16/9', 'background-color': '#2a2a31' });
       if (w.preview) {
         imp(it, {
           'background-image': 'url("' + BASE + w.preview + '")', 'background-size': 'cover',
