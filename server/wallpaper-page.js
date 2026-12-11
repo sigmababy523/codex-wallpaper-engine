@@ -41,6 +41,8 @@
     glass: true, glassAlpha: 62, glassBlur: 12,
     // contentDim：主内容区那层暗色蒙版的强度（0–100）。0 = 壁纸完全透出，100 = 全黑。
     contentDim: 0,
+    // wallDim：只压壁纸这一层（0–100）。0 = 原画，100 = 全黑；不碰玻璃和文字。
+    wallDim: 0,
     volume: 0, fit: 'cover', slidesSeconds: 30,
     pauseOnHidden: true,
     // 对话卡片 / 用户气泡 / 圆角 / 视差：只碰这两个面，别的一概不动。
@@ -106,6 +108,8 @@
 #${LAYER_ID} > video, #${LAYER_ID} > img, #${LAYER_ID} > iframe, #${LAYER_ID} > .cwpe-slide{position: absolute !important;inset: 0 !important;width: 100% !important;height: 100% !important;border: 0 !important;margin: 0 !important;padding: 0 !important;}
 #${LAYER_ID} > .cwpe-slide{transition: opacity 900ms ease !important;opacity: 0 !important;}
 #${LAYER_ID} > .cwpe-slide.cwpe-on{opacity: 1 !important;}
+/* 壁纸变暗：压在最上面的一层纯黑，只吃壁纸；变量单独更新，拖滑杆不重写整张样式表 */
+#${LAYER_ID}::after{content: "" !important;position: absolute !important;inset: 0 !important;z-index: 2 !important;pointer-events: none !important;background: rgba(0, 0, 0, var(--cwpe-wall-dim, 0)) !important;}
 html.cwpe-on, html.cwpe-on body{background: transparent !important;}
 html.cwpe-glass body{background: transparent !important;}
 ${c.cwpeGlassSidebar === false ? '' : `html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass aside.app-shell-left-panel {
@@ -135,8 +139,12 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 .cwpe-fab, .cwpe-panel, .cwpe-tbtn, .cwpe-item{box-sizing: border-box !important;}
 .cwpe-fab{position: fixed !important;left: 14px !important;bottom: 92px !important;z-index: 2147483000 !important;width: 38px !important;height: 38px !important;display: flex !important;align-items: center !important;justify-content: center !important;border-radius: 50% !important;cursor: pointer !important;border: 1px solid rgba(255,255,255,.16) !important;background: #232328 !important;color: #e8e8ea !important;box-shadow: 0 4px 14px rgba(0,0,0,.45) !important;opacity: .92 !important;font-size: 16px !important;line-height: 1 !important;user-select: none !important;transition: opacity 160ms ease, transform 160ms ease !important;}
 .cwpe-fab:hover{opacity: 1 !important;transform: scale(1.08) !important;}
-.cwpe-panel{position: fixed !important;left: 14px !important;bottom: 138px !important;z-index: 2147483001 !important;width: min(580px, calc(100vw - 28px)) !important;height: min(620px, calc(100vh - 150px)) !important;max-height: calc(100vh - 120px) !important;min-width: 420px !important;min-height: 380px !important;resize: both !important;display: flex !important;flex-direction: column !important;border-radius: 12px !important;overflow: hidden !important;border: 1px solid rgba(255,255,255,.16) !important;background: #1e1e22 !important;color: #e8e8ea !important;box-shadow: 0 16px 48px rgba(0,0,0,.66) !important;isolation: isolate !important;font-family: "Segoe UI","Microsoft YaHei UI",system-ui,sans-serif !important;}
+.cwpe-panel{position: fixed !important;left: 0 !important;top: 36px !important;bottom: 0 !important;z-index: 2147483001 !important;width: min(440px, calc(100vw - 72px)) !important;min-width: 320px !important;min-height: 0 !important;max-height: calc(100vh - 36px) !important;display: flex !important;flex-direction: column !important;border-radius: 0 14px 14px 0 !important;overflow: hidden !important;border: 0 !important;border-right: 1px solid rgba(255,255,255,.14) !important;background: #1e1e22 !important;color: #e8e8ea !important;box-shadow: 22px 0 64px rgba(0,0,0,.62) !important;isolation: isolate !important;font-family: "Segoe UI","Microsoft YaHei UI",system-ui,sans-serif !important;animation: cwpe-panel-in 170ms cubic-bezier(.22,.61,.36,1) !important;}
+@keyframes cwpe-panel-in{from{opacity: .3;transform: translateX(-18px);}to{opacity: 1;transform: translateX(0);}}
 .cwpe-panel[hidden]{display: none !important;}
+  /* 面板从 top:0 起，整个头部压在窗口标题栏的拖拽条（0–36px）上。那个区域是 -webkit-app-region: drag，
+     物理点击会被窗口拖拽吃掉 —— 表现就是 ✕ 只有超出拖拽条的下沿能按。面板内一律 no-drag。 */
+  .cwpe-panel, .cwpe-panel *, .cwpe-fab, .cwpe-tut-wrap{-webkit-app-region: no-drag !important;}
 .cwpe-head{display: flex !important;align-items: center !important;gap: 8px !important;padding: 10px 12px !important;border-bottom: 1px solid rgba(255,255,255,.1) !important;background: #26262c !important;font-size: 13px !important;font-weight: 650 !important;}
 .cwpe-head .sp{flex: 1 !important;}
 .cwpe-dot{width: 8px !important;height: 8px !important;border-radius: 50% !important;background: #d05555 !important;}
@@ -600,6 +608,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     cwpeParallaxDepth: 24, cwpeParallaxSmooth: 90,
     cwpeRadiusSidebar: 18, cwpeRadiusComposer: 22,
     contentDim: 0,
+    wallDim: 25,
   };
 
   /** 通用滑杆行：三个页签共用同一种行结构，省得每处各写一遍。 */
@@ -1075,6 +1084,8 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 
   function buildWallBox() {
     box('wall', (host) => {
+      // 变暗条放最上面：换壁纸后的第一件事通常是「压暗一点」
+      addRangeRows(host, [['wallDim', '壁纸变暗', 0, 100, '%']], () => applyWallDim());
       buildFpsRow(host);
       buildSceneRow(host);
       buildPropsRow(host);
@@ -1142,13 +1153,19 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     } catch { /* ignore */ }
   }
 
+  // 壁纸变暗：只改 CSS 变量，整张样式表不用重写（拖滑杆时也不能抖）
+  function applyWallDim() {
+    const a = (clampNum(cfg().wallDim, 0, 100, 0) / 100).toFixed(3);
+    document.documentElement.style.setProperty('--cwpe-wall-dim', a);
+  }
+
   function ensureStyle() {
     let el = document.getElementById(STYLE_ID);
     if (!el) {
       el = document.createElement('style'); el.id = STYLE_ID;
       (document.head || document.documentElement).appendChild(el);
     }
-    el.textContent = cssText(); ensureChat();
+    el.textContent = cssText(); ensureChat(); applyWallDim();
     const c = cfg();
     document.documentElement.classList.toggle('cwpe-glass', !!c.glass);
     document.documentElement.classList.toggle('cwpe-radius', c.cwpeRadius !== false);
@@ -1969,6 +1986,7 @@ function startPanelObserver() {
     }
     const root = document.documentElement;
     root.style.removeProperty('--cwpe-px'); root.style.removeProperty('--cwpe-py');
+    root.style.removeProperty('--cwpe-wall-dim');
     document.querySelectorAll('#' + LAYER_ID + ',[class*="ComposerLayoutRoot"],[class*="ComposerLayoutBody"]').forEach((el) => {
       el.style.removeProperty('--cwpe-px'); el.style.removeProperty('--cwpe-py');
     });
