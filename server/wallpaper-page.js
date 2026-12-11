@@ -33,6 +33,7 @@
     pane: 'wall',     // 面板当前页签：wall / look / glass / radius / chat
     native: false,   // true = 一键原生：壁纸层/玻璃/按钮全部撤掉，只留一个回来用的小胶囊
     fpsTarget: 0,     // 壁纸帧率上限（0 = 跟显示器），由「帧率」那排按钮写入
+    libFilter: 'all', // 壁纸库筛选：'all' | 'fav'
   };
 
   // ── 配置（本地，可在面板里改） ───────────────────────────────────────────────────
@@ -64,6 +65,8 @@
     cwpeComposerAlpha: 78, cwpeComposerBlur: 26,
     // 三件事各管各的，互不牵连：
     cwpeWallpaper: true, cwpeRadius: true,
+    // 收藏的壁纸 id 列表（面板里点亮星标即加入；跟着面板配置一起存在本机）
+    cwpeFavs: [],
     // 浮层面板（会话摘要卡 / 右侧产物面板）：满不透明的一张板子最扎眼，单独给一档。
     cwpeGlassPanels: true, cwpePanelAlpha: 62, cwpeRightPanelAlpha: 0,
   };
@@ -136,100 +139,288 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass main:is(.main-surface,[data-app
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is( [class~="bg-surface"][class~="rounded-s-xl-base"], [class~="bg-surface"][class~="inset-y-0"][class~="end-0"] ){background: transparent !important;background-color: transparent !important;background-image: none !important;}
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is([class*="shiftWithTranscript-"])::before, html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is([class*="shiftWithTranscript-"])::after{background: transparent !important;background-image: none !important;}
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade"]{background: transparent !important;background-image: none !important;backdrop-filter: none !important;-webkit-backdrop-filter: none !important;}
+/* ── 面板设计系统 ────────────────────────────────────────────────────────
+     一套尺寸/层级：卡片 12px 圆角、行高 36px、组间 18px、组内 1px 分割线。
+     颜色只走四个语义变量，换主题改这里就够。 */
 .cwpe-fab, .cwpe-panel, .cwpe-tbtn, .cwpe-item{box-sizing: border-box !important;}
-.cwpe-fab{position: fixed !important;left: 14px !important;bottom: 92px !important;z-index: 2147483000 !important;width: 38px !important;height: 38px !important;display: flex !important;align-items: center !important;justify-content: center !important;border-radius: 50% !important;cursor: pointer !important;border: 1px solid rgba(255,255,255,.16) !important;background: #232328 !important;color: #e8e8ea !important;box-shadow: 0 4px 14px rgba(0,0,0,.45) !important;opacity: .92 !important;font-size: 16px !important;line-height: 1 !important;user-select: none !important;transition: opacity 160ms ease, transform 160ms ease !important;}
-.cwpe-fab:hover{opacity: 1 !important;transform: scale(1.08) !important;}
-.cwpe-panel{position: fixed !important;left: 0 !important;top: 36px !important;bottom: 0 !important;z-index: 2147483001 !important;width: min(440px, calc(100vw - 72px)) !important;min-width: 320px !important;min-height: 0 !important;max-height: calc(100vh - 36px) !important;display: flex !important;flex-direction: column !important;border-radius: 0 14px 14px 0 !important;overflow: hidden !important;border: 0 !important;border-right: 1px solid rgba(255,255,255,.14) !important;background: #1e1e22 !important;color: #e8e8ea !important;box-shadow: 22px 0 64px rgba(0,0,0,.62) !important;isolation: isolate !important;font-family: "Segoe UI","Microsoft YaHei UI",system-ui,sans-serif !important;animation: cwpe-panel-in 170ms cubic-bezier(.22,.61,.36,1) !important;}
+.cwpe-panel{
+  --cwpe-bg: #17171b; --cwpe-card: #1e1e24; --cwpe-line: rgba(255,255,255,.07);
+  --cwpe-text: #e9e9ee; --cwpe-muted: #9797a2; --cwpe-accent: #5b8cff;
+  position: fixed !important;left: 0 !important;top: 36px !important;bottom: 0 !important;z-index: 2147483001 !important;
+  width: min(424px, calc(100vw - 72px)) !important;min-width: 320px !important;min-height: 0 !important;max-height: calc(100vh - 36px) !important;
+  display: flex !important;flex-direction: column !important;border-radius: 0 14px 14px 0 !important;overflow: hidden !important;border: 0 !important;
+  border-right: 1px solid rgba(255,255,255,.09) !important;background: var(--cwpe-bg) !important;color: var(--cwpe-text) !important;
+  box-shadow: 20px 0 56px rgba(0,0,0,.5) !important;isolation: isolate !important;
+  font-family: "Segoe UI","Microsoft YaHei UI",system-ui,sans-serif !important;font-size: 12.5px !important;line-height: 1.45 !important;
+  -webkit-font-smoothing: antialiased !important;animation: cwpe-panel-in 170ms cubic-bezier(.22,.61,.36,1) !important;}
 @keyframes cwpe-panel-in{from{opacity: .3;transform: translateX(-18px);}to{opacity: 1;transform: translateX(0);}}
 .cwpe-panel[hidden]{display: none !important;}
-  /* 面板从 top:0 起，整个头部压在窗口标题栏的拖拽条（0–36px）上。那个区域是 -webkit-app-region: drag，
-     物理点击会被窗口拖拽吃掉 —— 表现就是 ✕ 只有超出拖拽条的下沿能按。面板内一律 no-drag。 */
-  .cwpe-panel, .cwpe-panel *, .cwpe-fab, .cwpe-tut-wrap{-webkit-app-region: no-drag !important;}
-.cwpe-head{display: flex !important;align-items: center !important;gap: 8px !important;padding: 10px 12px !important;border-bottom: 1px solid rgba(255,255,255,.1) !important;background: #26262c !important;font-size: 13px !important;font-weight: 650 !important;}
+  /* 面板顶部在 y=36：上面那条是窗口标题栏的 -webkit-app-region: drag，物理点击会被
+     当成拖窗口吃掉。面板内部一律 no-drag，否则 ✕ 和滑杆都按不动。 */
+.cwpe-panel, .cwpe-panel *, .cwpe-fab, .cwpe-tut-wrap{-webkit-app-region: no-drag !important;}
+
+.cwpe-fab{position: fixed !important;left: 16px !important;bottom: 96px !important;z-index: 2147483000 !important;width: 38px !important;height: 38px !important;
+  display: flex !important;align-items: center !important;justify-content: center !important;border-radius: 50% !important;cursor: pointer !important;
+  border: 1px solid rgba(255,255,255,.12) !important;background: rgba(30,30,36,.86) !important;color: #e6e6ec !important;
+  backdrop-filter: blur(14px) !important;-webkit-backdrop-filter: blur(14px) !important;box-shadow: 0 6px 20px rgba(0,0,0,.45) !important;
+  opacity: .9 !important;font-size: 16px !important;line-height: 1 !important;user-select: none !important;transition: opacity 140ms ease, transform 140ms ease, background 140ms ease !important;}
+.cwpe-fab:hover{opacity: 1 !important;transform: scale(1.05) !important;background: rgba(40,40,48,.92) !important;}
+
+/* 头部：48px，标题 13px/600，关闭键 28px 方形 ghost */
+.cwpe-head{display: flex !important;align-items: center !important;gap: 9px !important;height: 48px !important;flex: 0 0 auto !important;
+  padding: 0 10px 0 16px !important;border-bottom: 1px solid var(--cwpe-line) !important;background: var(--cwpe-bg) !important;
+  font-size: 13px !important;font-weight: 600 !important;letter-spacing: .01em !important;}
 .cwpe-head .sp{flex: 1 !important;}
-.cwpe-dot{width: 8px !important;height: 8px !important;border-radius: 50% !important;background: #d05555 !important;}
-.cwpe-dot.ok{background: #3fa76b !important;}
-.cwpe-tabs{display: flex !important;gap: 4px !important;padding: 0 10px 8px !important;background: #26262c !important;flex-wrap: wrap !important;}
-.cwpe-tab{padding: 4px 10px !important;border-radius: 7px !important;border: 1px solid transparent !important;background: transparent !important;color: #b9bcc4 !important;font-size: 12px !important;cursor: pointer !important;font-family: inherit !important;user-select: none !important;}
-.cwpe-tab:hover{background: rgba(255,255,255,.06) !important;color: #e8e8ea !important;}
-.cwpe-tab[data-on="1"]{background: #33333b !important;border-color: rgba(255,255,255,.16) !important;color: #fff !important;}
-.cwpe-pane{display: flex !important;flex-direction: column !important;gap: 6px !important;padding: 8px 10px !important;min-height: 0 !important;overflow: auto !important;}
+.cwpe-head .cwpe-tbtn{width: 28px !important;height: 28px !important;padding: 0 !important;border-color: transparent !important;background: transparent !important;color: #a9aab4 !important;font-size: 13px !important;}
+.cwpe-head .cwpe-tbtn:hover{background: rgba(255,255,255,.08) !important;color: #fff !important;}
+.cwpe-dot{width: 7px !important;height: 7px !important;border-radius: 50% !important;background: #c95454 !important;box-shadow: 0 0 0 3px rgba(201,84,84,.14) !important;}
+.cwpe-dot.ok{background: #3fa76b !important;box-shadow: 0 0 0 3px rgba(63,167,107,.14) !important;}
+
+/* 页签：下划线式，不再用胶囊按钮 */
+.cwpe-tabs{display: flex !important;gap: 2px !important;flex: 0 0 auto !important;padding: 0 12px !important;background: var(--cwpe-bg) !important;
+  border-bottom: 1px solid var(--cwpe-line) !important;flex-wrap: nowrap !important;}
+.cwpe-tab{position: relative !important;padding: 10px 10px 9px !important;border: 0 !important;border-radius: 0 !important;background: transparent !important;
+  color: var(--cwpe-muted) !important;font-size: 12.5px !important;font-family: inherit !important;cursor: pointer !important;
+  user-select: none !important;transition: color 120ms ease !important;}
+.cwpe-tab:hover{background: transparent !important;color: #d6d7de !important;}
+.cwpe-tab[data-on="1"]{background: transparent !important;color: #fff !important;}
+.cwpe-tab[data-on="1"]::after{content: "" !important;position: absolute !important;left: 9px !important;right: 9px !important;bottom: -1px !important;
+  height: 2px !important;border-radius: 2px 2px 0 0 !important;background: var(--cwpe-accent) !important;}
+
+/* 面板正文 */
+.cwpe-pane{display: flex !important;flex-direction: column !important;gap: 14px !important;padding: 14px 14px 18px !important;
+  min-height: 0 !important;overflow-y: auto !important;overscroll-behavior: contain !important;scrollbar-width: thin !important;}
+.cwpe-pane::-webkit-scrollbar{width: 10px !important;}
+.cwpe-pane::-webkit-scrollbar-thumb{background: rgba(255,255,255,.14) !important;border-radius: 999px !important;border: 3px solid transparent !important;background-clip: content-box !important;}
 .cwpe-pane[hidden]{display: none !important;}
-.cwpe-pane[data-pane="wall"]{flex: 1 !important;gap: 0 !important;padding: 0 !important;overflow: hidden !important;}
-.cwpe-wallbox{padding: 6px 10px 4px !important;flex: 0 0 auto !important;min-height: 0 !important;}
-.cwpe-props{max-height: 168px !important;overflow-y: auto !important;overscroll-behavior: contain !important;padding-right: 4px !important;}
-.cwpe-props::-webkit-scrollbar{width: 8px !important;}
-.cwpe-props::-webkit-scrollbar-thumb{background: rgba(255,255,255,.22) !important;border-radius: 4px !important;}
-.cwpe-props-wrap{flex: 0 0 auto !important;min-height: 0 !important;}
+.cwpe-pane[data-pane="wall"]{flex: 1 !important;display: block !important;gap: 0 !important;padding: 0 14px 20px !important;overflow-y: auto !important;scrollbar-gutter: stable !important;}
+
+/* 工具条：左边走片，右边库操作 */
+.cwpe-toolbar{display: flex !important;align-items: center !important;gap: 8px !important;padding: 14px 14px 4px !important;flex-wrap: wrap !important;}
+.cwpe-transport{display: flex !important;align-items: center !important;gap: 6px !important;}
+.cwpe-icon{width: 32px !important;height: 32px !important;display: inline-flex !important;align-items: center !important;justify-content: center !important;
+  padding: 0 !important;border-radius: 9px !important;border: 1px solid var(--cwpe-line) !important;background: #212127 !important;color: #cfd0d8 !important;
+  cursor: pointer !important;transition: background 120ms ease, color 120ms ease !important;}
+.cwpe-icon:hover{background: #2a2a32 !important;color: #fff !important;}
+.cwpe-icon svg{width: 14px !important;height: 14px !important;display: block !important;}
+.cwpe-icon-main{width: 36px !important;height: 36px !important;border-radius: 50% !important;background: var(--cwpe-accent) !important;
+  border-color: transparent !important;color: #fff !important;box-shadow: 0 4px 12px rgba(91,140,255,.35) !important;}
+.cwpe-icon-main:hover{background: #6d99ff !important;color: #fff !important;}
+.cwpe-tbtn{display: inline-flex !important;align-items: center !important;justify-content: center !important;padding: 6px 10px !important;
+  border-radius: 8px !important;border: 1px solid rgba(255,255,255,.09) !important;background: rgba(255,255,255,.07) !important;color: #c3c4ce !important;
+  font-size: 12px !important;font-family: inherit !important;cursor: pointer !important;user-select: none !important;white-space: nowrap !important;
+  transition: background 120ms ease, color 120ms ease !important;}
+.cwpe-tbtn:hover{background: rgba(255,255,255,.1) !important;color: #fff !important;}
+.cwpe-actions{margin-left: auto !important;display: flex !important;align-items: center !important;gap: 6px !important;flex-wrap: wrap !important;justify-content: flex-end !important;}
+/* 兼容旧工具条的容器（其它页还在用） */
+.cwpe-bar{display: flex !important;gap: 6px !important;padding: 0 !important;flex-wrap: wrap !important;background: transparent !important;}
+
+/* 分组标题：小、暗、带间距，用来切开卡片 */
+.cwpe-sec, .cwpe-sect{margin: 16px 0 8px !important;padding: 0 !important;border: 0 !important;font-size: 11px !important;font-weight: 600 !important;
+  letter-spacing: .07em !important;color: #7d8290 !important;background: transparent !important;}
+.cwpe-card + .cwpe-card{margin-top: 8px !important;}
+.cwpe-pane > .cwpe-sec:first-child, .cwpe-pane > .cwpe-sect:first-child{margin-top: 10px !important;}
+.cwpe-sec:first-child, .cwpe-sect:first-child{margin-top: 6px !important;}
+.cwpe-pane > .cwpe-sect:first-child{margin-top: 2px !important;}
+
+/* 卡片：组内容的实际载体 */
+.cwpe-card{display: flex !important;flex-direction: column !important;margin: 0 14px !important;padding: 6px 14px !important;
+  background: var(--cwpe-card) !important;border: 1px solid var(--cwpe-line) !important;border-radius: 12px !important;}
+.cwpe-card + .cwpe-card{margin-top: 8px !important;}
+.cwpe-card[hidden]{display: none !important;}
+
+/* 行：滑杆 / 开关 / 下拉共用一套网格，36px 高，行间 1px 线 */
+.cwpe-crow{display: grid !important;grid-template-columns: 84px minmax(0,1fr) 42px 20px !important;align-items: center !important;gap: 10px !important;
+  min-height: 36px !important;padding: 6px 0 !important;font-size: 12.5px !important;color: #c8c9d2 !important;
+  border-top: 1px solid rgba(255,255,255,.055) !important;margin: 0 !important;}
+.cwpe-crow:first-child{border-top: 0 !important;}
+.cwpe-crow > span:first-child{overflow: hidden !important;text-overflow: ellipsis !important;white-space: nowrap !important;}
+.cwpe-pane input[type="range"]{appearance: none !important;-webkit-appearance: none !important;width: 100% !important;height: 16px !important;
+  padding: 0 !important;margin: 0 !important;background: transparent !important;cursor: pointer !important;accent-color: var(--cwpe-accent) !important;}
+.cwpe-pane input[type="range"]::-webkit-slider-runnable-track{height: 4px !important;border-radius: 999px !important;
+  background: linear-gradient(to right, var(--cwpe-accent) 0 var(--p, 0%), rgba(255,255,255,.16) var(--p, 0%) 100%) !important;}
+.cwpe-pane input[type="range"]::-webkit-slider-thumb{-webkit-appearance: none !important;width: 12px !important;height: 12px !important;margin-top: -4px !important;
+  border-radius: 50% !important;background: #fff !important;border: 0 !important;box-shadow: 0 1px 3px rgba(0,0,0,.5) !important;
+  transition: box-shadow 120ms ease !important;}
+.cwpe-pane input[type="range"]:hover::-webkit-slider-thumb{box-shadow: 0 0 0 4px rgba(91,140,255,.24), 0 1px 3px rgba(0,0,0,.5) !important;}
+.cwpe-pane input[type="range"]:active::-webkit-slider-thumb{box-shadow: 0 0 0 5px rgba(91,140,255,.3), 0 1px 3px rgba(0,0,0,.5) !important;}
+.cwpe-crow output{text-align: right !important;font-size: 11.5px !important;color: var(--cwpe-muted) !important;font-variant-numeric: tabular-nums !important;min-width: 0 !important;}
+.cwpe-crow-toggle{grid-template-columns: minmax(0,1fr) auto !important;}
+.cwpe-reset{width: 20px !important;height: 20px !important;padding: 0 !important;display: inline-flex !important;align-items: center !important;justify-content: center !important;
+  border-radius: 6px !important;border: 1px solid transparent !important;background: transparent !important;color: #6f7180 !important;font-size: 12px !important;cursor: pointer !important;}
+.cwpe-reset:hover{color: #fff !important;background: rgba(255,255,255,.08) !important;}
+/* 开关：34×20 的轨道 + 滑块，别用系统 checkbox */
+.cwpe-pane input[type="checkbox"]{appearance: none !important;-webkit-appearance: none !important;position: relative !important;width: 34px !important;height: 20px !important;
+  min-width: 34px !important;border-radius: 999px !important;background: rgba(255,255,255,.16) !important;cursor: pointer !important;margin: 0 !important;
+  transition: background 140ms ease !important;}
+.cwpe-pane input[type="checkbox"]::after{content: "" !important;position: absolute !important;top: 2px !important;left: 2px !important;width: 16px !important;height: 16px !important;
+  border-radius: 50% !important;background: #fff !important;box-shadow: 0 1px 3px rgba(0,0,0,.45) !important;transition: transform 140ms ease !important;}
+.cwpe-pane input[type="checkbox"]:checked{background: var(--cwpe-accent) !important;}
+.cwpe-pane input[type="checkbox"]:checked::after{transform: translateX(14px) !important;}
+
+/* 分段控件：一行一组枚举值 */
+.cwpe-srow{display: grid !important;grid-template-columns: 84px minmax(0,1fr) !important;align-items: center !important;gap: 10px !important;
+  min-height: 36px !important;padding: 6px 0 !important;font-size: 12.5px !important;color: #c8c9d2 !important;
+  border-top: 1px solid rgba(255,255,255,.055) !important;}
+.cwpe-srow:first-child{border-top: 0 !important;}
+.cwpe-seg{display: flex !important;gap: 2px !important;padding: 2px !important;border-radius: 8px !important;background: rgba(255,255,255,.05) !important;
+  justify-self: start !important;max-width: 100% !important;flex-wrap: wrap !important;}
+.cwpe-seg button{border: 0 !important;background: transparent !important;border-radius: 6px !important;padding: 4px 8px !important;color: #a9aab5 !important;
+  font: 11.5px/1.25 inherit !important;font-family: inherit !important;cursor: pointer !important;white-space: nowrap !important;transition: background 120ms ease, color 120ms ease !important;}
+.cwpe-seg button:hover{color: #e9e9ee !important;}
+.cwpe-seg button[data-on="1"]{background: #34343e !important;color: #fff !important;box-shadow: 0 1px 2px rgba(0,0,0,.35) !important;}
+
+/* 帧率/画质提示：单独一行小字，不挤进控件 */
+.cwpe-fps-note{padding: 8px 0 9px !important;border-top: 1px solid rgba(255,255,255,.055) !important;font-size: 11px !important;color: #84858f !important;}
+.cwpe-fps-note[hidden]{display: none !important;}
+/* 旧版芯片行（其余位置仍在用） */
+.cwpe-fps{display: flex !important;gap: 6px !important;flex-wrap: wrap !important;align-items: center !important;padding: 8px 0 !important;}
+.cwpe-fps > span{font-size: 12px !important;color: #9a9ba5 !important;}
+.cwpe-fps-q{font-size: 12px !important;color: #9a9ba5 !important;margin-left: 4px !important;}
+.cwpe-chip{padding: 4px 10px !important;border-radius: 7px !important;border: 1px solid transparent !important;background: rgba(255,255,255,.06) !important;
+  color: #b7b8c2 !important;font-size: 11.5px !important;line-height: 16px !important;cursor: pointer !important;font-family: inherit !important;transition: background 120ms ease, color 120ms ease !important;}
+.cwpe-chip:hover{background: rgba(255,255,255,.11) !important;color: #fff !important;}
+.cwpe-chip[data-on="1"]{border-color: rgba(91,140,255,.55) !important;color: #eaf1ff !important;background: rgba(91,140,255,.18) !important;}
+
+/* 壁纸属性：折叠区当一行用 */
+.cwpe-props-wrap{flex: 0 0 auto !important;min-height: 0 !important;border-top: 1px solid rgba(255,255,255,.055) !important;margin: 0 14px !important;
+  padding: 6px 14px !important;background: var(--cwpe-card) !important;border: 1px solid var(--cwpe-line) !important;border-radius: 12px !important;}
 .cwpe-props-wrap[hidden]{display: none !important;}
-.cwpe-props-sum{cursor: pointer !important;user-select: none !important;font-size: 11px !important;color: #9a9aa6 !important;padding: 5px 10px 2px !important;list-style: none !important;display: flex !important;align-items: center !important;gap: 6px !important;letter-spacing: .02em !important;}
+.cwpe-props-sum{cursor: pointer !important;user-select: none !important;font-size: 12.5px !important;color: #c8c9d2 !important;padding: 11px 0 !important;
+  list-style: none !important;display: flex !important;align-items: center !important;gap: 6px !important;}
 .cwpe-props-sum::-webkit-details-marker{display: none !important;}
-.cwpe-props-sum::after{content: "▸" !important;font-size: 9px !important;opacity: .8 !important;transition: transform 120ms ease !important;}
-.cwpe-props-wrap[open] .cwpe-props-sum::after{transform: rotate(90deg) !important;}
-.cwpe-props-sum:hover{color: #e8e8ea !important;}
-.cwpe-props-quick{display: flex !important;gap: 6px !important;flex-wrap: wrap !important;padding: 0 10px 4px !important;}
+.cwpe-props-sum::after{content: "" !important;margin-left: auto !important;width: 7px !important;height: 7px !important;border-right: 1.5px solid #8b8c96 !important;
+  border-bottom: 1.5px solid #8b8c96 !important;transform: rotate(-45deg) !important;transition: transform 140ms ease !important;}
+.cwpe-props-wrap[open] .cwpe-props-sum::after{transform: rotate(45deg) !important;}
+.cwpe-props-sum:hover{color: #fff !important;}
+.cwpe-props-quick{display: flex !important;gap: 6px !important;flex-wrap: wrap !important;padding: 0 0 10px !important;}
 .cwpe-props-quick[hidden]{display: none !important;}
-.cwpe-sec{font-size: 11px !important;color: #8f939c !important;padding: 6px 2px 0 !important;letter-spacing: .02em !important;}
-.cwpe-bar{display: flex !important;gap: 6px !important;padding: 8px 10px !important;flex-wrap: wrap !important;background: #1e1e22 !important;}
-.cwpe-tbtn{padding: 5px 10px !important;border-radius: 7px !important;border: 1px solid rgba(255,255,255,.16) !important;background: #2a2a31 !important;color: #e8e8ea !important;font-size: 12px !important;cursor: pointer !important;user-select: none !important;font-family: inherit !important;}
-.cwpe-tbtn:hover{background: #34343c !important;}
-.cwpe-fps{display: flex !important;align-items: center !important;gap: 6px !important;padding: 8px 10px 2px !important;flex-wrap: wrap !important;}
-.cwpe-fps > span{font-size: 11px !important;color: #9a9aa6 !important;margin-right: 2px !important;}
-.cwpe-fps-q{font-size: 11px !important;color: #9a9aa6 !important;margin-left: 6px !important;}
-.cwpe-fps-note{flex: 1 0 100% !important;font-size: 11px !important;color: #8a8a96 !important;margin-top: 2px !important;}
-.cwpe-props{display: flex !important;flex-direction: column !important;gap: 5px !important;padding: 6px 10px 4px !important;}
-.cwpe-props-tip{font-size: 11px !important;color: #8a8a96 !important;}
-.cwpe-prop{display: flex !important;align-items: center !important;gap: 8px !important;padding: 0 !important;flex-wrap: nowrap !important;min-height: 22px !important;}
-.cwpe-prop-label{flex: 1 1 auto !important;min-width: 0 !important;overflow: hidden !important;text-overflow: ellipsis !important;white-space: nowrap !important;font-size: 11px !important;color: #cfcfd6 !important;margin-right: 0 !important;}
-.cwpe-prop select{padding: 2px 6px !important;border-radius: 6px !important;border: 1px solid rgba(255,255,255,.16) !important;background: #232329 !important;color: #cfcfd6 !important;font-size: 11px !important;max-width: 48% !important;}
-.cwpe-prop input[type="range"]{width: 118px !important;}
-.cwpe-prop input[type="color"]{width: 34px !important;height: 20px !important;padding: 0 !important;border: 1px solid rgba(255,255,255,.16) !important;border-radius: 5px !important;background: transparent !important;}
-.cwpe-prop output{font-size: 11px !important;color: #9a9aa6 !important;font-variant-numeric: tabular-nums !important;min-width: 32px !important;text-align: right !important;}
-.cwpe-chip{padding: 3px 9px !important;border-radius: 999px !important;border: 1px solid rgba(255,255,255,.16) !important;background: #232329 !important;color: #cfcfd6 !important;font-size: 11px !important;line-height: 16px !important;cursor: pointer !important;font-family: inherit !important;}
-.cwpe-chip:hover{background: #2e2e37 !important;}
-.cwpe-chip[data-on="1"]{border-color: #4f8cff !important;color: #eaf1ff !important;background: rgba(79, 140, 255, .18) !important;}
+.cwpe-props{display: flex !important;flex-direction: column !important;gap: 4px !important;padding: 2px 0 12px !important;max-height: 190px !important;
+  overflow-y: auto !important;overscroll-behavior: contain !important;scrollbar-width: thin !important;}
+.cwpe-props::-webkit-scrollbar{width: 8px !important;}
+.cwpe-props::-webkit-scrollbar-thumb{background: rgba(255,255,255,.18) !important;border-radius: 4px !important;}
+.cwpe-props-wrap .cwpe-props{max-height: 200px !important;}
+.cwpe-props-tip{font-size: 11px !important;color: #84858f !important;}
+.cwpe-prop{display: flex !important;align-items: center !important;gap: 10px !important;min-height: 30px !important;flex-wrap: nowrap !important;}
+.cwpe-prop-label{flex: 1 1 auto !important;min-width: 0 !important;overflow: hidden !important;text-overflow: ellipsis !important;white-space: nowrap !important;
+  font-size: 12px !important;color: #c0c1cb !important;}
+.cwpe-prop select{padding: 3px 7px !important;border-radius: 7px !important;border: 1px solid var(--cwpe-line) !important;background: #26262e !important;
+  color: #cfd0d8 !important;font-size: 11.5px !important;max-width: 48% !important;}
+.cwpe-prop input[type="range"]{width: 128px !important;}
+.cwpe-prop input[type="color"]{width: 34px !important;height: 22px !important;padding: 0 !important;border: 1px solid var(--cwpe-line) !important;border-radius: 6px !important;background: transparent !important;}
+.cwpe-prop output{font-size: 11.5px !important;color: var(--cwpe-muted) !important;font-variant-numeric: tabular-nums !important;min-width: 34px !important;text-align: right !important;}
+
+/* 壁纸库：3 列，10px 间距，干净圆角 */
+.cwpe-totop{position: absolute !important;right: 20px !important;bottom: 20px !important;z-index: 6 !important;display: grid !important;place-items: center !important;
+  width: 34px !important;height: 34px !important;padding: 0 !important;border-radius: 50% !important;cursor: pointer !important;
+  color: #fff !important;background: rgba(28,28,34,.82) !important;border: 1px solid rgba(255,255,255,.16) !important;
+  box-shadow: 0 6px 18px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.12) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(160%) !important;backdrop-filter: blur(14px) saturate(160%) !important;
+  opacity: 0 !important;transform: translateY(8px) scale(.94) !important;pointer-events: none !important;
+  transition: opacity .18s ease, transform .18s ease, background .12s ease !important;}
+.cwpe-totop[data-on="1"]{opacity: 1 !important;transform: translateY(0) scale(1) !important;pointer-events: auto !important;}
+.cwpe-totop:hover{background: rgba(44,44,52,.9) !important;}
+.cwpe-totop:active{transform: scale(.92) !important;}
+.cwpe-lib-head{display: flex !important;align-items: center !important;justify-content: space-between !important;gap: 10px !important;margin: 16px 0 9px !important;min-height: 22px !important;}
+.cwpe-lib-title{font-size: 11px !important;font-weight: 600 !important;letter-spacing: .07em !important;text-transform: uppercase !important;color: #c2c3ce !important;}
+.cwpe-libtabs{display: inline-flex !important;gap: 2px !important;padding: 2px !important;border-radius: 8px !important;background: rgba(255,255,255,.05) !important;}
+.cwpe-libt{display: inline-flex !important;align-items: center !important;justify-content: center !important;gap: 3px !important;white-space: nowrap !important;height: 22px !important;padding: 0 8px !important;border: 0 !important;border-radius: 6px !important;background: transparent !important;color: #9797a2 !important;font-size: 11.5px !important;font-weight: 500 !important;cursor: pointer !important;}
+.cwpe-libt:hover{color: #e9e9ee !important;}
+.cwpe-libt[data-on="1"]{background: rgba(255,255,255,.14) !important;color: #fff !important;box-shadow: 0 1px 2px rgba(0,0,0,.35) !important;}
+.cwpe-libn{font-style: normal !important;font-size: 10.5px !important;line-height: 1 !important;color: inherit !important;opacity: .68 !important;}
+.cwpe-libt[data-on="1"] .cwpe-libn{opacity: .9 !important;}
+.cwpe-star{position: absolute !important;top: 6px !important;right: 6px !important;z-index: 3 !important;display: grid !important;place-items: center !important;
+  width: 22px !important;height: 22px !important;padding: 0 !important;border: 0 !important;border-radius: 7px !important;cursor: pointer !important;
+  background: rgba(10,10,12,.56) !important;color: rgba(255,255,255,.62) !important;font-size: 12px !important;line-height: 1 !important;
+  -webkit-backdrop-filter: blur(6px) !important;backdrop-filter: blur(6px) !important;transition: transform .12s ease, color .12s ease, background .12s ease !important;}
+.cwpe-star:hover{color: #fff !important;background: rgba(10,10,12,.78) !important;transform: scale(1.08) !important;}
+.cwpe-star.on{color: #ffcf5c !important;background: rgba(20,16,8,.72) !important;box-shadow: 0 0 0 1px rgba(255,207,92,.45) inset, 0 2px 6px rgba(0,0,0,.35) !important;}
+.cwpe-star.on:hover{background: rgba(255,209,102,.28) !important;}
+.cwpe-grid{display: grid !important;grid-template-columns: repeat(3, minmax(0,1fr)) !important;gap: 8px !important;padding: 0 0 4px !important;
+  margin-top: 8px !important;align-content: start !important;background: transparent !important;min-height: 0 !important;}
+.cwpe-item{position: relative !important;border-radius: 10px !important;overflow: hidden !important;border: 1px solid rgba(255,255,255,.08) !important;
+  cursor: pointer !important;background-color: #26262e !important;background-size: cover !important;background-position: center !important;
+  user-select: none !important;transition: border-color 120ms ease, transform 120ms ease !important;}
+.cwpe-item:hover{border-color: rgba(255,255,255,.3) !important;transform: translateY(-1px) !important;}
+.cwpe-item.cur{border-color: #3fa76b !important;box-shadow: 0 0 0 2px rgba(63,167,107,.28) !important;}
+.cwpe-item .meta{position: absolute !important;left: 0 !important;right: 0 !important;bottom: 0 !important;padding: 14px 7px 6px !important;
+  font-size: 10.5px !important;line-height: 1.35 !important;background: linear-gradient(to bottom, rgba(10,10,12,0), rgba(10,10,12,.9)) !important;}
+.cwpe-item .nm{display: -webkit-box !important;-webkit-line-clamp: 2 !important;-webkit-box-orient: vertical !important;overflow: hidden !important;word-break: break-all !important;color: #f0f0f2 !important;}
+.cwpe-item .bd{position: absolute !important;top: 6px !important;left: 6px !important;padding: 1px 6px !important;border-radius: 5px !important;
+  font-size: 10px !important;background: rgba(10,10,12,.72) !important;color: #fff !important;backdrop-filter: blur(6px) !important;}
+.cwpe-empty{grid-column: 1 / -1 !important;padding: 28px 16px !important;text-align: center !important;font-size: 12px !important;color: #8b8c96 !important;
+  border: 1px dashed rgba(255,255,255,.12) !important;border-radius: 12px !important;}
+
+/* 其余页的容器 */
+.cwpe-glassbox, .cwpe-radiusbox, .cwpe-chatbox, .cwpe-lookbox{display: flex !important;flex-direction: column !important;gap: 0 !important;margin: 0 !important;padding: 0 !important;}
+.cwpe-wallbox{display: block !important;padding: 0 14px !important;}
+.cwpe-hint{font-size: 11.5px !important;color: #84858f !important;padding: 8px 2px 2px !important;line-height: 1.5 !important;}
+.cwpe-wallbox{display: block !important;padding: 0 !important;}
+.cwpe-swatches{display: flex !important;gap: 10px !important;align-items: center !important;flex-wrap: wrap !important;padding: 12px 2px 14px !important;}
+.cwpe-swatch{width: 26px !important;height: 26px !important;border-radius: 50% !important;cursor: pointer !important;padding: 0 !important;border: 0 !important;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.20), 0 1px 2px rgba(0,0,0,.35) !important;
+  transition: transform 120ms ease, box-shadow 120ms ease !important;}
+.cwpe-swatch:hover{transform: scale(1.09) !important;}
+.cwpe-swatch[data-on="1"]{box-shadow: inset 0 0 0 1px rgba(0,0,0,.22), 0 0 0 2px rgba(12,12,17,.92), 0 0 0 3.5px #fff !important;}
+.cwpe-swatch-pick{position: relative !important;box-sizing: border-box !important;width: 26px !important;height: 26px !important;border-radius: 50% !important;
+  cursor: pointer !important;display: grid !important;place-items: center !important;background: transparent !important;
+  border: 1px dashed rgba(255,255,255,.30) !important;transition: border-color 120ms ease, transform 120ms ease !important;}
+.cwpe-swatch-pick:hover{border-color: rgba(255,255,255,.55) !important;transform: scale(1.06) !important;}
+.cwpe-swatch-pick::before{content: "" !important;position: absolute !important;inset: 3px !important;border-radius: 50% !important;
+  background: var(--pick, transparent) !important;display: none !important;}
+.cwpe-swatch-pick[data-on="1"]::before{display: block !important;}
+.cwpe-swatch-pick[data-on="1"]{box-shadow: 0 0 0 2px rgba(12,12,17,.92), 0 0 0 3.5px #fff !important;border-color: transparent !important;}
+.cwpe-swatch-pick::after{content: "＋" !important;position: absolute !important;font-size: 13px !important;line-height: 1 !important;
+  color: #cdced8 !important;font-weight: 600 !important;}
+.cwpe-swatch-input{position: absolute !important;inset: 0 !important;width: 100% !important;height: 100% !important;opacity: 0 !important;
+  border: 0 !important;padding: 0 !important;cursor: pointer !important;}
+.cwpe-seg + .cwpe-seg{margin-top: 6px !important;}
+.cwpe-glassbox input[type="text"], .cwpe-radiusbox input[type="text"]{font: 12px/1.3 inherit !important;padding: 6px 8px !important;border-radius: 8px !important;
+  border: 1px solid var(--cwpe-line) !important;background: rgba(0,0,0,.28) !important;color: #e9e9ee !important;width: 100% !important;box-sizing: border-box !important;}
+.cwpe-ext{display: flex !important;font-size: 11px !important;color: #d8a24a !important;border-top: 1px solid var(--cwpe-line) !important;background: #1f1f26 !important;}
+.cwpe-warn{padding: 10px 14px !important;font-size: 11.5px !important;color: #ffb4a8 !important;background: rgba(200,60,40,.12) !important;
+  border-top: 1px solid rgba(255,120,100,.2) !important;}
+.cwpe-warn[hidden]{display: none !important;}
+
+/* 毛玻璃面板：底色半透明 + backdrop 模糊，卡片改半透明白，保持深色文字层级 */
+.cwpe-panel{background: linear-gradient(180deg, rgba(255,255,255,.06) 0%, rgba(255,255,255,.015) 36%, rgba(255,255,255,.02) 100%), rgba(11,11,16,.74) !important;
+  backdrop-filter: blur(34px) saturate(165%) !important;-webkit-backdrop-filter: blur(34px) saturate(165%) !important;
+  border-right: 1px solid rgba(255,255,255,.13) !important;
+  box-shadow: 24px 0 60px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.10) !important;}
+.cwpe-head, .cwpe-tabs{background: transparent !important;}
+.cwpe-head{border-bottom-color: rgba(255,255,255,.09) !important;}
+.cwpe-card, .cwpe-props-wrap{background: rgba(8,8,12,.42) !important;border-color: rgba(255,255,255,.12) !important;box-shadow: 0 1px 0 rgba(255,255,255,.06) inset !important;}
+.cwpe-card:hover{border-color: rgba(255,255,255,.14) !important;}
+.cwpe-sec, .cwpe-sect{color: #c2c3ce !important;}
+.cwpe-hint{color: #a8a9b4 !important;}
+.cwpe-tbtn{background: rgba(255,255,255,.08) !important;border-color: rgba(255,255,255,.12) !important;}
+.cwpe-tbtn:hover{background: rgba(255,255,255,.14) !important;}
+/* 对齐：页签内边距统一 14px，容器与卡片自身不吃外边距 */
+.cwpe-pane{padding: 2px 14px 16px !important;}
+.cwpe-lookbox, .cwpe-glassbox, .cwpe-radiusbox, .cwpe-chatbox{margin: 0 !important;padding: 0 !important;border: 0 !important;background: none !important;}
+.cwpe-card{margin: 0 !important;padding: 6px 14px !important;}
+.cwpe-wallbox{padding: 0 !important;}
+#cwpe-grid{padding: 0 !important;}
+.cwpe-sec, .cwpe-sect{margin-left: 0 !important;margin-right: 0 !important;}
+
+
+/* 首次教程弹窗 */
 #cwpe-tut-wrap{position: fixed !important;inset: 0 !important;z-index: 2147483000 !important;font-family: inherit !important;}
-.cwpe-tut-mask{position: absolute !important;inset: 0 !important;background: rgba(0,0,0,.55) !important;backdrop-filter: blur(2px) !important;}
-.cwpe-tut{position: absolute !important;left: 50% !important;top: 50% !important;transform: translate(-50%, -50%) !important;width: 460px !important;max-width: calc(100vw - 48px) !important;background: #1d1d22 !important;color: #e8e8ea !important;border: 1px solid rgba(255,255,255,.14) !important;border-radius: 14px !important;box-shadow: 0 24px 60px rgba(0,0,0,.55) !important;padding: 20px 22px 16px !important;font-size: 13px !important;line-height: 1.65 !important;}
+.cwpe-tut-mask{position: absolute !important;inset: 0 !important;background: rgba(0,0,0,.58) !important;backdrop-filter: blur(3px) !important;}
+.cwpe-tut{position: absolute !important;left: 50% !important;top: 50% !important;transform: translate(-50%, -50%) !important;width: 460px !important;
+  max-width: calc(100vw - 48px) !important;background: #1a1a1f !important;color: #e9e9ee !important;border: 1px solid rgba(255,255,255,.1) !important;
+  border-radius: 16px !important;box-shadow: 0 32px 80px rgba(0,0,0,.6) !important;padding: 22px 24px 18px !important;font-size: 13px !important;line-height: 1.7 !important;}
 .cwpe-tut-title{font-size: 15px !important;font-weight: 600 !important;margin-bottom: 10px !important;}
-.cwpe-tut-steps{margin: 0 0 14px !important;padding-left: 20px !important;}
-.cwpe-tut-steps li{margin: 4px 0 !important;}
+.cwpe-tut-steps{margin: 0 0 16px !important;padding-left: 20px !important;color: #c3c4cd !important;}
+.cwpe-tut-steps li{margin: 5px 0 !important;}
 .cwpe-tut-actions{display: flex !important;gap: 8px !important;flex-wrap: wrap !important;}
-.cwpe-tut-btn{padding: 7px 14px !important;border-radius: 8px !important;cursor: pointer !important;border: 1px solid rgba(255,255,255,.18) !important;background: #2a2a31 !important;color: #e8e8ea !important;font-size: 12px !important;font-family: inherit !important;}
-.cwpe-tut-btn:hover{background: #34343c !important;}
+.cwpe-tut-btn{padding: 8px 14px !important;border-radius: 9px !important;cursor: pointer !important;border: 1px solid rgba(255,255,255,.14) !important;
+  background: #26262e !important;color: #e9e9ee !important;font-size: 12.5px !important;font-family: inherit !important;}
+.cwpe-tut-btn:hover{background: #30303a !important;}
 .cwpe-tut-btn:disabled{opacity: .6 !important;cursor: default !important;}
 .cwpe-tut-primary{background: #2f6fe0 !important;border-color: #4f8cff !important;color: #fff !important;}
 .cwpe-tut-primary:hover{background: #3a7cf0 !important;}
-.cwpe-tut-note{margin-top: 12px !important;font-size: 12px !important;color: #9a9aa6 !important;}
-.cwpe-grid{flex: 1 !important;overflow-y: auto !important;padding: 8px 10px 12px !important;display: grid !important;grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)) !important;gap: 8px !important;align-content: start !important;background: #1e1e22 !important;min-height: 0 !important;}
-.cwpe-item{position: relative !important;border-radius: 9px !important;overflow: hidden !important;border: 1px solid rgba(255,255,255,.1) !important;cursor: pointer !important;background-color: #2a2a31 !important;background-size: cover !important;background-position: center !important;min-height: 108px !important;user-select: none !important;}
-.cwpe-item:hover{border-color: rgba(255,255,255,.34) !important;}
-.cwpe-item.cur{border-color: #3fa76b !important;outline: 2px solid rgba(63,167,107,.35) !important;}
-.cwpe-item .meta{position: absolute !important;left: 0 !important;right: 0 !important;bottom: 0 !important;padding: 12px 7px 5px !important;font-size: 11px !important;line-height: 1.3 !important;background: linear-gradient(to bottom, rgba(10,10,12,0), rgba(10,10,12,.86)) !important;}
-.cwpe-item .nm{display: -webkit-box !important;-webkit-line-clamp: 2 !important;-webkit-box-orient: vertical !important;overflow: hidden !important;word-break: break-all !important;color: #f0f0f2 !important;}
-.cwpe-item .bd{position: absolute !important;top: 6px !important;left: 6px !important;padding: 1px 6px !important;border-radius: 5px !important;font-size: 10px !important;background: rgba(10,10,12,.8) !important;color: #fff !important;}
-.cwpe-empty{grid-column: 1 / -1 !important;padding: 18px !important;text-align: center !important;font-size: 12px !important;color: #9a9aa2 !important;}
-.cwpe-glassbox, .cwpe-radiusbox, .cwpe-chatbox, .cwpe-wallbox, .cwpe-lookbox{display: flex !important;flex-direction: column !important;gap: 5px !important;}
-.cwpe-swatches{display: flex !important;gap: 6px !important;align-items: center !important;flex-wrap: wrap !important;}
-.cwpe-swatch{width: 20px !important;height: 20px !important;border-radius: 50% !important;cursor: pointer !important;border: 2px solid rgba(255,255,255,.25) !important;padding: 0 !important;}
-.cwpe-swatch[data-on="1"]{border-color: #8fd0ff !important;box-shadow: 0 0 0 2px rgba(143,208,255,.35) !important;}
-.cwpe-seg{display: flex !important;gap: 4px !important;}
-.cwpe-seg button{font: 11px/1.2 inherit !important;padding: 3px 8px !important;border-radius: 6px !important;cursor: pointer !important;color: #cfd2da !important;background: rgba(255,255,255,.06) !important;border: 1px solid rgba(255,255,255,.16) !important;}
-.cwpe-seg button[data-on="1"]{background: #4f8cff !important;border-color: #4f8cff !important;color: #fff !important;}
-.cwpe-glassbox input[type="text"], .cwpe-radiusbox input[type="text"]{font: 11px/1.3 inherit !important;padding: 4px 6px !important;border-radius: 6px !important;border: 1px solid rgba(255,255,255,.18) !important;background: rgba(0,0,0,.25) !important;color: #e8e8ea !important;width: 100% !important;box-sizing: border-box !important;}
-.cwpe-crow{display: grid !important;grid-template-columns: 112px 1fr 46px 22px !important;align-items: center !important;gap: 6px !important;font: 11px/1.5 inherit !important;color: #c3c6ce !important;}
-.cwpe-crow input[type="range"]{width: 100% !important;accent-color: #4f8cff !important;}
-.cwpe-reset{font: 11px/1 inherit !important;width: 20px !important;height: 20px !important;padding: 0 !important;display: inline-flex !important;align-items: center !important;justify-content: center !important;border-radius: 5px !important;cursor: pointer !important;color: #9aa3b5 !important;background: rgba(255,255,255,.05) !important;border: 1px solid rgba(255,255,255,.14) !important;}
-.cwpe-reset:hover{color: #fff !important;background: rgba(79,140,255,.30) !important;border-color: rgba(79,140,255,.65) !important;}
-.cwpe-sect{margin: 10px 0 2px 0 !important;padding-top: 8px !important;border-top: 1px solid rgba(255,255,255,.10) !important;font: 11px/1.4 inherit !important;font-weight: 600 !important;letter-spacing: .04em !important;color: #8b93a6 !important;text-transform: none !important;}
-.cwpe-sect:first-child{margin-top: 0 !important;padding-top: 0 !important;border-top: 0 !important;}
-.cwpe-pane input[type="range"]{appearance: auto !important;-webkit-appearance: auto !important;height: 16px !important;background: transparent !important;cursor: pointer !important;}
-.cwpe-crow output{text-align: right !important;font-variant-numeric: tabular-nums !important;}
-.cwpe-crow-toggle{grid-template-columns: 1fr auto !important;}
-.cwpe-pane input[type="checkbox"]{appearance: auto !important;-webkit-appearance: auto !important;width: 14px !important;height: 14px !important;min-width: 14px !important;accent-color: #4f8cff !important;cursor: pointer !important;margin: 0 !important;}
-.cwpe-crow-toggle input{accent-color: #4f8cff !important;}
-.cwpe-ext{display: flex !important;font-size: 11px !important;color: #d8a24a !important;border-top: 1px solid rgba(255,255,255,.1) !important;background: #26262c !important;}
-.cwpe-warn[hidden]{display: none !important;}
+.cwpe-tut-note{margin-top: 14px !important;font-size: 12px !important;color: #8e8f9a !important;}
 `;
   }
 
@@ -492,7 +683,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
   ];
 
   function buildChatBox() {
-    box('chat', (host) => addRangeRows(host, CHAT_ROWS, () => ensureChat()));
+    box('chat', (host) => addRangeRows(card(host), CHAT_ROWS, () => ensureChat()));
   }
 
   const BOX_OF = { wall: '#cwpe-wallbox', look: '#cwpe-lookbox', glass: '#cwpe-glassbox', chat: '#cwpe-chatbox', radius: '#cwpe-radiusbox' };
@@ -521,11 +712,17 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
       if (el.type === 'color') { el.value = c[k] || '#ffffff'; continue; }
       if (document.activeElement !== el) el.value = el.type === 'text' ? (c[k] || '') : String(c[k]);
       if (el.type === 'range') {
+        paintRange(el);
         const out = el.parentElement.querySelector('output');
         if (out) out.textContent = String(c[k]) + (el.dataset.unit || '');
       }
     }
-    for (const b of host.querySelectorAll('[data-color]')) b.dataset.on = b.dataset.color === (c.cwpeGlassColor || '#ffffff') ? '1' : '0';
+    const cur = c.cwpeGlassColor || '#ffffff';
+    for (const b of host.querySelectorAll('[data-color]')) b.dataset.on = b.dataset.color === cur ? '1' : '0';
+    for (const p of host.querySelectorAll('.cwpe-swatch-pick')) {
+      p.style.setProperty('--pick', cur);
+      p.dataset.on = GLASS_SWATCHES.includes(cur) ? '0' : '1';
+    }
     return host;
   }
 
@@ -557,9 +754,9 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 
   function buildGlassBox() {
     box('glass', (host) => {
-      const label = (text) => { const el = document.createElement('div'); el.className = 'cwpe-crow'; el.style.gridTemplateColumns = '1fr'; el.textContent = text; return el; };
       // 颜色
-      host.appendChild(label('玻璃颜色'));
+      sect(host, '颜色');
+      const colorCard = card(host);
       const sw = document.createElement('div');
       sw.className = 'cwpe-swatches';
       for (const color of GLASS_SWATCHES) {
@@ -567,16 +764,20 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
         b.type = 'button'; b.className = 'cwpe-swatch'; b.dataset.color = color; b.style.background = color;
         b.addEventListener('click', () => { saveCfg({ cwpeGlassColor: color }); s(); }); sw.appendChild(b);
       }
+      const pick = document.createElement('label');
+      pick.className = 'cwpe-swatch-pick'; pick.title = '自定义颜色';
       const custom = document.createElement('input');
-      custom.type = 'color'; custom.dataset.key = 'cwpeGlassColor';
-      custom.style.cssText = 'width:24px!important;height:22px!important;padding:0!important;border:none!important;background:none!important;';
+      custom.type = 'color'; custom.className = 'cwpe-swatch-input'; custom.dataset.key = 'cwpeGlassColor';
       custom.addEventListener('input', () => { saveCfg({ cwpeGlassColor: custom.value }); syncGlassBox(); ensureChat(); });
-      sw.appendChild(custom); host.appendChild(sw);
+      pick.appendChild(custom);
+      sw.appendChild(pick); colorCard.appendChild(sw);
       // 滑杆（和圆角页共用同一种行，行尾都有「↺」重置）
-      addRangeRows(host, GLASS_ROWS, () => { ensureChat(); ensureStyle(); });
+      sect(host, '效果');
+      addRangeRows(card(host), GLASS_ROWS, () => { ensureChat(); ensureStyle(); });
       // 逐面开关
-      host.appendChild(label('逐面开关'));
-      for (const [key, name] of GLASS_TOGGLES) addToggleRow(host, key, name, () => { ensureChat(); ensureStyle(); });
+      sect(host, '逐面开关');
+      const faceCard = card(host);
+      for (const [key, name] of GLASS_TOGGLES) addToggleRow(faceCard, key, name, () => { ensureChat(); ensureStyle(); });
     });
     syncGlassBox();
   }
@@ -611,6 +812,14 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     wallDim: 25,
   };
 
+  /** 滑杆填充：把当前值换算成百分比写进 --p，轨道左半段用强调色画出来。 */
+  function paintRange(el) {
+    if (!el || el.type !== 'range') return;
+    const min = Number(el.min) || 0, max = Number(el.max) || 100, v = Number(el.value) || 0;
+    const p = max > min ? Math.max(0, Math.min(100, ((v - min) / (max - min)) * 100)) : 0;
+    el.style.setProperty('--p', p.toFixed(2) + '%');
+  }
+
   /** 通用滑杆行：三个页签共用同一种行结构，省得每处各写一遍。 */
   function addRangeRow(host, key, name, min, max, unit, onChange) {
     const row = document.createElement('label');
@@ -620,6 +829,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     const input = document.createElement('input');
     input.type = 'range'; input.min = String(min); input.max = String(max); input.value = String(cfg()[key]);
     input.dataset.key = key; input.dataset.unit = unit || '';
+    paintRange(input);
     const out = document.createElement('output');
     out.textContent = String(cfg()[key]) + unit;
     const reset = document.createElement('button');
@@ -627,12 +837,12 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     reset.addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation();
       const v = BEST[key] ?? Math.round((min + max) / 2);
-      input.value = String(v); out.textContent = v + unit; saveCfg({ [key]: v });
+      input.value = String(v); out.textContent = v + unit; paintRange(input); saveCfg({ [key]: v });
       if (onChange) onChange(key, v);
     });
     input.addEventListener('input', () => {
       const v = Number(input.value);
-      out.textContent = v + unit; saveCfg({ [key]: v });
+      out.textContent = v + unit; paintRange(input); saveCfg({ [key]: v });
       if (onChange) onChange(key, v);
     });
     row.append(span, input, out, reset); host.appendChild(row);
@@ -657,7 +867,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 
   function buildRadiusBox() {
     // 圆角只走样式表，不碰 inline，也不依赖玻璃开关
-    box('radius', (host) => addRangeRows(host, RADIUS_ROWS, () => ensureChat())); syncRadiusBox();
+    box('radius', (host) => addRangeRows(card(host), RADIUS_ROWS, () => ensureChat())); syncRadiusBox();
   }
 
   function syncRadiusBox() {
@@ -708,24 +918,11 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
   }
 
   function buildFpsRow(host) {
-    const row = document.createElement('div');
-    row.className = 'cwpe-fps'; row.id = 'cwpe-fps';
-    const label = document.createElement('span');
-    label.textContent = '帧率'; row.appendChild(label);
-    for (const [val, name] of FPS_OPTIONS) {
-      const b = document.createElement('button');
-      b.className = 'cwpe-chip'; b.type = 'button'; b.dataset.fps = val;
-      b.textContent = name; b.addEventListener('click', () => applyWallpaperFps(val)); row.appendChild(b);
-    }
-    const qlabel = document.createElement('span');
-    qlabel.className = 'cwpe-fps-q'; qlabel.textContent = '画质'; row.appendChild(qlabel);
-    for (const [val, name] of QUALITY_OPTIONS) {
-      const b = document.createElement('button');
-      b.className = 'cwpe-chip'; b.type = 'button'; b.dataset.quality = val;
-      b.textContent = name; b.addEventListener('click', () => applyWallpaperQuality(val)); row.appendChild(b);
-    }
+    segRow(host, '帧率', FPS_OPTIONS, 'fps', (val) => applyWallpaperFps(val));
+    segRow(host, '画质', QUALITY_OPTIONS, 'quality', (val) => applyWallpaperQuality(val));
     const note = document.createElement('div');
-    note.className = 'cwpe-fps-note'; note.id = 'cwpe-fps-note'; row.appendChild(note); host.appendChild(row);
+    note.className = 'cwpe-fps-note'; note.id = 'cwpe-fps-note'; note.hidden = true;
+    host.appendChild(note);
   }
 
   /** 画质档：只对视频壁纸生效（抽帧副本按最大宽度缩一次）。 */
@@ -744,10 +941,10 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
   // ── 场景壁纸画质：抗锯齿 + 渲染倍率 ─────────────────────────────────────
   // 引擎默认 antiAliasing='off'、canvas 以 1× CSS 像素渲染，桌面上就是硬锯齿边；
   // 这两档直接传给 scene-live 渲染页（`aa` / `renderDpr` 两个 URL 参数）。
-  const SCENE_AA_OPTIONS = [['off', '抗锯齿关'], ['fxaa', 'FXAA'], ['msaa2', 'MSAA 2×'], ['msaa4', 'MSAA 4×']];
+  const SCENE_AA_OPTIONS = [['off', '关'], ['fxaa', 'FXAA'], ['msaa2', 'MSAA 2×'], ['msaa4', 'MSAA 4×']];
   const SCENE_DPR_OPTIONS = [['0', '原生'], ['1.25', '1.25×'], ['1.5', '1.5×'], ['2', '2×']];
-  const SCENE_POST_OPTIONS = [['high', '后处理开'], ['medium', '后处理中'], ['low', '后处理低'], ['off', '后处理关']];
-  const SCENE_TEX_OPTIONS = [['0', '纹理自动'], ['1', '纹理全'], ['0.5', '纹理半']];
+  const SCENE_POST_OPTIONS = [['high', '高'], ['medium', '中'], ['low', '低'], ['off', '关']];
+  const SCENE_TEX_OPTIONS = [['0', '自动'], ['1', '全'], ['0.5', '半']];
 
   function sceneAA() {
     const v = String(cfg().cwpeSceneAA || 'msaa4');
@@ -781,52 +978,25 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
   }
 
   function buildSceneRow(host) {
-    const row = document.createElement('div');
-    row.className = 'cwpe-fps'; row.id = 'cwpe-scene';
-    const alabel = document.createElement('span');
-    alabel.textContent = '场景'; row.appendChild(alabel);
-    for (const [val, name] of SCENE_AA_OPTIONS) {
-      const b = document.createElement('button');
-      b.className = 'cwpe-chip'; b.type = 'button'; b.dataset.aa = val;
-      b.textContent = name; b.addEventListener('click', () => applySceneQuality('aa', val)); row.appendChild(b);
-    }
-    const dlabel = document.createElement('span');
-    dlabel.className = 'cwpe-fps-q'; dlabel.textContent = '渲染倍率'; row.appendChild(dlabel);
-    for (const [val, name] of SCENE_DPR_OPTIONS) {
-      const b = document.createElement('button');
-      b.className = 'cwpe-chip'; b.type = 'button'; b.dataset.sdpr = val;
-      b.textContent = name; b.addEventListener('click', () => applySceneQuality('dpr', val)); row.appendChild(b);
-    }
-    host.appendChild(row);
-
-    const row2 = document.createElement('div');
-    row2.className = 'cwpe-fps'; row2.id = 'cwpe-scene2';
-    for (const [val, name] of SCENE_POST_OPTIONS) {
-      const b = document.createElement('button');
-      b.className = 'cwpe-chip'; b.type = 'button'; b.dataset.post = val;
-      b.textContent = name; b.addEventListener('click', () => applySceneQuality('post', val)); row2.appendChild(b);
-    }
-    const tlabel = document.createElement('span');
-    tlabel.className = 'cwpe-fps-q'; tlabel.textContent = '纹理分辨率'; row2.appendChild(tlabel);
-    for (const [val, name] of SCENE_TEX_OPTIONS) {
-      const b = document.createElement('button');
-      b.className = 'cwpe-chip'; b.type = 'button'; b.dataset.tex = val;
-      b.textContent = name; b.addEventListener('click', () => applySceneQuality('tex', val)); row2.appendChild(b);
-    }
-    host.appendChild(row2);
+    segRow(host, '抗锯齿', SCENE_AA_OPTIONS, 'aa', (val) => applySceneQuality('aa', val));
+    segRow(host, '渲染倍率', SCENE_DPR_OPTIONS, 'sdpr', (val) => applySceneQuality('dpr', val));
+    segRow(host, '后处理', SCENE_POST_OPTIONS, 'post', (val) => applySceneQuality('post', val));
+    segRow(host, '纹理', SCENE_TEX_OPTIONS, 'tex', (val) => applySceneQuality('tex', val));
   }
 
   function syncSceneRow() {
-    const rows = panel ? panel.querySelectorAll('#cwpe-scene, #cwpe-scene2') : [];
-    if (!rows.length) return;
+    const scene = panel && panel.querySelector('#cwpe-scene-card');
+    if (!scene) return;
     const w = state.current;
     // 只有场景/网页壁纸走渲染页，视频和图片用不到这几档
     const live = !!(w && (w.type === 'scene' || w.type === 'web'));
-    for (const row of rows) row.hidden = !live;
-    for (const b of rows[0].querySelectorAll('[data-aa]')) b.dataset.on = b.dataset.aa === sceneAA() ? '1' : '0';
-    for (const b of rows[0].querySelectorAll('[data-sdpr]')) b.dataset.on = Number(b.dataset.sdpr) === sceneDpr() ? '1' : '0';
-    for (const b of rows[1].querySelectorAll('[data-post]')) b.dataset.on = b.dataset.post === scenePost() ? '1' : '0';
-    for (const b of rows[1].querySelectorAll('[data-tex]')) b.dataset.on = Number(b.dataset.tex) === sceneTex() ? '1' : '0';
+    scene.hidden = !live;
+    const title = panel.querySelector('#cwpe-scene-sect');
+    if (title) title.hidden = !live;
+    for (const b of scene.querySelectorAll('[data-aa]')) b.dataset.on = b.dataset.aa === sceneAA() ? '1' : '0';
+    for (const b of scene.querySelectorAll('[data-sdpr]')) b.dataset.on = Number(b.dataset.sdpr) === sceneDpr() ? '1' : '0';
+    for (const b of scene.querySelectorAll('[data-post]')) b.dataset.on = b.dataset.post === scenePost() ? '1' : '0';
+    for (const b of scene.querySelectorAll('[data-tex]')) b.dataset.on = Number(b.dataset.tex) === sceneTex() ? '1' : '0';
   }
 
   // ── 壁纸属性：壁纸自己在 project.json 里声明的开关（时钟 / 日期 / 颜色…）────────
@@ -950,7 +1120,11 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     const quick = document.createElement('div');
     quick.className = 'cwpe-props-quick'; quick.id = 'cwpe-props-quick';
     quick.hidden = true;
-    host.appendChild(quick);   // 必须在 <details> 外面：details 收起时内部节点高度算 0
+    // 必须在 <details> 外面：details 收起时内部节点高度算 0。外面单独套一张卡片，否则芯片裸奔在深色底上。
+    const quickCard = document.createElement('div');
+    quickCard.className = 'cwpe-card'; quickCard.id = 'cwpe-quick-card'; quickCard.hidden = true;
+    quickCard.appendChild(quick);
+    host.appendChild(quickCard);
     const box = document.createElement('div');
     box.className = 'cwpe-props'; box.id = 'cwpe-props';
     det.appendChild(box);
@@ -995,9 +1169,10 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
       const rng = document.createElement('input');
       rng.type = 'range'; rng.min = String(min); rng.max = String(max); rng.step = String(step);
       rng.value = String(Number(v) || min);
+      paintRange(rng);
       const out = document.createElement('output');
       out.textContent = String(rng.value);
-      rng.addEventListener('input', () => { out.textContent = rng.value; saveProp(def, Number(rng.value)); });
+      rng.addEventListener('input', () => { out.textContent = rng.value; paintRange(rng); saveProp(def, Number(rng.value)); });
       row.appendChild(rng); row.appendChild(out);
     } else if (def.ptype === 'color') {
       const inp = document.createElement('input');
@@ -1050,6 +1225,8 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
         quick.appendChild(b);
       }
       quick.hidden = hot.length === 0;
+      const qc = panel.querySelector('#cwpe-quick-card');
+      if (qc) qc.hidden = hot.length === 0;
     }
     if (!list.length) {
       const tip = document.createElement('div');
@@ -1082,14 +1259,56 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
     syncSceneRow();
   }
 
+  /** 分组标题 + 卡片：所有页签共用同一套「标题—卡片—行」结构。 */
+  function sect(host, text) {
+    const el = document.createElement('div');
+    el.className = 'cwpe-sec'; el.textContent = text;
+    host.appendChild(el); return el;
+  }
+
+  function card(host) {
+    const el = document.createElement('div');
+    el.className = 'cwpe-card';
+    host.appendChild(el); return el;
+  }
+
+  /** 分段行：一行一个枚举值，返回行元素（按钮上带 data-<attr> 供同步函数点灯）。 */
+  function segRow(host, label, options, attr, onPick) {
+    const row = document.createElement('div');
+    row.className = 'cwpe-srow';
+    const name = document.createElement('span');
+    name.textContent = label;
+    const seg = document.createElement('div');
+    seg.className = 'cwpe-seg';
+    for (const [val, text] of options) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = text; b.dataset[attr] = val;
+      b.addEventListener('click', () => onPick(val));
+      seg.appendChild(b);
+    }
+    row.append(name, seg); host.appendChild(row); return row;
+  }
+
   function buildWallBox() {
     box('wall', (host) => {
+      sect(host, '画面');
+      const view = card(host);
+      view.id = 'cwpe-fps';
       // 变暗条放最上面：换壁纸后的第一件事通常是「压暗一点」
-      addRangeRows(host, [['wallDim', '壁纸变暗', 0, 100, '%']], () => applyWallDim());
-      buildFpsRow(host);
-      buildSceneRow(host);
+      addRangeRows(view, [['wallDim', '壁纸变暗', 0, 100, '%']], () => applyWallDim());
+      buildFpsRow(view);
+
+      const sceneSect = sect(host, '场景画质');
+      sceneSect.id = 'cwpe-scene-sect';
+      const scene = card(host);
+      scene.id = 'cwpe-scene-card';
+      buildSceneRow(scene);
+
       buildPropsRow(host);
-      addToggleRow(host, 'cwpeParallax', '视差（跟随指针）', (key, on) => {
+
+      sect(host, '视差');
+      const par = card(host);
+      addToggleRow(par, 'cwpeParallax', '跟随指针', (key, on) => {
         if (!on) {
           PAR.tx = 0; PAR.ty = 0; PAR.x = 0; PAR.y = 0;
           const l = document.getElementById(LAYER_ID);
@@ -1097,7 +1316,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
         }
         resizeLayerMedia();
       });
-      addRangeRows(host, WALL_ROWS, (k, v) => {
+      addRangeRows(par, WALL_ROWS, (k, v) => {
         if (k === 'cwpeParallaxSmooth') PAR.ease = easeOf(v);
         if (k === 'cwpeParallaxDepth') resizeLayerMedia();
       });
@@ -1119,16 +1338,21 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 
   function buildLookBox() {
     box('look', (host) => {
+      sect(host, '总开关');
+      const main = card(host);
       for (const [key, name] of LOOK_TOGGLES) {
-        addToggleRow(host, key, name, (k) => { if (k === 'cwpeWallpaper') refreshAll(); else ensureStyle(); });
+        addToggleRow(main, key, name, (k) => { if (k === 'cwpeWallpaper') refreshAll(); else ensureStyle(); });
       }
-      const hint = document.createElement('div');
-      hint.className = 'cwpe-sec'; hint.style.paddingTop = '2px'; hint.textContent = '三项互不影响：关掉壁纸也能单独改圆角或玻璃';
-      const acts = document.createElement('div');
-      acts.className = 'cwpe-bar'; acts.style.padding = '6px 0 0';
-      acts.innerHTML = '<button class="cwpe-tbtn" data-act="allon">全部开启</button>'
+      sect(host, '动作');
+      const acts = card(host);
+      const bar = document.createElement('div');
+      bar.className = 'cwpe-bar'; bar.style.padding = '8px 0';
+      bar.innerHTML = '<button class="cwpe-tbtn" data-act="allon">全部开启</button>'
         + '<button class="cwpe-tbtn" data-act="native">一键原生</button>';
-      host.append(hint, acts);
+      acts.appendChild(bar);
+      const hint = document.createElement('div');
+      hint.className = 'cwpe-hint'; hint.textContent = '三项互不影响：关掉壁纸也能单独改圆角或玻璃';
+      host.appendChild(hint);
     });
     syncLookBox();
   }
@@ -1750,6 +1974,15 @@ function startPanelObserver() {
   // ── UI ──────────────────────────────────────────────────────────────
   let fab = null, panel = null, grid = null, dot = null;
 
+  // 工具条图标：内联 SVG，等比居中；播放键要在两个状态间换，统一从这里取。
+  const ICON = {
+    prev: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3" y="3.2" width="1.8" height="9.6" rx=".4"/><path d="M12.6 3.6v8.8L6.3 8z"/></svg>',
+    next: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="11.2" y="3.2" width="1.8" height="9.6" rx=".4"/><path d="M3.4 3.6v8.8L9.7 8z"/></svg>',
+    play: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5.2 3.1a.7.7 0 0 1 1.06-.6l6.2 4.3a.7.7 0 0 1 0 1.16l-6.2 4.34a.7.7 0 0 1-1.06-.6z"/></svg>',
+    pause: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4.4" y="3.1" width="2.5" height="9.8" rx=".7"/><rect x="9.1" y="3.1" width="2.5" height="9.8" rx=".7"/></svg>',
+    star: '<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.7l1.86 3.9 4.14.6-3 3 .71 4.24L8 11.44l-3.71 1.99L5 9.19l-3-3 4.14-.6z"/></svg>',
+  };
+
   function buildUi() {
     if (fab && fab.isConnected) return;
     fab = document.createElement('div'); fab.className = 'cwpe-fab';
@@ -1769,21 +2002,31 @@ function startPanelObserver() {
         <button class="cwpe-tab" data-tab="radius">圆角</button>
       </div>
       <div class="cwpe-pane" data-pane="wall">
-        <div class="cwpe-bar">
-          <button class="cwpe-tbtn" data-act="prev">⏮</button>
-          <button class="cwpe-tbtn" data-act="play" id="cwpe-play">⏸</button>
-          <button class="cwpe-tbtn" data-act="next">⏭</button>
-          <button class="cwpe-tbtn" data-act="hide">清除</button>
-          <label class="cwpe-tbtn">上传<input type="file" id="cwpe-file" accept="video/mp4,image/jpeg,image/png" style="display:none"></label>
-          <button class="cwpe-tbtn" data-act="refresh">刷新清单</button>
-          <button class="cwpe-tbtn" data-act="connlib">连接壁纸库</button>
+        <div class="cwpe-toolbar">
+          <div class="cwpe-transport">
+            <button class="cwpe-icon" data-act="prev" title="上一个">${ICON.prev}</button>
+            <button class="cwpe-icon cwpe-icon-main" data-act="play" id="cwpe-play" title="播放 / 暂停">${ICON.pause}</button>
+            <button class="cwpe-icon" data-act="next" title="下一个">${ICON.next}</button>
+          </div>
+          <div class="cwpe-actions">
+            <button class="cwpe-tbtn" data-act="hide">清除</button>
+            <label class="cwpe-tbtn">上传<input type="file" id="cwpe-file" accept="video/mp4,image/jpeg,image/png" style="display:none"></label>
+            <button class="cwpe-tbtn" data-act="refresh">刷新</button>
+            <button class="cwpe-tbtn" data-act="connlib">连接库</button>
+          </div>
         </div>
         <div class="cwpe-wallbox" id="cwpe-wallbox"></div>
+        <div class="cwpe-lib-head" id="cwpe-lib-sect">
+          <span class="cwpe-lib-title">壁纸库</span>
+          <div class="cwpe-libtabs">
+            <button class="cwpe-libt" data-lib="all">全部</button>
+            <button class="cwpe-libt" data-lib="fav">收藏<i class="cwpe-libn" id="cwpe-favn">0</i></button>
+          </div>
+        </div>
         <div class="cwpe-grid" id="cwpe-grid"></div>
       </div>
       <div class="cwpe-pane" data-pane="look" hidden>
         <div class="cwpe-lookbox" id="cwpe-lookbox"></div>
-        <div class="cwpe-sect">玻璃</div>
         <div class="cwpe-glassbox" id="cwpe-glassbox"></div>
         <div class="cwpe-sect">对话</div>
         <div class="cwpe-chatbox" id="cwpe-chatbox"></div>
@@ -1794,7 +2037,26 @@ function startPanelObserver() {
     dot = panel.querySelector('#cwpe-dot');
     grid = panel.querySelector('#cwpe-grid'); buildWallBox(); buildLookBox(); buildChatBox(); buildGlassBox(); buildRadiusBox();
     showPane(state.pane || 'wall'); panel.addEventListener('click', onPanelClick);
+    // 任何滑杆变动都重画填充（含属性面板里动态生成的滑块）
+    panel.addEventListener('input', (e) => { if (e.target && e.target.type === 'range') paintRange(e.target); });
+    panel.addEventListener('click', (e) => {
+      const b = e.target && e.target.closest && e.target.closest('.cwpe-libt');
+      if (!b) return;
+      state.libFilter = b.dataset.lib === 'fav' ? 'fav' : 'all';
+      refreshGrid(); syncLibTabs(); syncToTop();
+    });
     panel.querySelector('#cwpe-file').addEventListener('change', onUpload);
+    // 回到顶部：滚动容器是壁纸页，按钮挂在面板上，滚动后才淡入
+    toTop = document.createElement('button');
+    toTop.className = 'cwpe-totop'; toTop.type = 'button';
+    toTop.setAttribute('aria-label', '回到顶部'); toTop.title = '回到顶部';
+    toTop.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3.6"/><path d="M3.9 7.4L8 3.3l4.1 4.1"/></svg>';
+    panel.appendChild(toTop);
+    toTop.addEventListener('click', () => scrollPanelToTop());
+    const scroller = wallPane();
+    if (scroller) scroller.addEventListener('scroll', syncToTop);
+    // 首屏就把「全部 / 收藏」的状态和计数摆正（收藏数是本地配置，可能上次就点过）
+    syncLibTabs();
   }
 
   /** 切页签：一次只显示一页，杜绝「同一项在两处各出现一遍」。 */
@@ -1852,7 +2114,10 @@ function startPanelObserver() {
 
   function syncPlayBtn() {
     const b = panel && panel.querySelector('#cwpe-play');
-    if (b) b.textContent = state.playing ? '⏸' : '▶';
+    if (b) {
+      b.innerHTML = state.playing ? ICON.pause : ICON.play;
+      b.title = state.playing ? '暂停' : '播放';
+    }
   }
 
   function typeBadge(t) {
@@ -1862,12 +2127,69 @@ function startPanelObserver() {
     return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
+  let toTop = null;
+  const wallPane = () => panel && panel.querySelector('.cwpe-pane[data-pane="wall"]');
+  // 滚动过一段就把「回到顶部」浮标淡进来
+  function syncToTop() {
+    if (!toTop) return;
+    const el = wallPane();
+    toTop.dataset.on = el && el.scrollTop > 320 ? '1' : '0';
+  }
+  // easeOutQuart：起步快、快到顶时明显放慢；时长跟着距离走，短距离不会慢得难受
+  function scrollPanelToTop() {
+    const el = wallPane();
+    if (!el) return;
+    const start = el.scrollTop;
+    if (start < 1) return;
+    const dur = Math.max(260, Math.min(620, 240 + start * 0.28));
+    const t0 = performance.now();
+    let raf = 0;
+    const stop = () => {
+      cancelAnimationFrame(raf);
+      el.removeEventListener('wheel', stop);
+      el.removeEventListener('touchstart', stop);
+    };
+    el.addEventListener('wheel', stop, { passive: true });
+    el.addEventListener('touchstart', stop, { passive: true });
+    const step = (now) => {
+      const p = Math.min(1, (now - t0) / dur);
+      const e = 1 - Math.pow(1 - p, 4);
+      el.scrollTop = start * (1 - e);
+      syncToTop();
+      if (p < 1) raf = requestAnimationFrame(step); else stop();
+    };
+    raf = requestAnimationFrame(step);
+  }
+
+  const favList = () => Array.isArray(cfg().cwpeFavs) ? cfg().cwpeFavs : [];
+  const isFav = (id) => favList().includes(id);
+  function toggleFav(id) {
+    const cur = favList();
+    const next = cur.includes(id) ? cur.filter((x) => x !== id) : cur.concat(id);
+    saveCfg({ cwpeFavs: next });
+    refreshGrid(); syncLibTabs();
+  }
+  function syncLibTabs() {
+    if (!panel) return;
+    const n = favList().length;
+    const cnt = panel.querySelector('#cwpe-favn');
+    if (cnt) cnt.textContent = String(n);
+    panel.querySelectorAll('.cwpe-libt').forEach((b) => {
+      const on = b.dataset.lib === state.libFilter;
+      if (on) b.dataset.on = '1'; else delete b.dataset.on;
+    });
+  }
+
   function refreshGrid() {
     if (!grid) return;
     if (dot) dot.className = 'cwpe-dot' + (state.inventory ? ' ok' : '');
-    const list = (state.inventory && state.inventory.wallpapers) || [];
+    const all = (state.inventory && state.inventory.wallpapers) || [];
+    const favs = favList();
+    const list = state.libFilter === 'fav' ? all.filter((w) => favs.includes(w.id)) : all;
     if (!list.length) {
-      grid.innerHTML = '<div class="cwpe-empty">' + (state.inventory ? '没有可用壁纸' : '还没连上壁纸服务') + '</div>';
+      const empty = !state.inventory ? '还没连上壁纸服务'
+        : state.libFilter === 'fav' ? '还没有收藏的壁纸，点缩略图右上角的星标试试' : '没有可用壁纸';
+      grid.innerHTML = '<div class="cwpe-empty">' + empty + '</div>';
       return;
     }
     const frag = document.createDocumentFragment();
@@ -1876,7 +2198,7 @@ function startPanelObserver() {
       const it = document.createElement('div');
       it.className = 'cwpe-item' + (w.id === curId ? ' cur' : ''); it.dataset.wid = w.id;
       // 缩略图用 background 而不是 <img>：Codex 页面把图片元素压扁过（实测 img 高度被压成
-      it.style.setProperty('min-height', '112px', 'important'); it.style.setProperty('height', '112px', 'important');
+      it.style.setProperty('min-height', '96px', 'important'); it.style.setProperty('height', '96px', 'important');
       it.style.setProperty('background-color', '#2a2a31', 'important');
       if (w.preview) {
         it.style.setProperty('background-image', 'url("' + BASE + w.preview + '")', 'important');
@@ -1888,7 +2210,13 @@ function startPanelObserver() {
         '<div class="meta" style="position:absolute;left:0;right:0;bottom:0;padding:12px 7px 5px;font-size:11px;line-height:1.3;background:linear-gradient(to bottom,rgba(10,10,12,0),rgba(10,10,12,.86));">' +
         '<div class="nm" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all;color:#f0f0f2;">' +
         esc(w.title || w.id) + '</div></div>';
-      it.addEventListener('click', () => selectWallpaper(w.id)); frag.appendChild(it);
+      const on = favs.includes(w.id);
+      it.insertAdjacentHTML('beforeend', '<button class="cwpe-star' + (on ? ' on' : '') + '"'
+        + ' title="' + (on ? '取消收藏' : '收藏') + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + ICON.star + '</button>');
+      it.addEventListener('click', () => selectWallpaper(w.id));
+      const star = it.querySelector('.cwpe-star');
+      if (star) star.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); toggleFav(w.id); });
+      frag.appendChild(it);
     }
     grid.replaceChildren(frag);
   }
