@@ -9,7 +9,7 @@ const noReload = process.argv.includes('--no-reload');
 const port = process.env.CODEXP_CDP_PORT || 9229;
 
 const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-const page = list.find((t) => t.type === 'page' && String(t.url).startsWith('app://'));
+const page = list.find((t) => t.type === 'page' && String(t.url).startsWith('app://') && !/avatar-overlay|detached-window/.test(String(t.url)));
 if (!page) { console.log('no app:// page'); process.exit(1); }
 
 const ws = new WebSocket(page.webSocketDebuggerUrl);
