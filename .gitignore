@@ -26,3 +26,5 @@ shots/*
 .idea/
 Thumbs.db
 desktop.ini
+# 压缩前源码备份
+src/*.pre-squash.js
