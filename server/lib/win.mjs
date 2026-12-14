@@ -5,7 +5,7 @@
  * 改一处漏两处（回环豁免的 bug 就是这么来的）。现在只有这一份实现。
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -122,6 +122,108 @@ export function activateCodex(extraArgs = '') {
   } catch (err) {
     return { ok: false, detail: String((err && err.message) || err) };
   }
+}
+
+/**
+ * 把 Windows 命令行拆成参数数组。只处理引号这一层（够用的子集）：
+ *   "C:\a b\x.exe" --flag=1 "C:\c d" -> ['--flag=1', 'C:\\c d']
+ * 不做 cmd 的 ^ 转义 —— Codex 的参数里没有那种写法。
+ */
+export function splitWinArgs(str) {
+  const out = [];
+  let cur = '';
+  let quoted = false;
+  let has = false;
+  for (let i = 0; i < String(str || '').length; i++) {
+    const ch = str[i];
+    if (ch === '"') { quoted = !quoted; has = true; continue; }
+    if (!quoted && /\s/.test(ch)) {
+      if (has) { out.push(cur); cur = ''; has = false; }
+      continue;
+    }
+    cur += ch; has = true;
+  }
+  if (has) out.push(cur);
+  return out;
+}
+
+/**
+ * Codex 主进程的完整信息：{ pid, age, exe, args } 或 null。
+ *
+ * 为什么要读命令行：Codex++ 的虚拟账号模式会用 `--ignore-certificate-errors-spki-list=…`
+ * 让 Codex 信任它自己的中间人证书。我们重启 Codex 时如果只带固定参数，这个开关就丢了，
+ * 客户端连 chatgpt.com 全部证书失败，界面退回登录页（「无法访问此站点」）。
+ */
+export function codexProcess() {
+  const out = ps([
+    "$p = Get-CimInstance Win32_Process -Filter \"Name='ChatGPT.exe'\" -ErrorAction SilentlyContinue |",
+    "  Where-Object { $_.CommandLine -notlike '*--type=*' } | Select-Object -First 1",
+    'if ($p) { [pscustomobject]@{ pid = $p.ProcessId; age = [int]((Get-Date) - $p.CreationDate).TotalSeconds; cmd = $p.CommandLine } | ConvertTo-Json -Compress }',
+  ].join('\n'));
+  if (!out) return null;
+  let rec;
+  try { rec = JSON.parse(out); } catch { return null; }
+  if (!rec || !rec.pid) return null;
+  const cmd = String(rec.cmd || '');
+  let exe = '';
+  let rest = cmd;
+  const m = cmd.match(/^\s*"([^"]+)"/);
+  if (m) { exe = m[1]; rest = cmd.slice(m[0].length); }
+  else {
+    const sp = cmd.search(/\s--/);
+    if (sp > 0) { exe = cmd.slice(0, sp).trim(); rest = cmd.slice(sp); }
+  }
+  return { pid: Number(rec.pid), age: Number(rec.age) || 0, exe, args: splitWinArgs(rest) };
+}
+
+/** Codex++ 管理器：{ running, pid, exe, dir, settings, virtualAccount }。 */
+export function codexPlus() {
+  const out = ps([
+    "$p = Get-CimInstance Win32_Process -Filter \"Name='codex-plus-plus.exe'\" -ErrorAction SilentlyContinue | Select-Object -First 1",
+    'if ($p) { [pscustomobject]@{ pid = $p.ProcessId; exe = $p.ExecutablePath } | ConvertTo-Json -Compress }',
+  ].join('\n'));
+  let rec = null;
+  try { rec = out ? JSON.parse(out) : null; } catch { rec = null; }
+  if (!rec || !rec.pid) return { running: false, pid: 0, exe: '', dir: '', settings: {}, virtualAccount: false };
+  const exe = String(rec.exe || '');
+  const dir = exe ? dirname(exe) : '';
+  let settings = {};
+  try { settings = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')); } catch { settings = {}; }
+  return {
+    running: true,
+    pid: Number(rec.pid),
+    exe,
+    dir,
+    settings,
+    // 虚拟账号模式：Codex++ 用本地伪造的 ChatGPT 账号接管登录态。
+    virtualAccount: settings.chatgptCompatEnabled === true,
+  };
+}
+
+/**
+ * 让 Codex++ 自己重启 Codex（点它界面上的「重启 Codex」；Codex 没跑时是「启动 Codex」）。
+ *
+ * 为什么要走它：虚拟账号模式下 Codex++ 启动 Codex 时除了调试端口还带 MITM 证书参数，
+ * 并把伪造的账号写进 Codex 的登录态。我们用自己的固定参数重启，等于把这些全丢掉；
+ * 直接杀掉更糟 —— Codex++ 的看护进程会先裸拉一个（无端口无证书参数），登录态就断了。
+ * 它自己按一次按钮，虚拟账号模式是完整的。
+ */
+export function launchViaCodexPlus() {
+  const script = join(dirname(fileURLToPath(import.meta.url)), 'invoke-codexplus-launch.ps1');
+  // pwsh 先试：PowerShell 7 默认按 UTF-8 读脚本，UIA 的 Add-Type 和中文按钮名都不会走样。
+  // 没装 pwsh 就退回 5.1 —— 那个 ps1 特意写成纯 ASCII，5.1 也能跑。
+  const errors = [];
+  for (const exe of ['pwsh', PS_EXE]) {
+    try {
+      const out = execFileSync(exe, [
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script,
+      ], { encoding: 'utf8', windowsHide: true, timeout: 25000 }).trim();
+      return { ok: /invoked:/.test(out), detail: out };
+    } catch (err) {
+      errors.push(`${exe}: ${String((err && err.message) || err).split('\n')[0]}`);
+    }
+  }
+  return { ok: false, detail: errors.join(' | ') };
 }
 
 /** Codex 主进程（排除 --type= 的渲染/GPU 子进程）：{ pid, age } 或 null。 */
