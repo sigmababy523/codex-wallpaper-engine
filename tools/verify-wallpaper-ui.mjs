@@ -1,0 +1,236 @@
+// npm install --prefix data/_min --ignore-scripts puppeteer-core terser
+// node tools/verify-wallpaper-ui.mjs [source|bundle]
+import { createRequire } from 'node:module';
+import { existsSync, readFileSync } from 'node:fs';
+const puppeteer = createRequire(new URL('../data/_min/package.json', import.meta.url))('puppeteer-core');
+import assert from 'node:assert/strict';
+const mode = process.argv[2] || 'source';
+const browser = await puppeteer.launch({
+  executablePath: process.env.EDGE_PATH || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  pipe: true,
+});
+try {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewport({ width: 950, height: 800 });
+  await page.setRequestInterception(true);
+  page.on('request', (req) => {
+    const image = new URL(req.url()).pathname.match(/^\/img(2[0-5])\.jpg$/);
+    if (image) {
+      const file = `C:/Windows/Web/Wallpaper/Theme${Number(image[1]) < 24 ? 'A' : 'B'}/img${image[1]}.jpg`;
+      return req.respond(
+        existsSync(file) ? { contentType: 'image/jpeg', body: readFileSync(file) } : { status: 404 },
+      );
+    }
+    return req.respond({
+      contentType: 'text/html',
+      body: `<!doctype html><style>*{box-sizing:border-box}body{background:#202122;margin:0;color:white}header{height:40px}aside{width:280px;height:760px;overflow:hidden}nav{width:280px}button{font:inherit;color:inherit}#cwpe-layer{background:#364456!important}</style><div id="root"><header data-app-shell-titlebar="true"></header><aside class="app-shell-left-panel"><nav></nav></aside></div>`,
+    });
+  });
+  await page.goto('http://fixture.test');
+  await page.evaluate(() => {
+    const wallpapers = Array.from({ length: 242 }, (_, i) => ({
+      id: String(i),
+      title: `风景 0${i + 1}`,
+      preview: `/img2${i % 6}.jpg`,
+      type: i % 2 ? 'video' : 'image',
+    }));
+    window.updateResult = { current: '1.0.26', latest: '1.0.27', available: true,
+      download: 'https://github.com/sigmababy523/codex-wallpaper-engine/releases/download/v1.0.27/cwpe-1.0.27-setup.exe' };
+    window.fetch = async url => {
+      if (String(url).endsWith('/cwpe/update')) {
+        if (!window.updateResult) throw new Error('offline');
+        return Response.json(window.updateResult);
+      }
+      return Response.json({ wallpapers, tutorialDone: true });
+    };
+  });
+  await page.addScriptTag({
+    path: mode === 'bundle' ? 'server/wallpaper-page.js' : 'src/wallpaper-page.src.js',
+  });
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  await wait(250);
+  const click = (sel) => page.$eval(sel, (b) => b.click());
+  await click('.cwpe-entry');
+  await wait(250);
+  await page.mouse.click(190, 65);
+  const shot = async (name) =>
+    page.screenshot({ path: `data/${mode}-${name}.png`, clip: { x: 0, y: 40, width: 424, height: 760 } });
+  await shot('wall');
+  await page.waitForSelector('#cwpe-update a', { timeout: 4000 });
+  assert.equal(await page.$eval('#cwpe-update a', a => a.href), await page.evaluate(() => window.updateResult.download));
+  await page.click('#cwpe-update button');
+  assert.equal(await page.$('#cwpe-update'), null);
+  await page.evaluate(() => { window.updateResult = null; });
+  await page.click('.cwpe-check');
+  await page.waitForFunction(() => document.querySelector('.cwpe-check').textContent.includes('重试'));
+  await page.evaluate(() => { window.updateResult = { current: '1.0.26', latest: '1.0.23', available: false }; });
+  await page.click('.cwpe-check');
+  await page.waitForFunction(() => document.querySelector('.cwpe-check').textContent.includes('无需更新'));
+  assert.equal(await page.$('#cwpe-update'), null);
+  await page.click('[data-tab="glass"]');
+  await shot('glass');
+  const panes = await page.$$eval('[data-pane]', (els) =>
+    els.filter((el) => el.offsetHeight).map((el) => el.dataset.pane),
+  );
+  await click('[data-tab="wall"]');
+  await page.setViewport({ width: 950, height: 420 });
+  const favorites = ['239', '240', '241'];
+  for (const id of favorites) await click(`[data-wid="${id}"] .cwpe-star`);
+  await click('[data-lib="fav"]');
+  assert.deepEqual(await page.$$eval('.cwpe-item', (els) => els.map(el => el.dataset.wid)), favorites);
+  await click('[data-lib="all"]');
+  await wait(100);
+  const position = await page.$eval('[data-pane="wall"]', el => [el.scrollTop, el.scrollHeight > el.clientHeight]);
+  assert.deepEqual(position, [0, true], 'switching libraries must not follow the favorite into All');
+  const libraryPosition = () => page.$eval('[data-lib="fav"]', el => {
+    const r = el.getBoundingClientRect();
+    return [r.left, r.top, document.querySelector('#cwpe-grid').getBoundingClientRect().top];
+  });
+  await page.$eval('[data-pane="wall"]', el => {
+    el.scrollTop = el.querySelector('[data-lib="fav"]').getBoundingClientRect().top - el.getBoundingClientRect().top - 20;
+  });
+  const beforeSwitch = await libraryPosition();
+  for (const kind of ['fav', 'all']) {
+    await page.click(`[data-lib="${kind}"]`);
+    await wait(100);
+    assert.deepEqual(await libraryPosition(), beforeSwitch, `library moved switching to ${kind}`);
+  }
+  await page.setViewport({ width: 1021, height: 938 });
+  await page.$eval('[data-pane="wall"]', el => el.scrollTop = 96);
+  const tallPosition = await libraryPosition();
+  for (const kind of ['fav', 'all']) {
+    await page.click(`[data-lib="${kind}"]`);
+    await wait(100);
+    assert.equal(await page.$eval('[data-pane="wall"]', el => el.scrollTop), 96);
+    assert.deepEqual(await libraryPosition(), tallPosition, `tall window moved switching to ${kind}`);
+  }
+  await page.$eval('[data-pane="wall"]', el => el.scrollTop = 0);
+  await page.setViewport({ width: 950, height: 800 });
+  await click('#cwpe-filterbtn');
+  await click('[data-fv="image"]');
+  const filtered = await page.$$eval('.cwpe-item', (els) => els.length);
+  await page.click('#cwpe-filterbtn');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$eval('#cwpe-fpop', (el) => getComputedStyle(el).display), 'none');
+  await page.click('[data-del="0"]');
+  assert.equal(await page.$$eval('.cwpe-item', els => els.length), 120);
+  await page.click('[data-act="restore-hidden"]');
+  await page.click('[data-wid="2"] .cwpe-pick');
+  assert.equal(await page.$eval('.cwpe-item.cur', (el) => el.dataset.wid), '2');
+  await page.click('.cwpe-adjust summary');
+  await page.click('[data-fps="pause"]');
+  assert.equal(await page.$eval('[data-fps="pause"]', (b) => b.getAttribute('aria-pressed')), 'true');
+  await page.click('[data-key="cwpeParallax"]');
+  assert.equal(await page.$eval('#cwpe-plate', (p) => p.getBoundingClientRect().left), 0);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$eval('.cwpe-panel', (el) => el.hidden), true);
+  const frames = await page.evaluate(async () => {
+    const a = document.querySelector('aside'),
+      p = document.querySelector('#cwpe-plate');
+    const result = [];
+    for (const width of [220, 102, 23, 5, 0, 4, 70, 160, 80, 280]) {
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => {
+          a.style.width = width + 'px';
+          resolve();
+        }),
+      );
+      await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+      result.push([width, p.style.clipPath]);
+    }
+    return result;
+  });
+  assert.deepEqual(panes, ['glass']);
+  assert.equal(filtered, 121);
+  for (const [w, path] of frames) assert.ok(w ? path.includes(`0 0 0 ${w} `) : !path.includes('800'), path);
+  await page.evaluate(() => {
+    const a = document.querySelector('aside');
+    a.style.transition = 'transform 180ms linear';
+    a.style.transform = 'translateX(-140px)';
+  });
+  await page.waitForFunction(
+    () => document.querySelector('#cwpe-plate').style.clipPath.includes('0 0 0 140 '),
+    { timeout: 2000 },
+  );
+  await page.evaluate(() => {
+    const a = document.querySelector('aside');
+    const copy = a.cloneNode(true);
+    copy.style.cssText = 'width:191px';
+    a.replaceWith(copy);
+  });
+  await page.waitForFunction(
+    () => document.querySelector('#cwpe-plate').style.clipPath.includes('0 0 0 191 '),
+    { timeout: 500 },
+  );
+  // Collapsed Codex still has a transcript nav. Hover mounts a separate floating aside.
+  await page.evaluate(() => {
+    document.querySelector('aside').remove();
+    document.querySelector('header').innerHTML = `<div class="Toolbar-test" style="display:flex;width:100%">
+      <div style="flex:1"></div><div class="ms-auto" style="width:244px;display:flex;justify-content:end">
+      <div class="capsule-test"><button style="width:32px;height:32px"></button></div></div></div>`;
+    document.body.insertAdjacentHTML('beforeend', `
+      <nav style="position:absolute;right:10px;width:36px"></nav>
+      <aside id="peek" style="position:fixed;top:36px;left:0;background:white">
+        <div class="sidebar-navigation"><nav class="sidebar-foreground"></nav></div>
+      </aside>`);
+    window.dispatchEvent(new Event('resize'));
+  });
+  await wait(200);
+  const platePath = () => page.$eval('#cwpe-plate', (el) => el.style.clipPath);
+  const entryLeft = () => page.$eval('.cwpe-entry', (b) => b.getBoundingClientRect().left);
+  assert.ok(!(await platePath()).includes('800'), 'preview must not extend the wallpaper plate');
+  assert.match(await page.$eval('#peek', (el) => getComputedStyle(el).backdropFilter), /blur/);
+  assert.equal(await entryLeft(), 950 - 32 - 44);
+  // Freeze the native floating wrapper mid-fade. A descendant blur cannot see past its opacity.
+  const firstFrame = await page.evaluate(() => {
+    document.body.insertAdjacentHTML('beforeend', `
+      <div id="stripes" style="position:fixed;inset:0;background:repeating-linear-gradient(90deg,black 0 5px,white 5px 10px)"></div>
+      <div id="motion" class="fixed bottom-0 left-0 pointer-events-none"
+        style="position:fixed;top:36px;bottom:0;left:0;opacity:.75;transform:translateX(-4px)">
+        <div class="contents" style="display:contents"></div>
+      </div>`);
+    const peek = document.querySelector('#peek');
+    peek.style.position = 'static';
+    document.querySelector('#motion .contents').append(peek);
+    return [getComputedStyle(document.querySelector('#motion')).backdropFilter, getComputedStyle(peek).backdropFilter];
+  });
+  const stripe = await page.screenshot({ clip: { x: 100, y: 300, width: 40, height: 4 } });
+  const contrast = await page.evaluate(async (bytes) => {
+    const image = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+    const ctx = new OffscreenCanvas(40, 4).getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    const red = ctx.getImageData(0, 0, 40, 4).data.filter((_, i) => i % 4 === 0);
+    return Math.max(...red) - Math.min(...red);
+  }, Array.from(stripe));
+  console.log('mid-fade stripe contrast', contrast, firstFrame);
+  assert.ok(contrast < 100, 'stripes must already be blurred during fade');
+  assert.match(firstFrame[0], /blur/);
+  assert.equal(firstFrame[1], 'none');
+  await page.evaluate(() => {
+    document.querySelector('#motion').remove();
+    document.querySelector('#stripes').remove();
+    document.querySelector('header').replaceChildren();
+    window.dispatchEvent(new Event('resize'));
+  });
+  await wait(100);
+  assert.equal(await entryLeft(), 950 - 32 - 44);
+  assert.ok(!(await platePath()).includes('800'));
+  await page.setViewport({ width: 320, height: 640 });
+  await click('.cwpe-entry');
+  await wait(250);
+  for (const name of ['wall', 'look', 'glass', 'radius']) {
+    await page.click(`[data-tab="${name}"]`);
+    assert.equal(await page.$eval(`[data-pane="${name}"]`, (el) => el.scrollWidth - el.clientWidth), 0, name);
+    await page.screenshot({ path: `data/${mode}-compact-${name}.png` });
+  }
+  assert.deepEqual(errors, []);
+  console.log(
+    mode,
+    frames.length,
+    'sidebar samples; tabs, filters, hide/restore, playback, keyboard and compact layout passed',
+  );
+} finally {
+  await browser.close();
+}
