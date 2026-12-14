@@ -6,8 +6,9 @@
 // 关于第 2 条：Codex++ 启动 Codex 自带 --remote-debugging-port=9229，装了它的用户什么都不用做。
 // 没装 Codex++、直接从图标点开的 Codex 拿不到这个端口，注入器就干等 —— 这就是"没注入"的真因。
 // 现在趁 Codex 刚起来（默认 45 秒内）带端口重启它；起太久了（怕打断输入）只提示不动手。
-import { appendFileSync, readFileSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { appendFileSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { request as httpRequest } from 'node:http';
 import { execFileSync, execSync, spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,13 +32,78 @@ const LOCK_PORT = Number(process.env.CODEXP_SUPERVISOR_PORT || 9324);
 
 /** 单实例闸门：抢到 9324 的那个才是正主。
  *  没有它，任务计划 + 启动文件夹两条自启同时生效时会互相 killOrphans 打架：
- *  新进程把旧进程的宿主/注入器杀光，旧进程下一轮又拉起来，来回对撞。 */
-function acquireLock() {
+ *  新进程把旧进程的宿主/注入器杀光，旧进程下一轮又拉起来，来回对撞。
+ *
+ *  但「端口被占」不等于「守护在跑」：父进程继承句柄、别的程序撞上这个端口，都会让
+ *  bind 失败而实际上没人看守。所以先问一句，只有回 GATE_MARK 的才算同行。 */
+const GATE_MARK = 'codexwp-supervisor';
+const PORT_FILE = join(ROOT, 'data', 'supervisor.port');
+
+function gateAlive(port) {
   return new Promise((resolve) => {
-    const srv = createServer();
-    srv.once('error', () => resolve(null));
-    srv.listen(LOCK_PORT, '127.0.0.1', () => resolve(srv));
+    const req = httpRequest({ host: '127.0.0.1', port, path: '/', method: 'GET', timeout: 500 }, (res) => {
+      let buf = '';
+      res.setEncoding('utf8');
+      res.on('data', (d) => { buf += d; if (buf.length > 200) req.destroy(); });
+      res.on('end', () => resolve(buf.includes(GATE_MARK)));
+      res.on('error', () => resolve(false));
+    });
+    req.on('timeout', () => { req.destroy(); resolve(false); });
+    req.on('error', () => resolve(false));
+    req.end();
   });
+}
+
+/**
+ * 选主不能用「端口探测」一个人扛：500ms 的探测在机器忙的时候会假失败，
+ * 于是后来的实例另绑 9325/9326 也自称 primary —— 三份 supervisor 各拉一套子进程，
+ * 两个 injector 抢同一条 CDP，表现就是时好时坏、日志成对 start。
+ * 这里改成 pid 文件 + 存活判定：只要文件里的 pid 还活着，后来者一律待命；
+ * 主进程一死，文件里的 pid 立刻不可用，5 秒内接管。
+ */
+const LOCK_FILE = join(ROOT, 'data', 'supervisor.lock');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function lockOwner() {
+  try {
+    const pid = Number(readFileSync(LOCK_FILE, 'utf8').trim());
+    return pid && alive(pid) ? pid : 0;
+  } catch { return 0; }
+}
+
+async function acquireLock() {
+  let announced = false;
+  let waits = 0;
+  for (;;) {
+    const owner = lockOwner();
+    if (owner && owner !== process.pid) {
+      if (!announced) {
+        log(`已有 supervisor pid=${owner} 在跑，本实例待命（5s 轮询接管）`);
+        announced = true;
+      }
+      // 待命也有寿命：launch-codex 每次启动都会顺手拉一份，没人清的话越积越多。
+      // 3 分钟内主进程还没死就自己退，真出事由 5 分钟的看门狗任务补位。
+      if (++waits >= 36) { log('待命 3 分钟没人交接，本实例退出'); process.exit(0); }
+      await sleep(5000);
+      continue;
+    }
+    try { writeFileSync(LOCK_FILE, String(process.pid)); } catch { /* ignore */ }
+    await sleep(60);
+    if (lockOwner() === process.pid) break;
+  }
+  for (let i = 0; i < 8; i++) {
+    const port = LOCK_PORT + i;
+    const srv = await new Promise((resolve) => {
+      const s = createServer((req, res) => {
+        res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' });
+        res.end(GATE_MARK);
+      });
+      s.once('error', () => resolve(null));
+      s.listen(port, '127.0.0.1', () => resolve(s));
+    });
+    if (srv) return { mine: true, port, srv };
+  }
+  return { mine: true, port: LOCK_PORT, srv: null };
 }
 
 function cfg() {
@@ -95,17 +161,29 @@ function stop(pid, name) {
   } catch { /* ignore */ }
 }
 
-/** 上一任 supervisor 被强杀时子进程会留下：按「本目录 + 三个脚本名」清一遍。 */
+/**
+ * 上一任 supervisor 被强杀时子进程会留下：按「本目录 + 三个脚本名」清一遍。
+ * 过滤放在 Node 里做，别塞进 PowerShell 的 -like：命令行走引号里再转义反斜杠
+ * 很容易变成 `*E:\\AI\\...*` 这种匹配不上的模式，那样等于没清，最后会剩两份
+ * injector 抢同一条 CDP 连接（注入全超时的老毛病）。
+ */
+const ORPHAN_SCRIPT = /(catalog-guard|injector|standalone)\.mjs/;
 function killOrphans() {
-  const script = [
-    `$me = ${process.pid}`,
-    `Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |`,
-    `  Where-Object { $_.ProcessId -ne $me -and $_.CommandLine -like '*${ROOT.replace(/\\/g, '\\\\')}*' -and`,
-    `    ($_.CommandLine -like '*catalog-guard.mjs*' -or $_.CommandLine -like '*injector.mjs*' -or $_.CommandLine -like '*standalone.mjs*') } |`,
-    '  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; "killed $($_.ProcessId)" }',
-  ].join('\n');
-  const out = ps(script, 15000);
-  if (out) log('orphans: ' + out.replace(/\s+/g, ' ').slice(0, 200));
+  const raw = ps(`Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress`, 15000);
+  let list = [];
+  try { list = JSON.parse(raw || '[]'); } catch { list = []; }
+  if (!Array.isArray(list)) list = list ? [list] : [];
+  const killed = [];
+  for (const p of list) {
+    const cl = String(p.CommandLine || '');
+    if (!cl.includes(ROOT) || !ORPHAN_SCRIPT.test(cl)) continue;
+    if (Number(p.ProcessId) === process.pid) continue;
+    try {
+      execSync(`taskkill /PID ${p.ProcessId} /F /T`, { windowsHide: true, timeout: 6000 });
+      killed.push(p.ProcessId);
+    } catch { /* ignore */ }
+  }
+  if (killed.length) log('orphans: killed ' + killed.join(','));
 }
 
 /** 回环豁免自愈：没有它，页面 fetch 不到 127.0.0.1:9327，表现就是"没有入口"。 */
@@ -125,8 +203,11 @@ function hintOnce(pid) {
   const msg = [
     'Codex 正在运行，但没有开调试端口，壁纸注入不进去。',
     '',
-    '原因：这次是从图标/开始菜单直接打开的 Codex，没带 --remote-debugging-port。',
-    '修法：关掉 Codex，双击桌面「Codex 壁纸」图标重新打开（会带端口启动）。',
+    '修法一（装过 Codex++）：点 Codex++ 界面的「重启 Codex」。',
+    '修法二：关掉 Codex，双击桌面「Codex 壁纸」图标重新打开。',
+    '',
+    '虚拟账号模式下会自动走 Codex++ 那条路：它启动 Codex 时除了调试端口还带',
+    '--ignore-certificate-errors-spki-list，缺了它 Codex 会掉回登录页。',
   ].join('\n');
   try {
     spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command',
@@ -159,7 +240,9 @@ async function tick() {
   }
   if (!alive(injPid)) { noteDead('injector', injPid); injPid = start(INJECTOR, 'injector'); }
 
-  const up = hasImage('Codex++.exe') || hasImage('ChatGPT.exe');
+  // Codex++ 管理器的真实镜像名是 codex-plus-plus.exe（Tauri 打包），
+  // 老写法 'Codex++.exe' 永远匹配不到，等于没在判断 Codex++ 在不在。
+  const up = hasImage('codex-plus-plus.exe') || hasImage('Codex++.exe') || hasImage('ChatGPT.exe');
   if (up !== lastCodexUp) {
     lastCodexUp = up;
     log(`codex up=${up}`);
@@ -168,7 +251,10 @@ async function tick() {
   if (await portOpen(PORT)) return;
   const info = codexMain();
   if (!info) return;
-  if (info.age > GRACE_SECONDS || (attachTries.get(info.pid) || 0) >= 2) { hintOnce(info.pid); return; }
+  // 只管「运行多久」是不够的：用户先开 Codex、几分钟后 supervisor 才被看门狗拉起来时，
+  // age 早就超过 grace，原来只会弹一个提示框 —— 那就等于「普通模式永远不注入」。
+  // 改成按 pid 记账：同一个 pid 最多修两轮，修不动才提示，既不无限重启也不会漏。
+  if ((attachTries.get(info.pid) || 0) >= 2) { hintOnce(info.pid); return; }
   tryAttach(info);
 }
 
@@ -176,15 +262,50 @@ const shutdown = () => {
   stop(hostPid, 'host');
   stop(injPid, 'injector');
   stop(guardPid, 'catalog-guard');
+  try {
+    if (Number(readFileSync(LOCK_FILE, 'utf8').trim()) === process.pid) unlinkSync(LOCK_FILE);
+  } catch { /* ignore */ }
   process.exit(0);
 };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+// 一条没接住的反常就整条链静默消失，是这一轮「突然不注入」的第二个来源：
+// 首轮 tick() 没有 catch，端口查询抛一次异常 node 就直接退出，日志里只剩半行。
+process.on('unhandledRejection', (e) => log('unhandled rejection: ' + (e && e.message || e)));
+process.on('uncaughtException', (e) => log('uncaught exception: ' + (e && e.message || e)));
 
+/**
+ * 抢占网关。拿不到就在原地等，不要退出 —— 这是「壁纸突然不注入」的主因：
+ * 开机任务与启动文件夹快捷方式同时拉起两个实例，先到的占住 9324，后到的直接
+ * process.exit(0)；先到的那份往往是从某个会话 shell 里起的，shell 一关它就没了，
+ * 于是整条链没有任何东西在跑，用户自己点开的 Codex（不带调试端口）再没人补端口。
+ * 现在后到的那份作为待命进程留着，前一份死了 15 秒内接管。
+ */
+/**
+ * 抢占：acquireLock 内部已经把「主进程还活着」的情况处理成原地待命，
+ * 这里只需要等它返回 —— 返回就说明本进程是唯一的主。
+ */
 const lock = await acquireLock();
-if (!lock) process.exit(0);   // 已有 supervisor 在跑：静默退出，别抢子进程
-log('supervisor started (autoAttach=' + AUTO_ATTACH + ' grace=' + GRACE_SECONDS + 's)');
+try { writeFileSync(PORT_FILE, String(lock.port)); } catch { /* ignore */ }
+log('supervisor started (gate=' + lock.port + ' autoAttach=' + AUTO_ATTACH + ' grace=' + GRACE_SECONDS + 's)');
 killOrphans();
 ensureLoopbackExempt();
-tick();
-setInterval(() => { tick().catch((e) => log('tick error: ' + (e && e.message || e))); }, 5000);
+/**
+ * 同一时刻只跑一轮 tick。tick 里有 await（查端口/查进程），上一轮还没走完下一轮就进来了：
+ * 两边都看到 injector 还没起来，就会各拉一份，两份抢同一条 CDP 连接 —— 这是
+ * 「日志里成对出现 start injector」和注入超时的来源。
+ */
+let ticking = false;
+async function tickGuarded() {
+  if (ticking) return;
+  ticking = true;
+  try {
+    await tick();
+  } catch (e) {
+    log('tick error: ' + (e && e.message || e));
+  } finally {
+    ticking = false;
+  }
+}
+tickGuarded();
+setInterval(tickGuarded, 5000);

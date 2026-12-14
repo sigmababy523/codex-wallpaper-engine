@@ -1,3 +1,15 @@
+## 1.0.26 —— 入口启动不再先在左下角闪一下；删掉 264 个一次性探针与 3 处死代码
+
+**症状**：刚打开 Codex 的瞬间，侧栏入口会先出现在左下角，随后才跳到顶栏/头像上方的正确位置。
+
+**根因**：`placeEntry()` 在 `entryPos()` 返回 null 时直接写兜底坐标（`{left:8, top: innerHeight-44-36-8}`）。启动首帧既没有顶栏胶囊、也还没渲染出头像，于是先钉在兜底位，等锚点就绪再跳——观感就是「先闪在左下角」。
+
+**改法**：入口放置改成状态机。锚点未就绪时按钮 `visibility: hidden` 并保持隐藏，锚点出现后一次落笔；`ENTRY_FALLBACK_MS = 6000` 兜底，6 秒还取不到锚点（异常布局）才显示在左下角，按钮不会永久缺席。坐标纠正（容器基准偏移）逻辑保持不变。
+
+**清理**：删除 `src/wallpaper-page.src.js` 里 3 处死代码 —— `ensureFlatPlate()`（动画期平面玻璃，早已被冻结重采样取代）、`footerHost()`（槽位式入口的遗留）、`entrySlotKey` / `entryDelta` 两个无用变量，以及 `'.cwpe-entry-slot'` 的清理循环和重复的 `appendChild`。`tools/` 从 273 个文件降到 9 个：只留 `build-release` / `build-wallpaper` / `squash-css` / `verify-inject-payload` / `cwpe-oracle` / `cdp-target` / `prune-releases` / `release-api` / `push-api`，其余一次性探针（`expr-*`、`cdp-*`、`patch-*`、`img-*`、`measure-*`、`uia-*` 等）全部移除。版本号从 1.0.23 对齐到 1.0.26。
+
+**验证**：`node tools/build-wallpaper.mjs` 出包后部署到 `E:\AI\Codex++\CodexWallpaper`，重载页面时入口直接出现在顶栏胶囊左侧（`gen:1`、`cwpe-on`、单份 `.cwpe-entry`），无左下角中间态；`node tools/verify-inject-payload.mjs` 与 `cwpe-oracle` 均通过。
+
 ## 1.0.11 —— 属性区收起成一行：壁纸网格恢复可滚动
 
 **症状**：1.0.10 把属性表直接铺在「壁纸」页顶部，14 行属性把面板撑满，`.cwpe-pane[data-pane="wall"]` 是 `overflow: hidden`、`.cwpe-grid` 又被 `min-height: 110px` 顶着，结果网格被挤出可视区 —— 面板滑不动，换不了壁纸。

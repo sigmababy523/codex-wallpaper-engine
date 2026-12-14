@@ -18,12 +18,13 @@
  *   - 重载只对「刚启动的冷文档」做，且当前文档不是上一次修复产出的（防自触发循环）。
  *     老文档（用户在聊天）不动手，只挂「壁纸未加载 · 点此修复」胶囊，点一下走同一条路。
  */
-import { appendFileSync, readFileSync, statSync } from 'node:fs';
+import { appendFileSync, readFileSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { buildPayload, buildLegacyLoader } from './inject-payload.mjs';
+import { rankCodexPages } from './lib/pages.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLIENT_FILE = join(HERE, 'wallpaper-page.js');
@@ -50,7 +51,16 @@ function debugPort() {
   return Number.isInteger(env) && env > 0 ? env : 9229;
 }
 
-const isCodexPage = (u) => typeof u === 'string' && u.startsWith('app://');
+// 哪些页面算「Codex 主界面」。原版 / 第三方供应商 / 虚拟账号 / 保留账号四种模式
+// 下渲染进程都是 Codex 自己的 Electron 壳，但壳的来源不一定只有 app:// 一种：
+// 老版本和部分打包是 file://，Codex++ 的插件市场/内嵌页在 https://localhost。
+// 壁纸注入只依赖 CDP（Runtime.evaluate / addScript / setBypassCSP），跟 URL scheme 无关，
+// 所以这里不按 scheme 排除，只排除 devtools / 扩展 / data: 这些不可能承载主界面的页。
+const isCodexPage = (u) => {
+  if (typeof u !== 'string' || !u) return false;
+  if (/^(devtools:|chrome-extension:|chrome:|about:|data:|blob:)/i.test(u)) return false;
+  return /^(app:\/\/|file:\/\/|https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/)/i.test(u);
+};
 
 // ── 注入载荷 ─────────────────────────────────────────────────────────────────
 // 源码跟着文件走：改了 wallpaper-page.js 就自动换代，不用重启注入器。
@@ -83,16 +93,23 @@ function clientPayload() {
 
 // ── 页面状态 ─────────────────────────────────────────────────────────────────
 const STATE_EXPR = `JSON.stringify({
-  booted: !!window.__CWPE_BOOTED__,
+  booted: !!window.__CWPE_BOOTED__ || (!!document.getElementById('cwpe-style') && !!document.querySelector('.cwpe-entry')),
   bridge: typeof window.__cwpeHost,
-  key: window.__CWPE_ASSET_KEY__ || '',
+  key: window.__CWPE_ASSET_KEY__ || document.documentElement.getAttribute('data-cwpe-client') || '',
   blocked: window.__CWPE_CSP_BLOCKED__ === true,
   chip: !!document.querySelector('.cwpe-csp-chip'),
   error: window.__CWPE_INJECT_ERROR__ || '',
   ready: document.readyState,
   ageMs: Math.max(0, Math.round(Date.now() - (performance.timeOrigin || Date.now()))),
   docBornAt: Math.round(performance.timeOrigin || Date.now()),
-  cold: (document.readyState !== 'complete') || ((document.getElementById('root')?.innerText || '').trim().length < 20),
+  shell: !!document.querySelector('nav, aside, [role="navigation"], [contenteditable="true"], textarea'),
+  bodyLen: ((document.body && document.body.innerText) || '').replace(/\\s+/g, '').length,
+  // 应用级错误页（「ChatGPT 遇到了问题 / 未能加载账户信息」）：账号模式不匹配、登录态半死时出现。
+  // 这种页重载一百次也没用，别耗自动修复次数，只挂胶囊等用户处理账号。
+  errPage: /(遇到了问题|未能加载|无法加载|Something went wrong|failed to load)/i.test((document.body && document.body.innerText) || ''),
+  // 冷文档 = 还没渲染出内容。别只看 #root：Codex 各版本/各模式的挂载节点不一定是 #root，
+  // 一旦取不到就一直算“冷”，自动修复会在 4 次后彻底放弃，表现就是某些模式下永远只有胶囊。
+  cold: (document.readyState !== 'complete') || ((document.body && document.body.innerText) || '').replace(/\\s+/g, '').length < 20,
   typing: !!(document.activeElement && (document.activeElement.isContentEditable || /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName))),
   draftLen: (() => {
     const a = document.activeElement;
@@ -164,8 +181,9 @@ async function listPages() {
   try {
     const res = await fetch(`http://127.0.0.1:${debugPort()}/json/list`, { signal: AbortSignal.timeout(1500) });
     const list = await res.json();
-    // /json/list 的字段叫 id，ws 地址在 webSocketDebuggerUrl（直接连它，不用 attachToTarget）
-    return (list || []).filter((t) => t.type === 'page' && isCodexPage(t.url));
+    // /json/list 的字段叫 id，ws 地址在 webSocketDebuggerUrl（直接连它，不用 attachToTarget）。
+    // 主窗排序在 lib/pages.mjs：虚拟账号模式下会多开 detached-window 之类，不能盲取 [0]。
+    return rankCodexPages((list || []).filter((t) => isCodexPage(t && t.url)));
   } catch { return []; }
 }
 
@@ -195,18 +213,55 @@ async function installBridge() {
   catch (err) { log(`binding 注册失败：${err.message}`); return false; }
 }
 
+/**
+ * 新文档脚本的登记表。CDP 的 addScriptToEvaluateOnNewDocument 挂在 target 上，
+ * 进程重启后 identifier 就丢了，旧脚本却还在 —— 下次重载会跑两代客户端，
+ * 入口被互相摘来摘去（看见的就是闪）。所以把 id 落到磁盘，重连时先摘旧的。
+ */
+const SCRIPT_STORE = join(dirname(fileURLToPath(import.meta.url)), '..', 'data', 'document-scripts.json');
+const liveScriptIds = new Set();   // 本进程自己登记、还在用的那几份
+
+function readScriptStore() {
+  try { const o = JSON.parse(readFileSync(SCRIPT_STORE, 'utf8')); return o && typeof o === 'object' ? o : {}; } catch { return {}; }
+}
+function saveScriptStore(obj) {
+  try { mkdirSync(dirname(SCRIPT_STORE), { recursive: true }); writeFileSync(SCRIPT_STORE, JSON.stringify(obj), 'utf8'); } catch { /* ignore */ }
+}
+async function dropStaleScripts(targetId) {
+  if (!targetId) return;
+  const store = readScriptStore();
+  const ids = Array.isArray(store[targetId]) ? store[targetId] : [];
+  const stale = ids.filter((id) => !liveScriptIds.has(id));
+  for (const id of stale) await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: id }, 3000).catch(() => {});
+  if (stale.length) log(`摘掉 ${stale.length} 份上代遗留的新文档脚本`);
+  const keep = ids.filter((id) => liveScriptIds.has(id));
+  if (keep.length) store[targetId] = keep; else delete store[targetId];
+  saveScriptStore(store);
+}
+function rememberScript(targetId, id) {
+  if (!targetId || !id) return;
+  liveScriptIds.add(id);
+  const store = readScriptStore();
+  const ids = Array.isArray(store[targetId]) ? store[targetId] : [];
+  if (!ids.includes(id)) ids.push(id);
+  store[targetId] = ids;
+  saveScriptStore(store);
+}
+
 /** 新文档脚本：换源码就换一份，旧的先摘掉，避免同文档跑两遍。 */
 async function ensureDocumentScript() {
   const p = clientPayload();
   if (scriptId && scriptKey === p.key) return true;
   if (scriptId) {
     await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: scriptId }, 4000).catch(() => {});
+    liveScriptIds.delete(scriptId);
     scriptId = null;
   }
   try {
     const r = await send('Page.addScriptToEvaluateOnNewDocument', { source: p.code }, 8000);
     scriptId = (r && r.identifier) || '1';
     scriptKey = p.key;
+    rememberScript(curTargetId, scriptId);
     return true;
   } catch (err) {
     log(`注册新文档脚本失败：${err.message}`);
@@ -284,6 +339,24 @@ async function repairReload(why, { docBornAt = 0, force = false } = {}) {
   return false;
 }
 
+// 登录 / 授权页判定：只认「真有登录表单」这一条，不看 title、也不靠「有没有导航」。
+// 1) Codex 的 document.title 是当前会话标题，聊过「连接我的 GitHub 账号」之后标题就长这样；
+// 2) 第三方供应商 / 保留账号模式下首屏可能是供应商向导、空项目页，本来就没有 nav，
+//    用「没 nav + 出现登录字样」判会把正常页面误判成登录页，从此不再自动修复。
+// 判据收敛成唯一的硬信号：可见的密码输入框。登录页一定有，聊天页/向导页一定没有。
+const LOGIN_PROBE = `(() => {
+  const pw = Array.from(document.querySelectorAll('input[type="password"]'))
+    .some((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+  return JSON.stringify({ pw, href: location.href.slice(0, 80), title: (document.title || '').slice(0, 40) });
+})()`;
+
+async function isLoginView() {
+  const r = await send('Runtime.evaluate', { expression: LOGIN_PROBE, returnByValue: true }, 4000).catch(() => null);
+  const v = r && r.result && r.result.value;
+  if (!v) return false;
+  try { return JSON.parse(v).pw === true; } catch { return false; }
+}
+
 /** 连上（或换到新 target）之后的第一轮准备。 */
 async function prepare() {
   await send('Page.enable', {}, 4000).catch(() => {});
@@ -298,7 +371,33 @@ async function prepare() {
 
   const st = await waitReady(15000) || await readState();
   if (!st) { log('页面状态读不到（文档还在导航），交给探测循环'); return; }
-  if (st.booted && !st.blocked) { log(`客户端已在（bypass=${bypassed}）`); return; }
+  if (st.booted && !st.blocked) {
+    // 客户端换了（升级插件、改模板）：老客户端一直活着就不会重注，改了半天看不到效果。
+    const want = payloadCache && payloadCache.key;
+    if (want && st.key && st.key !== want) {
+      log(`客户端已更新（页面 ${st.key} -> 磁盘 ${want}）：重载换新`);
+      await repairReload('客户端更新', { docBornAt: st.docBornAt || 0, force: true });
+      return;
+    }
+    log(`客户端已在（bypass=${bypassed}）`);
+    return;
+  }
+
+  // 登录 / 授权页：Codex 掉登录态（虚拟账号模式没接上、或证书参数丢了）时出现。
+  // 这种页面只就地注入，不自动重载 —— 重载会把登录跳转打断，用户看到的是一遍遍刷新。
+  if (await isLoginView()) {
+    await injectNow('登录页就地注入');
+    log(`登录页（${short(st.title)}）：不自动重载，等登录态恢复后再接管`);
+    return;
+  }
+
+  // 应用级错误页（账号模式不匹配 / 供应商没接上 / 宿主刚好在重启）：重载不会自愈，
+  // 只会打断页面。就地注入 + 胶囊，把自动修复次数留给真正的 CSP 拦。
+  if (st.errPage) {
+    await injectNow('错误页就地注入');
+    log(`页面停在应用级错误页（${short(st.title)}）：不自动重载，只挂胶囊`);
+    return;
+  }
 
   // 第一次接到这个 target（= 用户刚点开 Codex）且已经被拦：直接重载，不等打字判定。
   // Codex 的输入框默认就是 contenteditable 且常驻焦点，按「有没有焦点」判打字永远为真，
@@ -388,6 +487,8 @@ async function openPageOnce() {
   }
   log(`connected page ${short(page.url)} (${page.id.slice(0, 8)})`);
 
+  await send('Page.enable', {}, 4000).catch(() => {});
+  await dropStaleScripts(curTargetId).catch((err) => log(`清旧脚本失败：${err.message}`));
   prepare().catch((err) => log(`prepare 失败：${err.message}`));
   return true;
 }
@@ -418,6 +519,17 @@ async function probeAndRepair() {
   if (st.bridge !== 'function') await installBridge();
 
   if (st.blocked && hostOk) {
+    if (await isLoginView() || st.errPage) {
+      await ev('window.__CWPE_CSP_CHIP__ && window.__CWPE_CSP_CHIP__(true)', false, 4000).catch(() => {});
+      const kind = st.errPage ? 'errpage' : 'login';
+      if (lastBlockedNote !== kind) {
+        lastBlockedNote = kind;
+        log(st.errPage
+          ? `应用级错误页被拦（${short(st.title)}）：保留胶囊，不自动重载 —— 先把账号模式理顺再点修复`
+          : `登录页被拦（${short(st.title)}）：保留胶囊，不自动重载`);
+      }
+      return false;
+    }
     // 冷文档：自己修（bypass + 重载）；用户在用的老文档只留胶囊。
     if (st.ageMs < COLD_DOC_MS && !st.draftLen && Date.now() - lastRepairAt > REPAIR_COOLDOWN_MS / 6) {
       if (await repairReload(`探测发现被拦 age=${st.ageMs}ms`, { docBornAt: st.docBornAt })) return true;
@@ -491,3 +603,4 @@ for (;;) {
     backoff = Math.min(backoff * 2, 1000);
   }
 }
+

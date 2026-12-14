@@ -15,7 +15,7 @@ $legacyInj = 'CodexPP-Injector'
 $oldTask  = 'CodexPP-CspGuard'
 
 if ($Uninstall) {
-  foreach ($n in @($supTask, $legacyHost, $legacyInj, $oldTask)) {
+  foreach ($n in @($supTask, ($supTask + '-Guard'), $legacyHost, $legacyInj, $oldTask)) {
     Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue
   }
   Write-Output 'tasks removed'
@@ -60,6 +60,27 @@ foreach ($n in @($legacyHost, $legacyInj)) {
   Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue
 }
 Register-HiddenTask -Name $supTask -VbsFile 'launch-supervisor.vbs'
+
+# Every-5-minute guard. The logon task above dies with its session in some setups
+# (task ends, no restart because exit code was 0), and then nothing notices that
+# the supervisor is gone. watch-supervisor.vbs only checks for a supervisor.mjs
+# process and starts one when missing, so running it on a timer is cheap and safe.
+function Register-GuardTask {
+  param([string]$Name, [string]$VbsFile)
+  $vbs = Join-Path $Root ('server\setup\' + $VbsFile)
+  if (-not (Test-Path $vbs)) { throw ("missing " + $vbs) }
+  $wscript = Join-Path $env:SystemRoot 'System32\wscript.exe'
+  $action = New-ScheduledTaskAction -Execute $wscript -Argument ('"' + $vbs + '"') -WorkingDirectory $Root
+  $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `
+    -RepetitionInterval (New-TimeSpan -Minutes 5)
+  $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+    -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -Hidden `
+    -MultipleInstances IgnoreNew
+  Register-ScheduledTask -TaskName $Name -Action $action -Trigger $trigger -Settings $settings `
+    -RunLevel Highest -Force | Out-Null
+  Write-Output ("registered: " + $Name)
+}
+Register-GuardTask -Name ($supTask + '-Guard') -VbsFile 'watch-supervisor.vbs'
 
 # Belt and braces. The task alone was not enough: it got deleted once (another
 # app's uninstaller removed it), and after the next reboot nothing started the

@@ -3,9 +3,43 @@
   'use strict';
   if (window.__CWPE_ACTIVE__) return;
   window.__CWPE_ACTIVE__ = true;
+  // 这一份源码的身份（size:mtime）。同一份在别的执行世界里可能也有一份，
+  // 所以「谁该管这个入口」按源码身份判，不按各自窗口里的代数判 —— 否则会互摘。
+  const KEY = String(window.__CWPE_ASSET_KEY__ || '');
+  // 同一份源码可能被注进多个执行世界（各世界的 window 互不可见），谁都不该以为自己是唯一。
+  // 用文档上的心跳定主：2 秒内有活的同版实例，这一次就直接退出，免得两个实例互摘入口。
+  // 文档起点执行时 documentElement 还没建，只能靠 sessionStorage 判重（同标签页跨世界共享）。
+  const OWNER_SLOT = 'cwpe:owner';
+  const ownerStamp = () => {
+    const stamp = KEY + '#' + Date.now();
+    try { sessionStorage.setItem(OWNER_SLOT, stamp); } catch {}
+    const el = document.documentElement;
+    if (el) el.setAttribute('data-cwpe-owner', stamp);
+  };
+  {
+    let prev = '';
+    try { prev = sessionStorage.getItem(OWNER_SLOT) || ''; } catch {
+      const el = document.documentElement;
+      prev = (el && el.getAttribute('data-cwpe-owner')) || '';
+    }
+    const ts = Number(prev.slice(prev.lastIndexOf('#') + 1)) || 0;
+    // 「有心跳」不等于「UI 还在」：外壳注下一份前会先删样式和面板，留下空文档。
+    // 这种时候必须自己接管，否则两边都不装，页面就一直裸着。
+    const installed = !!(document.getElementById('cwpe-style') && document.querySelector('.cwpe-entry'));
+    if (KEY && installed && prev.startsWith(KEY + '#') && Date.now() - ts < 2000) return;
+    ownerStamp();
+  }
   const GEN = (window.__CWPE_GEN__ || 0) + 1;
   window.__CWPE_GEN__ = GEN;
   const alive = () => window.__CWPE_GEN__ === GEN;
+  // 同一份文档只允许一份客户端：叠两份就是两套 ResizeObserver、两套定时器、
+  // 每帧两次布局读取，用起来只会越来越卡。换版本由注入器整页重载，这里不抢。
+  // 用同步哨兵而不是查 DOM —— 两次执行常常在同一个任务里背靠背跑，DOM 还没建好。
+  if (window.__CWPE_CLIENT_LIVE__) {
+    window.__CWPE_GEN__ = GEN - 1;
+    throw new Error('cwpe client: already running in this document');
+  }
+  window.__CWPE_CLIENT_LIVE__ = true;
   const every = (fn, ms) => {
     const id = setInterval(() => { if (!alive()) { clearInterval(id); return; } fn(); }, ms);
     return id;
@@ -165,13 +199,16 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 .cwpe-ghead{display: flex !important;align-items: center !important;gap: 8px !important;height: 44px !important;padding: 0 16px !important;font-size: 12.5px !important;font-weight: 600 !important;color: var(--cwpe-text) !important;background: rgba(255,255,255,.022) !important;}
 .cwpe-ghead .badge{margin-left: auto !important;font-size: 11px !important;color: var(--cwpe-muted) !important;font-weight: 500 !important;}
 .cwpe-opthead{display: flex !important;align-items: center !important;gap: 8px !important;height: 40px !important;padding: 0 16px !important;font-size: 12.5px !important;color: var(--cwpe-text) !important;}
-.cwpe-hero{position: relative !important;height: 68px !important;border-radius: 12px !important;overflow: hidden !important;background: #101014 !important;border: 1px solid rgba(255,255,255,.08) !important;margin-top: 10px !important;display: flex !important;align-items: flex-end !important;}
+.cwpe-nowrow{display: flex !important;align-items: center !important;gap: 10px !important;margin: 10px 0 0 !important;padding: 0 14px !important;}
+.cwpe-nowrow .cwpe-actions .cwpe-tbtn{padding: 6px 9px !important;white-space: nowrap !important;}
+.cwpe-nowrow .cwpe-icon{width: 30px !important;height: 30px !important;}
+.cwpe-hero{position: relative !important;flex: 0 1 104px !important;aspect-ratio: 16 / 9 !important;height: auto !important;border-radius: 8px !important;overflow: hidden !important;background: #101014 !important;border: 1px solid rgba(255,255,255,.08) !important;margin: 0 !important;display: flex !important;align-items: flex-end !important;}
 .cwpe-hero img{position: absolute !important;inset: 0 !important;width: 100% !important;height: 100% !important;object-fit: cover !important;}
 .cwpe-hero .sh{position: absolute !important;inset: 0 !important;background: linear-gradient(180deg, rgba(0,0,0,0) 38%, rgba(0,0,0,.66) 100%) !important;}
-.cwpe-hero .cap{position: relative !important;padding: 9px 14px !important;display: flex !important;flex-direction: column !important;gap: 2px !important;color: #fff !important;min-width: 0 !important;}
-.cwpe-hero .cap .nm{font-size: 12.5px !important;font-weight: 600 !important;white-space: nowrap !important;overflow: hidden !important;text-overflow: ellipsis !important;max-width: 250px !important;}
-.cwpe-hero .cap .sub{font-size: 11px !important;opacity: .78 !important;}
-.cwpe-hero[data-empty="1"]{display: grid !important;place-items: center !important;height: 68px !important;color: #8a8b96 !important;font-size: 12px !important;margin-top: 10px !important;}
+.cwpe-hero .cap{position: relative !important;padding: 4px 7px !important;display: flex !important;flex-direction: row !important;align-items: baseline !important;gap: 6px !important;color: #fff !important;min-width: 0 !important;width: 100% !important;background: linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,.72) 100%) !important;}
+.cwpe-hero .cap .nm{font-size: 10.5px !important;font-weight: 600 !important;white-space: nowrap !important;overflow: hidden !important;text-overflow: ellipsis !important;flex: 0 1 auto !important;min-width: 0 !important;}
+.cwpe-hero .cap .sub{display: none !important;}
+.cwpe-hero[data-empty="1"]{display: grid !important;place-items: center !important;height: auto !important;color: #8a8b96 !important;font-size: 12px !important;margin-top: 10px !important;}
 .cwpe-del{position: absolute !important;right: 6px !important;bottom: 6px !important;z-index: 4 !important;width: 22px !important;height: 22px !important;padding: 0 !important;border: 0 !important;border-radius: 6px !important;display: grid !important;place-items: center !important;background: rgba(8,8,12,.52) !important;color: #fff !important;cursor: pointer !important;opacity: .62 !important;transition: opacity 120ms ease, background 120ms ease !important;}
 .cwpe-item:hover .cwpe-del{opacity: 1 !important;}
 .cwpe-del:hover{background: rgba(196,48,48,.88) !important;}
@@ -205,6 +242,9 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 .cwpe-entry:hover::before{background: rgba(31, 31, 31, .08) !important;}
 .cwpe-entry[data-selected="1"]::before{background: rgba(31, 31, 31, .14) !important;}
 .cwpe-entry svg{position: relative !important;z-index: 1 !important;width: 16px !important;height: 16px !important;display: block !important;}
+/* 入口是侧栏底部工具条上方的一个真实槽位：参与 nav 的竖向排版，
+   占 44px 高、不覆盖任何内容；侧栏收放、窗口缩放、面板开关都跟着走，不靠视口坐标。 */
+.cwpe-entry--rail{z-index: 2147483000 !important;}
 
 .cwpe-head{display: flex !important;align-items: center !important;gap: 9px !important;height: 48px !important;flex: 0 0 auto !important;
   padding: 0 10px 0 16px !important;border-bottom: 1px solid var(--cwpe-line) !important;background: var(--cwpe-bg) !important;
@@ -233,8 +273,8 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 .cwpe-pane[hidden]{display: none !important;}
 .cwpe-pane[data-pane="wall"]{flex: 1 !important;display: block !important;gap: 0 !important;padding: 0 var(--cwpe-gutter) 20px !important;overflow-y: auto !important;scrollbar-color: rgba(255,255,255,.22) transparent !important;}
 
-.cwpe-toolbar{display: flex !important;align-items: center !important;gap: 8px !important;padding: 14px 14px 4px !important;flex-wrap: wrap !important;}
-.cwpe-transport{display: flex !important;align-items: center !important;gap: 6px !important;}
+.cwpe-toolbar{display: flex !important;align-items: center !important;gap: 8px !important;padding: 0 !important;flex: 1 1 auto !important;min-width: 0 !important;flex-wrap: nowrap !important;}
+.cwpe-transport{display: flex !important;align-items: center !important;gap: 5px !important;flex: 0 0 auto !important;}
 .cwpe-icon{width: 32px !important;height: 32px !important;display: inline-flex !important;align-items: center !important;justify-content: center !important;
   padding: 0 !important;border-radius: 9px !important;border: 1px solid var(--cwpe-line) !important;background: #212127 !important;color: #cfd0d8 !important;
   cursor: pointer !important;transition: background 120ms ease, color 120ms ease !important;}
@@ -248,7 +288,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
   font-size: 12px !important;font-family: inherit !important;cursor: pointer !important;user-select: none !important;white-space: nowrap !important;
   transition: background 120ms ease, color 120ms ease !important;}
 .cwpe-tbtn:hover{background: rgba(255,255,255,.1) !important;color: #fff !important;}
-.cwpe-actions{margin-left: auto !important;display: flex !important;align-items: center !important;gap: 6px !important;flex-wrap: wrap !important;justify-content: flex-end !important;}
+.cwpe-actions{margin-left: auto !important;display: flex !important;align-items: center !important;gap: 5px !important;flex-wrap: nowrap !important;justify-content: flex-end !important;flex: 0 0 auto !important;}
 
 .cwpe-bar{display: flex !important;gap: 6px !important;padding: 0 !important;flex-wrap: wrap !important;background: transparent !important;}
 
@@ -296,12 +336,15 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
   min-height: 36px !important;padding: 6px 0 !important;font-size: 12.5px !important;color: #c8c9d2 !important;
   border-top: 1px solid rgba(255,255,255,.055) !important;}
 .cwpe-srow:first-child{border-top: 0 !important;}
-.cwpe-seg{display: flex !important;gap: 2px !important;padding: 2px !important;border-radius: 8px !important;background: rgba(255,255,255,.05) !important;
+.cwpe-seg{position: relative !important;display: flex !important;gap: 2px !important;padding: 2px !important;border-radius: 8px !important;background: rgba(255,255,255,.05) !important;
   justify-self: start !important;max-width: 100% !important;flex-wrap: wrap !important;}
-.cwpe-seg button{border: 0 !important;background: transparent !important;border-radius: 6px !important;padding: 5px 8px !important;min-height: 26px !important;color: #a9aab5 !important;
-  font: 11.5px/1.25 inherit !important;font-family: inherit !important;cursor: pointer !important;white-space: nowrap !important;transition: background 120ms ease, color 120ms ease !important;}
+.cwpe-seg-thumb{position: absolute !important;top: 2px !important;height: calc(100% - 4px) !important;left: 2px !important;width: 0 !important;border-radius: 6px !important;
+  background: #34343e !important;box-shadow: 0 1px 2px rgba(0,0,0,.35) !important;pointer-events: none !important;z-index: 0 !important;opacity: 0;
+  transition: left 220ms cubic-bezier(.2,.7,.2,1), width 220ms cubic-bezier(.2,.7,.2,1), opacity 120ms linear !important;}
+.cwpe-seg button{position: relative !important;z-index: 1 !important;border: 0 !important;background: transparent !important;border-radius: 6px !important;padding: 5px 8px !important;min-height: 26px !important;color: #a9aab5 !important;
+  font: 11.5px/1.25 inherit !important;font-family: inherit !important;cursor: pointer !important;white-space: nowrap !important;transition: color 140ms ease !important;}
 .cwpe-seg button:hover{color: #e9e9ee !important;}
-.cwpe-seg button[data-on="1"]{background: #34343e !important;color: #fff !important;box-shadow: 0 1px 2px rgba(0,0,0,.35) !important;}
+.cwpe-seg button[data-on="1"]{background: transparent !important;color: #fff !important;box-shadow: none !important;}
 
 .cwpe-fps-note{padding: 8px 0 9px !important;border-top: 1px solid rgba(255,255,255,.055) !important;font-size: 11px !important;color: #84858f !important;}
 .cwpe-fps-note[hidden]{display: none !important;}
@@ -386,7 +429,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 .cwpe-wallbox{display: block !important;padding: 0 14px !important;}
 .cwpe-hint{font-size: 11.5px !important;color: #84858f !important;padding: 8px 2px 2px !important;line-height: 1.5 !important;}
 .cwpe-wallbox{display: block !important;padding: 0 !important;}
-.cwpe-swatches{display: flex !important;gap: 10px !important;align-items: center !important;flex-wrap: wrap !important;padding: 12px 2px 14px !important;}
+.cwpe-swatches{display: flex !important;gap: 10px !important;align-items: center !important;justify-content: center !important;flex-wrap: wrap !important;padding: 12px 6px 14px !important;}
 .cwpe-swatch{width: 26px !important;height: 26px !important;border-radius: 50% !important;cursor: pointer !important;padding: 0 !important;border: 0 !important;
   box-shadow: inset 0 0 0 1px rgba(255,255,255,.20), 0 1px 2px rgba(0,0,0,.35) !important;
   transition: transform 120ms ease, box-shadow 120ms ease !important;}
@@ -588,20 +631,6 @@ ${composerCss}
     const nw = n ? Math.round(n.getBoundingClientRect().width) : 0;
     return nw > 0 ? nw : 0;   // aside/nav 都没了 = 侧栏已收起，别用假宽度去糊内容
   }
-  /** 动画期间的平面玻璃：只有底色、没有 backdrop-filter。模糊层跟着宽度动，
-   *  每帧都要重采样整块，部分机器会闪一帧全屏模糊；停稳后再淡入真玻璃。 */
-  function ensureFlatPlate() {
-    const layer = document.getElementById(LAYER_ID);
-    if (!layer) return null;
-    let el = document.getElementById('cwpe-plate-flat');
-    if (!el || el.parentElement !== layer) {
-      el = mk('div');
-      el.id = 'cwpe-plate-flat';
-      el.style.cssText = 'position:absolute;left:0;top:0;z-index:3;pointer-events:none;display:none;background:var(--cwpe-plate-bg,rgba(255,255,255,.14));';
-      layer.appendChild(el);
-    }
-    return el;
-  }
   let chromeMemo = '';
   let chromeMoveAt = 0;
   let lastPaintTs = 0;
@@ -661,26 +690,24 @@ ${composerCss}
     const rr = Math.max(0, Math.min(60, c.cwpeRadiusSidebar === undefined || c.cwpeRadiusSidebar === null ? 18 : Number(c.cwpeRadiusSidebar) || 0));
     const r = Math.max(0, Math.min(rr, sw - 1, h - ch - 1));
     if (moving) {
-      // 拖动中：用 width + 圆角代替逐帧重算的 clip-path，模糊降到 12px（重绘整块成本的七成）；
-      // 停稳 160ms 后按最终几何画一次带内凹圆角的整块玻璃。
+      // 侧栏宽度在动：只改玻璃的裁剪路径，一个 CSS 变量都不写。
+      // 写 --cwpe-* 会让整棵子树失效重算，每帧写一次就是卡顿的来源；玻璃始终是同一块，
+      // 形状跟着侧栏边缘走，所以看起来是「附着」而不是「消失再出现」。
       chromeSettle = setTimeout(function () {
         chromeMoving = false; chromeMemo = ''; chromeGeom = null; chromeSw = -1;
-        const f = document.getElementById('cwpe-plate-flat'); if (f) f.style.display = 'none';
         syncChrome(true); try { ensureNativeEntry(); } catch { /* ignore */ } glassSyncLater(320);
       }, 160);
-      root.style.setProperty('--cwpe-chrome-h', ch + 'px');
-      root.style.setProperty('--cwpe-side-w', sw + 'px');
-      root.style.setProperty('--cwpe-plate-bg', 'rgba(' + glassRgb() + ', ' + alpha.toFixed(3) + ')');
-      root.style.setProperty('--cwpe-plate-blur', Math.min(blur, 12) + 'px');
-      const plate0 = document.getElementById('cwpe-plate');
-      if (plate0) plate0.style.display = 'none';   // 动画里只藏起来，几何交给停稳后的那次重画
-      const flat0 = ensureFlatPlate();
-      if (flat0 && c.glass && !state.native) {
-        flat0.style.display = '';
-        flat0.style.width = (col ? sw : w) + 'px';
-        flat0.style.height = (band && !col ? ch : h) + 'px';
-        flat0.style.borderRadius = col ? '0 0 ' + r + 'px 0' : '0';
-      } else if (flat0) flat0.style.display = 'none';
+      const plateA = document.getElementById('cwpe-plate');
+      const flatA = document.getElementById('cwpe-plate-flat');
+      if (flatA) { flatA.style.display = 'none'; flatA.style.clipPath = ''; flatA.style.webkitClipPath = ''; }
+      if (plateA && c.glass && !state.native) {
+        const pa = platePath(w, h, rTop, ch, sw, r, band, col);
+        if (plateA.style.display === 'none') plateA.style.display = '';
+        plateA.style.clipPath = pa;
+        plateA.style.webkitClipPath = pa;
+      } else if (plateA) {
+        plateA.style.display = 'none';
+      }
       return;
     }
     const memo = [w, h, ch, rTop, sw, r, alpha.toFixed(3), blur, band ? 1 : 0, col ? 1 : 0].join('|');
@@ -822,6 +849,7 @@ ${composerCss}
       p.style.setProperty('--pick', cur);
       p.dataset.on = GLASS_SWATCHES.includes(cur) ? '0' : '1';
     }
+    syncSegs(host);
     return host;
   }
   const syncChatBox = () => syncBox('look');
@@ -871,11 +899,33 @@ ${composerCss}
     }
     ensureStyle(); syncModeSeg(); syncBadges();
   }
+  /** 分段控件的亮块改成一颗会滑动的滑块：换值、换页、窗口缩放都重算位置。 */
+  function syncSegThumb(seg) {
+    if (!seg || !seg.isConnected) return;
+    const on = seg.querySelector('button[data-on="1"]');
+    const first = seg.querySelector('button');
+    const wrapTop = first ? first.offsetTop : 0;
+    let th = seg.querySelector(':scope > .cwpe-seg-thumb');
+    if (!on || on.offsetWidth < 1 || on.offsetTop !== wrapTop) {
+      if (th) th.style.opacity = '0';
+      return;
+    }
+    if (!th) { th = mk('i', 'cwpe-seg-thumb'); seg.insertBefore(th, seg.firstChild); }
+    th.style.opacity = '1';
+    th.style.left = on.offsetLeft + 'px';
+    th.style.width = on.offsetWidth + 'px';
+  }
+  function syncSegs(root) {
+    const scope = root || panel;
+    if (!scope) return;
+    for (const seg of scope.querySelectorAll('.cwpe-seg')) syncSegThumb(seg);
+  }
   function syncModeSeg() {
     const seg = panel && $('#cwpe-mode-seg');
     if (!seg) return;
-    const mode = state.native ? 'native' : 'glass';
-    for (const b of seg.querySelectorAll('button')) b.dataset.on = b.dataset.mode === mode ? '1' : '0';
+    const native = window.__CWPE_NATIVE__ === true || state.native === true || cfg().cwpeMode === 'native';
+    for (const b of seg.querySelectorAll('button')) b.dataset.on = b.dataset.mode === (native ? 'native' : 'glass') ? '1' : '0';
+    syncSegThumb(seg);
   }
   function syncBadges() {
     if (!panel) return;
@@ -2014,6 +2064,7 @@ ${composerCss}
         <button class="cwpe-tab" data-tab="radius">圆角</button>
       </div>
       <div class="cwpe-pane" data-pane="wall">
+        <div class="cwpe-nowrow">
         <div class="cwpe-hero" id="cwpe-hero" data-empty="1"></div>
         <div class="cwpe-toolbar">
           <div class="cwpe-transport">
@@ -2025,6 +2076,7 @@ ${composerCss}
             <button class="cwpe-tbtn" data-act="refresh">刷新</button>
             <button class="cwpe-tbtn" data-act="connlib">连接库</button>
           </div>
+        </div>
         </div>
         <div class="cwpe-wallbox" id="cwpe-wallbox"></div>
         <div class="cwpe-lib-head" id="cwpe-lib-sect">
@@ -2109,7 +2161,7 @@ ${composerCss}
     else if (name === 'look') { syncBox('look'); syncBadges(); syncModeSeg(); }
     else { syncBox(name); }
   }
-  function syncAllPanes() { syncWallBox(); syncBox('look'); syncBox('glass'); syncBox('radius'); syncBadges(); syncModeSeg(); }
+  function syncAllPanes() { syncWallBox(); syncBox('look'); syncBox('glass'); syncBox('radius'); syncBadges(); syncModeSeg(); syncSegs(); }
   function togglePanel() {
     if (!panel) return;
     panel.hidden = !panel.hidden; state.panelOpen = !panel.hidden;
@@ -2117,9 +2169,13 @@ ${composerCss}
     syncEntryState();
   }
 
-  // 左下角入口：贴在侧栏最底下那颗「打开个人资料菜单」上方。自己画，不克隆原生按钮——
-  // 原生按钮随 React 重渲染、侧栏收放、界面语言变都可能消失或找错，自绘的固定在视口上，一直可见。
+  // 入口按钮：常驻 #root 的 fixed 叠加层（React 会清 nav/body 里的外来节点）。
+  // 落点优先顶栏右侧胶囊左边，取不到才回侧栏头像上方；锚点未就绪前保持隐藏，
+  // 避免「刚打开先在左下角闪一下再跳到位」。
   let nativeEntry = null;
+  let entryHidden = false;      // 锚点没就绪时先藏着，避免先在兜底角落闪一下再跳走
+  const entryBornAt = Date.now();
+  const ENTRY_FALLBACK_MS = 6000;
   let lastSideW = -1;
   let sideObs = null, sideObsEl = null;
   function syncEntryState() {
@@ -2179,14 +2235,121 @@ ${composerCss}
   window.__CWPE_DEBUG_PANEL__ = () => ({ gen: GEN, active: window.__CWPE_GEN__, hidden: panel ? panel.hidden : null, native: state.native, booted: !!window.__CWPE_BOOTED__ });
   window.__CWPE_TOGGLE__ = () => { togglePanel(); return panel && !panel.hidden; };
   /** 侧栏最底部那颗按钮（个人资料菜单）的位置：入口钉在它上面 8px。 */
-  function entryAnchor() {
-    let best = null;
-    for (const b of document.querySelectorAll('nav button, nav [role="button"], [aria-label*="个人资料"], [aria-label*="profile" i]')) {
-      const r = b.getBoundingClientRect();
-      if (r.width < 28 || r.height < 28 || r.left > 80 || r.bottom < innerHeight - 120) continue;
-      if (!best || r.bottom > best.bottom) best = r;
+  /**
+   * 侧栏那一列：nav 里按钮最多、竖向 flex 的那个子节点的父级。
+   * 入口作为 nav 的最后一个工具位插进去 —— 排在图标列之后、头像之前：
+   * 图标增减、侧栏收放都跟着走，也不会盖住任何一颗。
+   */
+  /** 侧栏底部那颗「个人资料/账户」按钮：入口槽位插在它所在工具条的上方。 */
+  function profileAnchor() {
+    for (const el of document.querySelectorAll('button[aria-label], [role="button"][aria-label], button[data-testid]')) {
+      const lbl = (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('data-testid') || '');
+      if (!/个人资料|个人账户|profile|account/i.test(lbl)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 20 || r.height < 20) continue;
+      if (r.top < innerHeight * 0.4) continue;   // 只要侧栏底部那颗
+      return el;
     }
-    return best;
+    return null;
+  }
+  /** 入口的落脚容器：#root 最稳 —— Codex 的清理逻辑会扫 body 的外来节点，但不碰 #root。 */
+  function entryHome() {
+    const root = document.getElementById('root');
+    if (root && root.isConnected) return root;
+    return document.body || document.documentElement;
+  }
+  /** 侧栏容器：展开时是 aside，收起时是 nav 本身。 */
+  function sidebarShell() {
+    return document.querySelector('aside.app-shell-left-panel') || document.querySelector('nav');
+  }
+  /** 顶栏右侧那颗胶囊（装着「显示标签页 / 摘要」的容器）。只认它，别扫整行按钮 ——
+   *  消息悬停时浮出来的「复制消息」之类也在这条带里，扫到它入口就会飘到正文上。 */
+  function headerAnchor() {
+    const cands = document.querySelectorAll('[class*="capsule"]');
+    for (const el of cands) {
+      if (el.classList.contains('cwpe-entry') || el.querySelector('.cwpe-entry')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 20 || r.height < 18) continue;
+      if (r.top < 0 || r.top > 130) continue;
+      if (r.right < innerWidth - 260) continue;
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    }
+    return null;
+  }
+  /** 顶栏那条带上、胶囊左边真正压住落点的小元素（状态胶囊、计时），入口往左让开。
+   *  整条工具栏这种超宽容器不算 —— 它会把落点一路推到屏幕外。 */
+  function headerClearLeft(top, size, limit) {
+    let left = limit;
+    for (const el of document.querySelectorAll('header *, [class*="titlebar"] *')) {
+      if (el.classList.contains('cwpe-entry')) continue;
+      const q = el.getBoundingClientRect();
+      if (q.width < 24 || q.width > 420 || q.height < 16 || q.height > 60) continue;
+      if (q.top > top + size || q.bottom < top) continue;
+      if (q.right < left - 4 || q.left > left + size) continue;
+      left = Math.max(8, Math.round(q.left - 6 - size));
+    }
+    return left;
+  }
+
+  /** 入口落点：优先钉在顶栏右侧工具组左边（各版本都在、且不压内容），找不到才回退到侧栏头像上方。 */
+  function entryPos() {
+    const size = 36;
+    const head = headerAnchor();
+    if (head) {
+      const ht = Math.round((head.top + head.bottom) / 2 - size / 2);
+      const hl = Math.max(8, headerClearLeft(ht, size, Math.round(head.left - 8 - size)));
+      return { left: hl, top: Math.max(4, Math.min(ht, innerHeight - size - 4)) };
+    }
+    const prof = profileAnchor();
+    if (!prof) return null;
+    const r = prof.getBoundingClientRect();
+    if (!r.width) return null;
+    let left = Math.round(r.left + Math.min(r.width, 52) / 2 - size / 2);
+    let top = Math.round(r.top - 8 - size);
+    const shell = prof.closest('nav') || sidebarShell();
+    if (shell) {
+      for (const el of shell.querySelectorAll('button, [role="button"]')) {
+        if (el === prof || el.classList.contains('cwpe-entry')) continue;
+        const q = el.getBoundingClientRect();
+        if (q.width < 20 || q.height < 20) continue;
+        if (left + size <= q.left || left >= q.right) continue;
+        if (top + size <= q.top || top >= q.bottom) continue;
+        top = Math.round(q.top - 4 - size);
+      }
+    }
+    return { left: Math.max(4, Math.min(left, innerWidth - size - 4)), top: Math.max(40, Math.min(top, innerHeight - size - 4)) };
+  }
+  /** 写坐标：锚点没就绪就先藏起来（别先钉在兜底角落再跳走），就绪后落笔并纠正基准偏移。
+   *  6 秒还找不到锚点（异常布局）才退回左下角，保证按钮不会永久缺席。 */
+  function placeEntry(b) {
+    let p = entryPos();
+    if (!p) {
+      if (Date.now() - entryBornAt < ENTRY_FALLBACK_MS) {
+        if (!entryHidden) { entryHidden = true; b.style.setProperty('visibility', 'hidden', 'important'); }
+        return;
+      }
+      p = { left: 8, top: Math.round(innerHeight - 44 - 36 - 8) };
+    }
+    if (entryHidden) { entryHidden = false; b.style.removeProperty('visibility'); }
+    if (b.dataset.px === String(p.left) && b.dataset.py === String(p.top)) {
+      const m = b.getBoundingClientRect();
+      const dx = Math.round(p.left - m.left), dy = Math.round(p.top - m.top);
+      if (!dx && !dy) return;
+      b.dataset.px = String(p.left + dx); b.dataset.py = String(p.top + dy);
+      b.style.setProperty('left', (p.left + dx) + 'px', 'important');
+      b.style.setProperty('top', (p.top + dy) + 'px', 'important');
+      return;
+    }
+    b.dataset.px = String(p.left); b.dataset.py = String(p.top);
+    b.style.setProperty('left', p.left + 'px', 'important');
+    b.style.setProperty('top', p.top + 'px', 'important');
+    const m = b.getBoundingClientRect();
+    const dx = Math.round(p.left - m.left), dy = Math.round(p.top - m.top);
+    if (dx || dy) {
+      b.dataset.px = String(p.left + dx); b.dataset.py = String(p.top + dy);
+      b.style.setProperty('left', (p.left + dx) + 'px', 'important');
+      b.style.setProperty('top', (p.top + dy) + 'px', 'important');
+    }
   }
   function ensureNativeEntry() {
     if (state.native || !document.body) return;
@@ -2206,23 +2369,28 @@ ${composerCss}
     const sw = sideW();
     if (sw !== lastSideW) { lastSideW = sw; try { syncChrome(); } catch { /* ignore */ } }
     let b = document.querySelector('.cwpe-entry');
-    if (b && b.dataset.gen !== String(GEN)) { b.remove(); b = null; }
+    // 采纳现有节点，不按自己的 KEY 判「谁的不该留」：同一份源码可能活在另一个执行世界里，
+    // 它也会盯着这颗按钮 —— 两边轮流删自己那份就成了 450ms 一闪。谁先建的谁留着，
+    // 心跳定主只决定「谁负责刷新外观」，不决定这颗节点的生死。
+    if (b) b.dataset.key = KEY;
     if (!b) {
       b = mk('button', 'cwpe-entry');
       b.type = 'button';
       b.setAttribute('aria-label', '壁纸');
       b.dataset.cwpeEntry = '1';
+      b.dataset.key = KEY;
       b.innerHTML = ICON.entry;
-      document.body.appendChild(b);
+      entryHome().appendChild(b);
     }
     bindEntryTip(b);
     // 老版本插在侧栏头部的那颗（克隆原生按钮），留着就是第二个入口
     for (const d of document.querySelectorAll('[data-cwpe-entry]:not(.cwpe-entry)')) d.remove();
-    if (!chromeMoving) {
-      const a = entryAnchor();
-      b.style.setProperty('top', Math.round(a ? a.top - 8 - 36 : innerHeight - 84) + 'px', 'important');
-    }
-    b.style.setProperty('left', '8px', 'important');
+    // 挂进 #root，不要留在 body 上：Codex 自己的清理逻辑会扫 body（以及 nav 里）的外来节点，
+    // 每秒两次把它挪走/摘掉，我们再补回来，观感就是一闪一闪。#root 里它不碰。
+    const home = entryHome();
+    if (home && b.parentElement !== home) home.appendChild(b);
+    b.classList.add('cwpe-entry--rail');
+    placeEntry(b);
     nativeEntry = b;
     syncEntryState();
   }
@@ -2298,10 +2466,73 @@ ${composerCss}
 
   const favList = () => Array.isArray(cfg().cwpeFavs) ? cfg().cwpeFavs : [];
   const isFav = (id) => favList().includes(id);
+  /** 只重画一颗星：收藏不改列表成员时不重建网格，位置也就不会跳回顶部。 */
+  function paintStar(id) {
+    if (!grid) return;
+    const it = grid.querySelector('[data-wid="' + CSS.escape(String(id)) + '"]');
+    const st = it && it.querySelector('.cwpe-star');
+    if (!st) return;
+    const on = isFav(id);
+    st.classList.toggle('on', on);
+    st.title = on ? '取消收藏' : '收藏';
+    st.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+  /** 网格所在的滚动容器：重排前后把「第一张可见的壁纸」按原位置接回去。 */
+  function gridScroller(node) {
+    let el = node || document.getElementById('cwpe-grid') || grid;
+    while (el && el !== panel && el !== document.body) {
+      const oy = getComputedStyle(el).overflowY;
+      if (oy === 'auto' || oy === 'scroll') return el;
+      el = el.parentElement;
+    }
+    return null;
+  }
+  /** 列表变短时补一块空白垫片，滚动范围不缩水，画面就不会被顶回上面。 */
+  function paneSpacer(sc) {
+    const host = sc || gridScroller();
+    if (!host) return null;
+    let sp = host.querySelector(':scope > .cwpe-pad');
+    if (!sp) {
+      sp = document.createElement('div');
+      sp.className = 'cwpe-pad';
+      sp.style.cssText = 'height: 0; flex: 0 0 auto; pointer-events: none;';
+      host.appendChild(sp);
+    }
+    return sp;
+  }
+  function keepScroll(fn) {
+    const g0 = document.getElementById('cwpe-grid') || grid;
+    const sc0 = gridScroller(g0);
+    if (!sc0 || !g0) { fn(); return; }
+    const before = sc0.scrollTop;
+    let anchor = null;
+    for (const it of g0.querySelectorAll('[data-wid]')) {
+      const r = it.getBoundingClientRect();
+      if (r.bottom > 0) { anchor = { id: it.dataset.wid, top: r.top }; break; }
+    }
+    fn();
+    const g1 = document.getElementById('cwpe-grid') || g0;
+    const sc = gridScroller(g1) || sc0;
+    let want = before;
+    if (anchor) {
+      const again = g1.querySelector('[data-wid="' + CSS.escape(anchor.id) + '"]');
+      if (again) want = sc.scrollTop + (again.getBoundingClientRect().top - anchor.top);
+    }
+    const sp = paneSpacer(sc);
+    if (sp) {
+      sp.style.height = '0px';
+      const max = sc.scrollHeight - sc.clientHeight;
+      sp.style.height = Math.max(0, Math.round(want - max)) + 'px';
+    }
+    sc.scrollTop = Math.max(0, want);
+  }
   function toggleFav(id) {
     const cur = favList();
     saveCfg({ cwpeFavs: cur.includes(id) ? cur.filter((x) => x !== id) : cur.concat(id) });
-    refreshGrid(); syncLibTabs();
+    // 收藏页里取消收藏，这一格必须消失；其余视图（全部 / 我的）成员没变，只原地改星。
+    if (state.libFilter === 'fav') keepScroll(() => refreshGrid());
+    else paintStar(id);
+    syncLibTabs();
   }
   const HIDDEN_KEY = 'cwpe-hidden-v1';
   /** 删除列表双存储：配置里一份、独立键一份，union 读回，重开面板/重启都不丢。 */
@@ -2325,12 +2556,12 @@ ${composerCss}
       const rest = ((state.inventory && state.inventory.wallpapers) || []).filter((w) => w.id !== id && !hiddenList().includes(w.id));
       if (rest.length) selectWallpaper(rest[0].id);
     }
-    refreshGrid(); syncLibTabs();
+    keepScroll(() => refreshGrid()); syncLibTabs();
   }
   function setLibFilter(kind) {
     state.libFilter = ['fav', 'up'].includes(kind) ? kind : 'all';
     saveCfg({ cwpeLibTab: state.libFilter });
-    refreshGrid(); syncLibTabs(); syncToTop(); toggleFilter(false);
+    keepScroll(() => refreshGrid()); syncLibTabs(); syncToTop(); toggleFilter(false);
   }
   /* ── 筛选浮层 ─────────────────────────────────────────────── */
   const FILTER_TYPES = [['', '全部'], ['scene', '场景'], ['video', '视频'], ['image', '图片'], ['web', '网页']];
@@ -2397,6 +2628,8 @@ ${composerCss}
     if (!w) { el.dataset.empty = '1'; el.innerHTML = '<span>还没选壁纸</span>'; return; }
     delete el.dataset.empty;
     const img = w.preview ? BASE + w.preview : '';
+    const full = (w.title || w.id) + ' · ' + typeBadge(w.type) + (w.contentrating ? ' · ' + w.contentrating : '');
+    el.title = full;
     el.innerHTML = (img ? '<img src="' + esc(img) + '" alt="">' : '') + '<div class="sh"></div>'
       + '<div class="cap"><span class="nm">' + esc(w.title || w.id) + '</span><span class="sub">'
       + esc(typeBadge(w.type)) + (w.contentrating ? ' · ' + esc(w.contentrating) : '') + '</span></div>';
@@ -2462,7 +2695,7 @@ ${composerCss}
   }
   function syncTitle() {
     const nm = panel && panel.querySelector('#cwpe-name');
-    if (nm) nm.textContent = '壁纸引擎' + (state.current ? ' · ' + (state.current.title || state.current.id) : '');
+    if (nm) nm.textContent = '壁纸引擎';
   }
   function step(delta) {
     const list = (state.inventory && state.inventory.wallpapers) || [];
@@ -2640,9 +2873,11 @@ ${composerCss}
     if (cfg().cwpeMode === 'native' && cfg().cwpeWallpaper === false && cfg().glass === false && cfg().cwpeRadius === false && cfg().cwpeGlassPanels === false
       && cfg().cwpeGlassMsgs === false && cfg().cwpeGlassSidebar === false && cfg().cwpeGlassTitlebar === false && cfg().cwpeGlassComposer === false) return 'already-native';
     saveCfg({
+      cwpeMode: 'native',
       cwpeWallpaper: false, glass: false, cwpeRadius: false, cwpeGlassPanels: false,
       cwpeGlassMsgs: false, cwpeGlassSidebar: false, cwpeGlassTitlebar: false, cwpeGlassComposer: false,
     });
+    window.__CWPE_NATIVE__ = true;   // 先落地标记，syncAllPanes 才能在这一次里把分段切换到「原生」
     state.native = false;      // 不做「拆 UI」那套，面板必须一直在
     setNativeFlag(false);      // 清掉旧版留下的硬撤标记
     document.querySelectorAll('.cwpe-native-chip').forEach((n) => n.remove());
@@ -2651,7 +2886,7 @@ ${composerCss}
     const layerEl = document.getElementById(LAYER_ID);   // refreshAll 是异步的，等它会有 1-2 秒延迟感
     if (layerEl) layerEl.remove();
     document.documentElement.classList.remove('cwpe-on');
-    ensureStyle(); ensureChat(); refreshAll(); syncAllPanes(); window.__CWPE_NATIVE__ = true;
+    ensureStyle(); ensureChat(); refreshAll(); syncAllPanes();
     try { syncChrome(true); } catch { /* ignore */ }
     return 'native';
   }
@@ -2659,6 +2894,7 @@ ${composerCss}
   function exitNative() {
     const wasFull = cfg().cwpeWallpaper !== false && cfg().glass !== false && cfg().cwpeRadius !== false && !state.native;
     saveCfg({
+      cwpeMode: 'glass',
       cwpeWallpaper: true, glass: true, cwpeRadius: true, cwpeGlassPanels: true,
       cwpeGlassMsgs: true, cwpeGlassSidebar: true, cwpeGlassTitlebar: true, cwpeGlassComposer: true,
     }); state.native = false; setNativeFlag(false);
@@ -2837,7 +3073,7 @@ ${composerCss}
         return out;
       },
     };
-    window.addEventListener('resize', () => { panelsDirty = true; try { syncChrome(); } catch { /* ignore */ } glassSyncLater(400); });
+    window.addEventListener('resize', () => { panelsDirty = true; try { syncChrome(); } catch { /* ignore */ } try { ensureNativeEntry(); } catch { /* ignore */ } try { syncSegs(); } catch { /* ignore */ } glassSyncLater(400); });
     window.__CWPE_APPLY_CONFIG__ = () => {
       const c = cfg();
       window.__CWPE_NATIVE__ = c.cwpeWallpaper === false && c.glass === false && c.cwpeRadius === false;
@@ -2872,6 +3108,7 @@ ${composerCss}
       if (state.current && !document.getElementById(LAYER_ID)) render();
     }, 3000);
     setInterval(ensureNativeEntry, 900);
+    setInterval(() => { if (alive()) ownerStamp(); }, 900);
   }
 
   if (document.readyState === 'complete') {

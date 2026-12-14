@@ -32,6 +32,15 @@ export function buildPayload(source, { assetKey = '' } = {}) {
   if (typeof source !== 'string' || !source.trim()) throw new Error('empty client source');
   return `(() => {
   try {
+    const key = ${JSON.stringify(String(assetKey))};
+    // 同一份源码已经在这个文档里跑着就别再起一代：窗口变量各世界不互通，
+    // 只能靠文档上的标记判重，否则每注一次就多一个实例，入口被互相摘来摘去。
+    const docEl = document.documentElement;
+    // 判重要连「装没装」一起看：只比 key 会在页面被清空后直接返回，
+    // 结果是样式和面板都删了、新的一份又不跑，页面永远裸着。
+    const live = !!(document.getElementById('cwpe-style') && document.querySelector('.cwpe-entry'));
+    if (docEl && key && live && docEl.getAttribute('data-cwpe-client') === key) return;
+    if (docEl && key) docEl.setAttribute('data-cwpe-client', key);
     window.__CWPE_ASSET_KEY__ = ${JSON.stringify(String(assetKey))};
     window.__CWPE_INJECT_TS__ = Date.now();
     window.__CWPE_INJECT_ERROR__ = null;
