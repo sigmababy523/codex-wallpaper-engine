@@ -58,6 +58,26 @@ try {
   const shot = async (name) =>
     page.screenshot({ path: `data/${mode}-${name}.png`, clip: { x: 0, y: 40, width: 424, height: 760 } });
   await shot('wall');
+  // A bright thumbnail must not leak through the last row below the caption.
+  const tile = await page.$('[data-wid="1"]');
+  const previous = await tile.evaluate(el => {
+    const css = el.style.cssText;
+    el.style.setProperty('background', 'white', 'important');
+    return css;
+  });
+  const box = await tile.boundingBox();
+  const edge = await page.screenshot({clip: {
+    x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height) - 2, width: 4, height: 2,
+  }});
+  await tile.evaluate((el, css) => { el.style.cssText = css; }, previous);
+  const brightness = await page.evaluate(async bytes => {
+    const img = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+    const ctx = new OffscreenCanvas(4, 2).getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    return [0, 1].map(y => ctx.getImageData(0, y, 1, 1).data[0]);
+  }, Array.from(edge));
+  console.log('caption bottom rows', brightness);
+  assert.ok(brightness.every(v => v < 90), 'white thumbnail leaked below caption');
   await page.waitForSelector('#cwpe-update a', { timeout: 4000 });
   assert.equal(await page.$eval('#cwpe-update a', a => a.href), await page.evaluate(() => window.updateResult.download));
   await page.click('#cwpe-update button');
@@ -116,7 +136,12 @@ try {
   assert.equal(await page.$eval('#cwpe-fpop', (el) => getComputedStyle(el).display), 'none');
   await page.click('[data-del="0"]');
   assert.equal(await page.$$eval('.cwpe-item', els => els.length), 120);
-  await page.click('[data-act="restore-hidden"]');
+  assert.equal(await page.$('[data-act="restore-hidden"]'), null);
+  await click('[data-act="refresh"]');
+  await click('[data-lib="fav"]');
+  await click('[data-lib="all"]');
+  assert.equal(await page.$('[data-wid="0"]'), null);
+  assert.equal(await page.$eval('#cwpe-alln', el => el.textContent), '241');
   await page.click('[data-wid="2"] .cwpe-pick');
   assert.equal(await page.$eval('.cwpe-item.cur', (el) => el.dataset.wid), '2');
   await page.click('.cwpe-adjust summary');
@@ -229,7 +254,7 @@ try {
   console.log(
     mode,
     frames.length,
-    'sidebar samples; tabs, filters, hide/restore, playback, keyboard and compact layout passed',
+    'sidebar samples; tabs, filters, removal, playback, keyboard and compact layout passed',
   );
 } finally {
   await browser.close();
