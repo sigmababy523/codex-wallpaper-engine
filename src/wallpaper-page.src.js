@@ -66,7 +66,6 @@
     native: false,    // true = 硬撤（CLI 逃生口）：壁纸层/按钮全没了，只留小胶囊
     fpsTarget: 0,     // 壁纸帧率上限（0 = 跟显示器）
     libFilter: 'all', // 壁纸库筛选：'all' | 'fav' | 'up'
-    hidden: null,     // 已「删除」的壁纸 id（本地隐藏，重连库恢复）
     filterType: '',   // 'scene' | 'video' | 'image' | 'web' | ''
     filterRating: '', // 'Everyone' | 'Questionable' | 'Mature' | ''
     query: '',        // 标题搜索
@@ -452,12 +451,16 @@ html.cwpe-glass ${PEEK_MOTION} > .contents > ${PEEK_ASIDE}{
 .cwpe-star.on:hover{background: rgba(255,209,102,.28) !important;}
 .cwpe-grid{display: grid !important;grid-template-columns: repeat(2, minmax(0,1fr)) !important;gap: 8px !important;padding: 0 0 4px !important;
   margin-top: 8px !important;align-content: start !important;background: transparent !important;min-height: 0 !important;}
-.cwpe-item{position: relative !important;border-radius: 10px !important;overflow: hidden !important;border: 1px solid rgba(255,255,255,.08) !important;
+.cwpe-item{position: relative !important;border-radius: 10px !important;overflow: hidden !important;border: 0 !important;
   aspect-ratio: 16 / 9 !important;
   cursor: pointer !important;background-color: #26262e !important;background-size: cover !important;background-position: center !important;
-  user-select: none !important;transition: border-color 120ms ease, transform 120ms ease !important;}
-.cwpe-item:hover{border-color: rgba(255,255,255,.3) !important;transform: translateY(-1px) !important;}
-.cwpe-item.cur{border-color:var(--cwpe-accent) !important;box-shadow:0 0 0 1px var(--cwpe-accent) !important;}
+  user-select: none !important;transition: transform 120ms ease !important;}
+.cwpe-item::before{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;border-radius:inherit;
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);transition:box-shadow 120ms ease;}
+.cwpe-item:hover{transform: translateY(-1px) !important;}
+.cwpe-item:hover::before{box-shadow:inset 0 0 0 1px rgba(255,255,255,.3);}
+.cwpe-item.cur::before{box-shadow:inset 0 0 0 1px var(--cwpe-accent);}
+.cwpe-item.cur{box-shadow:0 0 0 1px var(--cwpe-accent) !important;}
 .cwpe-item.cur::after{content:"✓";position:absolute;left:6px;top:6px;background:#0965cc;color:white;border-radius:50%;width:20px;height:20px;display:grid;place-items:center;pointer-events:none;}
 .cwpe-item .meta{position: absolute !important;left: 0 !important;right: 0 !important;bottom: 0 !important;padding: 14px 34px 6px 7px !important;
   font-size: 10.5px !important;line-height: 1.35 !important;background: linear-gradient(to bottom, rgba(10,10,12,0), rgba(10,10,12,.9)) !important;}
@@ -514,8 +517,6 @@ html.cwpe-glasspanels .cwpe-panel{background: linear-gradient(180deg, rgba(255,2
 .cwpe-adjust{border-block:1px solid var(--cwpe-line) !important;padding:4px 0 !important;}
 .cwpe-adjust summary{cursor:pointer !important;font-size:13px !important;padding:8px 2px !important;}
 .cwpe-adjust[open]{padding-bottom:12px !important;}
-.cwpe-panel [data-act="restore-hidden"][hidden]{display:none !important;}
-.cwpe-panel [data-act="restore-hidden"]{margin-top:12px !important;}
 .cwpe-item:focus-within .cwpe-del{opacity:1 !important;}
 .cwpe-pick{position:absolute !important;inset:0 !important;background:none !important;border:0 !important;cursor:pointer !important;}
 .cwpe-panel .cwpe-pick:focus-visible{outline-offset:-3px !important;}
@@ -2162,7 +2163,6 @@ ${composerCss}
           </div>
         </div>
         <div class="cwpe-grid" id="cwpe-grid"></div>
-        <button class="cwpe-tbtn" data-act="restore-hidden" hidden></button>
         <div class="cwpe-fpop" id="cwpe-fpop" role="group" aria-label="筛选壁纸" hidden></div>
       </div>
       <div class="cwpe-pane" data-pane="look" hidden>
@@ -2549,11 +2549,6 @@ ${composerCss}
     if (act === 'close') { closePanel(); nativeEntry?.focus(); }
     else if (act === 'update') checkForUpdates(true);
     else if (act === 'pick') selectWallpaper(btn.closest('[data-wid]').dataset.wid);
-    else if (act === 'restore-hidden') {
-      writeHidden([]);
-      refreshGrid(); syncLibTabs();
-      if (!state.current && visibleWallpapers().length) step(1);
-    }
     else if (act === 'clear-filters') {
       state.filterType = state.filterRating = state.query = '';
       panel.querySelector('#cwpe-q').value = '';
@@ -2771,7 +2766,8 @@ ${composerCss}
     refreshGrid(); syncLibTabs(); toggleFilter(false);
     panel.querySelector('#cwpe-filterbtn').focus({preventScroll:true});
   }
-  function visibleWallpapers(hidden = new Set(hiddenList())) {
+  function visibleWallpapers() {
+    const hidden = new Set(hiddenList());
     return (state.inventory?.wallpapers || []).filter(w => !hidden.has(String(w.id)));
   }
   function filteredList(favorites) {
@@ -2789,15 +2785,11 @@ ${composerCss}
   }
   function syncLibTabs() {
     if (!panel) return;
-    const hidden = new Set(hiddenList());
-    const all = visibleWallpapers(hidden);
+    const all = visibleWallpapers();
     const favorites = new Set(favList()), uploads = new Set(uploadedList());
     const filter = panel.querySelector('#cwpe-filterbtn');
     filter.firstChild.textContent = [FILTER_TYPES.find(([v]) => v && v === state.filterType)?.[1],
       FILTER_RATINGS.find(([v]) => v && v === state.filterRating)?.[1]].filter(Boolean).join(' · ') || '筛选';
-    const restore = panel.querySelector('[data-act="restore-hidden"]');
-    restore.hidden = !hidden.size;
-    restore.textContent = '恢复隐藏的壁纸 (' + hidden.size + ')';
     const setn = (sel, n) => { const el = panel.querySelector(sel); if (el) el.textContent = String(n); };
     setn('#cwpe-alln', all.length);
     setn('#cwpe-favn', all.filter(w => favorites.has(w.id)).length);
@@ -2869,7 +2861,7 @@ ${composerCss}
       const on = favorites.has(w.id);
       it.insertAdjacentHTML('beforeend', '<button class="cwpe-star' + (on ? ' on' : '') + '"'
         + ' title="' + (on ? '取消收藏' : '收藏') + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + ICON.star + '</button>'
-        + '<button class="cwpe-del" data-del="' + esc(w.id) + '" title="从壁纸库隐藏" aria-label="从壁纸库隐藏">' + ICON.del + '</button>');
+        + '<button class="cwpe-del" data-del="' + esc(w.id) + '" title="从壁纸库移除" aria-label="从壁纸库移除">' + ICON.del + '</button>');
       const star = it.querySelector('.cwpe-star');
       if (star) star.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); toggleFav(w.id); });
       frag.appendChild(it);
@@ -3163,7 +3155,6 @@ ${composerCss}
     if (out && out.ok === false) { setWarn('这个目录用不了：' + (out.hint || out.error)); return; }
     setWarn('已连接' + (out.workshopCount ? '（' + out.workshopCount + ' 张壁纸）' : '') + '，壁纸服务重启中…');
     const p = await waitForHost(25000);
-    writeHidden([]);   // 重连库 = 恢复被删的壁纸
     await refreshAll(); await markTutorialDone(); hideTutorial(true);
     setWarn(p && p.connected ? '壁纸库已连接，点任意一张就能用' : '服务已回来，但库里还是没有壁纸 —— 检查一下 Steam 里是否装了 Wallpaper Engine');
     setTimeout(() => setWarn(''), 4000);
