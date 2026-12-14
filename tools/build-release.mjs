@@ -100,6 +100,7 @@ mkdirSync(OUT, { recursive: true });
 
 // ── 程序本体 ────────────────────────────────────────────────────────────────
 copyTree(join(ROOT, 'server'), join(OUT, 'server'));
+writeFileSync(join(OUT, 'server', 'version.json'), JSON.stringify({ version: VERSION }));
 ensureScriptBom(join(OUT, 'server', 'setup'));
 
 // ── 入口与许可 ──────────────────────────────────────────────────────────────

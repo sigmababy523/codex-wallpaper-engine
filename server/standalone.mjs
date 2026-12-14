@@ -27,6 +27,7 @@ import { existsSync, mkdirSync, copyFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkUpdate } from './updates.mjs';
 const PORT_ROOT = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(PORT_ROOT, '..', 'data');
 const CACHE_DIR = join(PORT_ROOT, '..', 'cache');
@@ -310,6 +311,14 @@ async function main() {
       }
       res.setHeader('Content-Length', String(stat.size));
       createReadStream(file).pipe(res);
+    },
+  });
+
+  router.register({
+    kind: 'exact', method: 'GET', path: '/cwpe/update',
+    handler: async (req, res) => {
+      try { sendJson(res, await checkUpdate()); }
+      catch { sendJson(res, { error: 'update-unavailable' }, 502); }
     },
   });
 

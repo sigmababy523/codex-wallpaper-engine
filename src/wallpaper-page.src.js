@@ -96,8 +96,23 @@
     cwpeGlassPanels: true, cwpePanelAlpha: 62, cwpeRightPanelAlpha: 0, cwpeMode: 'glass',
     cwpeSideAlpha: null, cwpeTitleAlpha: null,   // null = 跟随 glassAlpha
   };
+  // 悬停侧栏覆盖在正文上方，不参与常驻侧栏的 L 形裁剪。
+  const PEEK_ASIDE = 'aside:not(.app-shell-left-panel):not(.app-shell-left-panel aside)';
+  const PEEK_NAV = ':is(.sidebar-navigation, nav.sidebar-foreground)';
+  const PEEK_SIDE = `${PEEK_ASIDE}:has(${PEEK_NAV})`;
+  // 外壳的 opacity 动画会隔断内层的背景采样，模糊必须跟着外壳一起合成。
+  const PEEK_MOTION = `.fixed.bottom-0.left-0:has(> .contents > ${PEEK_ASIDE} ${PEEK_NAV})`;
+  const PEEK_GLASS = `:is(${PEEK_MOTION}, ${PEEK_SIDE})`;
+  let cfgRaw, cfgSnapshot;
   function cfg() {
-    try { return Object.assign({}, defaults, JSON.parse(localStorage.getItem(CFG_KEY) || '{}')); }
+    try {
+      const raw = localStorage.getItem(CFG_KEY) || '{}';
+      if (raw !== cfgRaw) {
+        cfgSnapshot = Object.assign({}, defaults, JSON.parse(raw));
+        cfgRaw = raw;
+      }
+      return { ...cfgSnapshot };
+    }
     catch { return Object.assign({}, defaults); }
   }
   function saveCfg(patch) {
@@ -148,13 +163,25 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is( [class~="bg-surface"][clas
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is([class*="shiftWithTranscript-"])::before, html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is([class*="shiftWithTranscript-"])::after{background: transparent !important;background-image: none !important;}
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade"]{background: transparent !important;background-image: none !important;backdrop-filter: none !important;-webkit-backdrop-filter: none !important;}
 
+${c.cwpeGlassSidebar === false ? '' : `
+html.cwpe-glass ${PEEK_GLASS}{
+  background:var(--cwpe-plate-bg,rgba(22,22,26,.62)) !important;
+  backdrop-filter:blur(var(--cwpe-plate-blur,22px)) saturate(140%) !important;
+  border-radius:0 var(--cwpe-side-r,18px) var(--cwpe-side-r,18px) 0 !important;
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){
+  html.cwpe-glass ${PEEK_GLASS}{background:Canvas !important;backdrop-filter:none !important;}
+}
+html.cwpe-glass ${PEEK_MOTION} > .contents > ${PEEK_ASIDE}{
+  background:transparent !important;backdrop-filter:none !important;
+}`}
 .cwpe-fab, .cwpe-panel, .cwpe-tbtn, .cwpe-item{box-sizing: border-box !important;}
 .cwpe-panel{
   --cwpe-bg: #17171b; --cwpe-card: #1e1e24; --cwpe-line: rgba(255,255,255,.07);
-  --cwpe-text: #e9e9ee; --cwpe-muted: #a6a7b2; --cwpe-accent: #5b8cff;
+  --cwpe-text: #f5f5f7; --cwpe-muted: #c0c1c9; --cwpe-accent: #3085ed;
   --cwpe-gutter: 18px; --cwpe-r8: 8px; --cwpe-r10: 10px; --cwpe-r12: 12px; --cwpe-r14: 14px;
-  position: fixed !important;left: 0 !important;top: 36px !important;bottom: 0 !important;z-index: 2147483001 !important;
-  width: min(424px, calc(100vw - 72px)) !important;min-width: 320px !important;min-height: 0 !important;max-height: calc(100vh - 36px) !important;
+  position: fixed !important;left: 0 !important;top: var(--cwpe-chrome-h,36px) !important;bottom: 0 !important;z-index: 2147483001 !important;
+  width: min(424px, 100vw) !important;min-width: 0 !important;min-height: 0 !important;
   display: flex !important;flex-direction: column !important;border-radius: 0 14px 14px 0 !important;overflow: hidden !important;border: 0 !important;
   border-right: 1px solid rgba(255,255,255,.09) !important;background: var(--cwpe-bg) !important;color: var(--cwpe-text) !important;
   box-shadow: 20px 0 56px rgba(0,0,0,.5) !important;isolation: isolate !important;
@@ -211,7 +238,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 .cwpe-hero[data-empty="1"]{display: grid !important;place-items: center !important;height: auto !important;color: #8a8b96 !important;font-size: 12px !important;margin-top: 10px !important;}
 .cwpe-del{position: absolute !important;right: 6px !important;bottom: 6px !important;z-index: 4 !important;width: 22px !important;height: 22px !important;padding: 0 !important;border: 0 !important;border-radius: 6px !important;display: grid !important;place-items: center !important;background: rgba(8,8,12,.52) !important;color: #fff !important;cursor: pointer !important;opacity: .62 !important;transition: opacity 120ms ease, background 120ms ease !important;}
 .cwpe-item:hover .cwpe-del{opacity: 1 !important;}
-.cwpe-del:hover{background: rgba(196,48,48,.88) !important;}
+.cwpe-del:hover{background: rgba(30,30,34,.9) !important;}
 .cwpe-upempty{grid-column: 1 / -1 !important;padding: 26px 8px !important;text-align: center !important;font-size: 12px !important;color: #8a8b96 !important;}
 .cwpe-upcard{aspect-ratio: 16/9 !important;display: flex !important;flex-direction: column !important;align-items: center !important;justify-content: center !important;gap: 6px !important;border: 1px dashed rgba(255,255,255,.18) !important;border-radius: 10px !important;background: rgba(255,255,255,.035) !important;color: var(--cwpe-muted) !important;font-size: 11.5px !important;cursor: pointer !important;font-family: inherit !important;}
 .cwpe-upcard svg{width: 15px !important;height: 15px !important;}
@@ -245,33 +272,45 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 /* 入口是侧栏底部工具条上方的一个真实槽位：参与 nav 的竖向排版，
    占 44px 高、不覆盖任何内容；侧栏收放、窗口缩放、面板开关都跟着走，不靠视口坐标。 */
 .cwpe-entry--rail{z-index: 2147483000 !important;}
+/* 给入口留位，长标题由原生 flex 区域截断。 */
+[data-app-shell-titlebar="true"] [class*="Toolbar-"] > .ms-auto:has(> [class*="capsule"] button){
+  padding-inline-start:44px !important;
+}
 
 .cwpe-head{display: flex !important;align-items: center !important;gap: 9px !important;height: 48px !important;flex: 0 0 auto !important;
   padding: 0 10px 0 16px !important;border-bottom: 1px solid var(--cwpe-line) !important;background: var(--cwpe-bg) !important;
   font-size: 13px !important;font-weight: 600 !important;letter-spacing: .01em !important;}
 .cwpe-head .sp{flex: 1 !important;}
+.cwpe-check{font:500 12px/28px "Segoe UI","Microsoft YaHei UI",sans-serif;color:var(--cwpe-muted);background:transparent;border:0;padding:0 4px;cursor:pointer;}
+.cwpe-check:hover{color:var(--cwpe-text);}
+#cwpe-update{position:fixed;top:calc(var(--cwpe-chrome-h,36px) + 10px);right:12px;z-index:2147483010;
+  box-sizing:border-box;width:min(300px,calc(100vw - 24px));padding:16px;border:1px solid #ffffff24;border-radius:8px;
+  background:#242428;color:#fafafa;box-shadow:0 8px 30px #0004;font:14px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;-webkit-app-region:no-drag;}
+#cwpe-update div{display:flex;align-items:center;justify-content:flex-end;gap:12px;margin-top:12px;}
+#cwpe-update button,#cwpe-update a{cursor:pointer;font-size:13px;padding:5px 10px;border:0;border-radius:6px;color:inherit;background:transparent;}
+#cwpe-update a{background:#0969da;text-decoration:none;}
+#cwpe-update button:hover{background:#ffffff16;}
 .cwpe-head .cwpe-tbtn{width: 28px !important;height: 28px !important;border-radius: 7px !important;padding: 0 !important;border-color: transparent !important;background: transparent !important;color: #a9aab4 !important;font-size: 13px !important;}
 .cwpe-head .cwpe-tbtn:hover{background: rgba(255,255,255,.08) !important;color: #fff !important;}
 .cwpe-dot{width: 7px !important;height: 7px !important;border-radius: 50% !important;background: #c95454 !important;box-shadow: 0 0 0 3px rgba(201,84,84,.14) !important;}
 .cwpe-dot.ok{background: #3fa76b !important;box-shadow: 0 0 0 3px rgba(63,167,107,.14) !important;}
 
-.cwpe-tabs{display: flex !important;gap: 2px !important;flex: 0 0 auto !important;padding: 0 12px !important;background: var(--cwpe-bg) !important;
-  border-bottom: 1px solid var(--cwpe-line) !important;flex-wrap: nowrap !important;}
-.cwpe-tab{position: relative !important;padding: 10px 10px 9px !important;border: 0 !important;border-radius: 0 !important;background: transparent !important;
+.cwpe-tabs{display:flex !important;gap:2px !important;flex:none !important;margin:4px var(--cwpe-gutter) 12px !important;
+  padding:3px !important;border-radius:10px !important;background:rgba(255,255,255,.09) !important;}
+.cwpe-tab{flex:1 !important;min-height:30px !important;padding:4px !important;border:0 !important;border-radius:7px !important;background: transparent !important;
   color: var(--cwpe-muted) !important;font-size: 12.5px !important;font-family: inherit !important;cursor: pointer !important;
   user-select: none !important;transition: color 120ms ease !important;}
-.cwpe-tab:hover{background: transparent !important;color: #d6d7de !important;}
+.cwpe-tab:hover{background: rgba(255,255,255,.06) !important;color: #fff !important;}
 .cwpe-panel button:focus-visible, .cwpe-panel input:focus-visible, .cwpe-panel select:focus-visible{outline: 2px solid rgba(255,255,255,.62) !important;outline-offset: 2px !important;}
-.cwpe-tab[data-on="1"]{background: transparent !important;color: #fff !important;}
-.cwpe-tab[data-on="1"]::after{content: "" !important;position: absolute !important;left: 9px !important;right: 9px !important;bottom: -1px !important;
-  height: 2px !important;border-radius: 2px 2px 0 0 !important;background: var(--cwpe-accent) !important;}
+.cwpe-tab[data-on="1"]{background:rgba(255,255,255,.18) !important;color:#fff !important;font-weight:600 !important;box-shadow:0 1px 4px #0003 !important;}
 
 .cwpe-pane{scrollbar-color: rgba(255,255,255,.22) transparent !important;display: flex !important;flex-direction: column !important;gap: 16px !important;padding: 14px var(--cwpe-gutter) 18px !important;
   min-height: 0 !important;overflow-y: auto !important;overscroll-behavior: contain !important;scrollbar-width: thin !important;}
+.cwpe-pane[data-pane="wall"]{scrollbar-gutter:stable;}
 .cwpe-pane::-webkit-scrollbar{width: 10px !important;}
 .cwpe-pane::-webkit-scrollbar-thumb{background: rgba(255,255,255,.14) !important;border-radius: 999px !important;border: 3px solid transparent !important;background-clip: content-box !important;}
-.cwpe-pane[hidden]{display: none !important;}
-.cwpe-pane[data-pane="wall"]{flex: 1 !important;display: block !important;gap: 0 !important;padding: 0 var(--cwpe-gutter) 20px !important;overflow-y: auto !important;scrollbar-color: rgba(255,255,255,.22) transparent !important;}
+.cwpe-panel .cwpe-pane[hidden], #cwpe-fpop[hidden]{display:none !important;}
+.cwpe-pane[data-pane="wall"]:not([hidden]){flex: 1 !important;display: block !important;gap: 0 !important;padding: 0 var(--cwpe-gutter) 20px !important;overflow-y: auto !important;scrollbar-color: rgba(255,255,255,.22) transparent !important;}
 
 .cwpe-toolbar{display: flex !important;align-items: center !important;gap: 8px !important;padding: 0 !important;flex: 1 1 auto !important;min-width: 0 !important;flex-wrap: nowrap !important;}
 .cwpe-transport{display: flex !important;align-items: center !important;gap: 5px !important;flex: 0 0 auto !important;}
@@ -395,7 +434,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
 .cwpe-totop[data-on="1"]{opacity: 1 !important;transform: translateY(0) scale(1) !important;pointer-events: auto !important;}
 .cwpe-totop:hover{background: rgba(44,44,52,.9) !important;}
 .cwpe-totop:active{transform: scale(.92) !important;}
-.cwpe-lib-head{display: flex !important;align-items: center !important;justify-content: space-between !important;gap: 12px !important;margin: 18px 0 10px !important;min-height: 22px !important;padding: 0 4px !important;}
+.cwpe-lib-head{align-items:stretch !important;}
 .cwpe-lib-title{font-size: 11px !important;font-weight: 600 !important;letter-spacing: .07em !important;text-transform: uppercase !important;color: #c2c3ce !important;}
 @media (prefers-reduced-motion: reduce){.cwpe-panel *, .cwpe-entry, .cwpe-tip, #cwpe-layer *{transition-duration: 1ms !important;animation-duration: 1ms !important;}}
 .cwpe-libtabs{display: inline-flex !important;gap: 2px !important;padding: 2px !important;border-radius: 8px !important;background: rgba(255,255,255,.05) !important;}
@@ -418,8 +457,9 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade
   cursor: pointer !important;background-color: #26262e !important;background-size: cover !important;background-position: center !important;
   user-select: none !important;transition: border-color 120ms ease, transform 120ms ease !important;}
 .cwpe-item:hover{border-color: rgba(255,255,255,.3) !important;transform: translateY(-1px) !important;}
-.cwpe-item.cur{border-color: #3fa76b !important;box-shadow: 0 0 0 2px rgba(63,167,107,.28) !important;}
-.cwpe-item .meta{position: absolute !important;left: 0 !important;right: 0 !important;bottom: 0 !important;padding: 14px 7px 6px !important;
+.cwpe-item.cur{border-color:var(--cwpe-accent) !important;box-shadow:0 0 0 1px var(--cwpe-accent) !important;}
+.cwpe-item.cur::after{content:"✓";position:absolute;left:6px;top:6px;background:#0965cc;color:white;border-radius:50%;width:20px;height:20px;display:grid;place-items:center;pointer-events:none;}
+.cwpe-item .meta{position: absolute !important;left: 0 !important;right: 0 !important;bottom: 0 !important;padding: 14px 34px 6px 7px !important;
   font-size: 10.5px !important;line-height: 1.35 !important;background: linear-gradient(to bottom, rgba(10,10,12,0), rgba(10,10,12,.9)) !important;}
 .cwpe-item .nm{display: -webkit-box !important;-webkit-line-clamp: 2 !important;-webkit-box-orient: vertical !important;overflow: hidden !important;word-break: break-all !important;color: #f0f0f2 !important;}
 .cwpe-empty{grid-column: 1 / -1 !important;padding: 28px 16px !important;text-align: center !important;font-size: 12px !important;color: #8b8c96 !important;
@@ -459,8 +499,38 @@ html.cwpe-glasspanels .cwpe-panel{background: linear-gradient(180deg, rgba(255,2
   backdrop-filter: blur(26px) saturate(1.6) !important;-webkit-backdrop-filter: blur(26px) saturate(1.6) !important;
   border-right: 1px solid rgba(255,255,255,.13) !important;
   box-shadow: 24px 0 60px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.10) !important;}
-html.cwpe-glasspanels .cwpe-head, html.cwpe-glasspanels .cwpe-tabs{background: transparent !important;}
-.cwpe-head{border-bottom-color: rgba(255,255,255,.09) !important;}
+.cwpe-panel .cwpe-head{background:transparent !important;border:0 !important;font-size:15px !important;}
+.cwpe-panel .cwpe-nowrow{margin:0 0 12px !important;padding:0 !important;}
+.cwpe-panel .cwpe-toolbar,.cwpe-lh1{flex-wrap:wrap !important;}
+.cwpe-panel .cwpe-crow-seg{grid-template-columns:auto minmax(0,1fr) !important;}
+.cwpe-panel .cwpe-crow-seg .cwpe-seg{justify-self:end !important;}
+.cwpe-panel .cwpe-swatch-pick:focus-within{outline:2px solid white !important;outline-offset:3px !important;}
+.cwpe-panel .cwpe-totop:not([data-on="1"]){visibility:hidden !important;}
+.cwpe-panel .cwpe-group + .cwpe-group{margin-top:10px !important;}
+.cwpe-panel .cwpe-libt,.cwpe-panel .cwpe-reset{color:var(--cwpe-muted) !important;min-height:28px !important;}
+.cwpe-panel .cwpe-libn{opacity:.9 !important;}
+.cwpe-panel .cwpe-libt[data-on="1"]{color:white !important;}
+.cwpe-panel .cwpe-sec,.cwpe-panel .cwpe-sect{letter-spacing:0 !important;font-size:13px !important;}
+.cwpe-adjust{border-block:1px solid var(--cwpe-line) !important;padding:4px 0 !important;}
+.cwpe-adjust summary{cursor:pointer !important;font-size:13px !important;padding:8px 2px !important;}
+.cwpe-adjust[open]{padding-bottom:12px !important;}
+.cwpe-panel [data-act="restore-hidden"][hidden]{display:none !important;}
+.cwpe-panel [data-act="restore-hidden"]{margin-top:12px !important;}
+.cwpe-item:focus-within .cwpe-del{opacity:1 !important;}
+.cwpe-pick{position:absolute !important;inset:0 !important;background:none !important;border:0 !important;cursor:pointer !important;}
+.cwpe-panel .cwpe-pick:focus-visible{outline-offset:-3px !important;}
+#cwpe-fpop{--cwpe-muted:#c0c1c9;color:#f5f5f7 !important;gap:1px !important;max-height:calc(100vh - 16px) !important;overflow:auto !important;box-sizing:border-box !important;}
+#cwpe-fpop .opt{min-height:28px !important;}
+@media(max-width:390px){
+  .cwpe-panel{--cwpe-gutter:12px;}
+  .cwpe-panel .cwpe-srow{grid-template-columns:1fr !important;gap:4px !important;}
+  .cwpe-panel .cwpe-crow:not(.cwpe-crow-toggle,.cwpe-crow-seg){grid-template-columns:82px minmax(0,1fr) 42px 20px !important;gap:6px !important;}
+}
+@media(prefers-reduced-motion:reduce){.cwpe-panel{animation:none !important;}}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){
+  html.cwpe-glasspanels .cwpe-panel,#cwpe-fpop{background:#17171b !important;backdrop-filter:none !important;}
+  #cwpe-layer #cwpe-plate{background:#202024 !important;backdrop-filter:none !important;}
+}
 .cwpe-card, .cwpe-props-wrap{background: rgba(8,8,12,.42) !important;border-color: rgba(255,255,255,.12) !important;box-shadow: 0 1px 0 rgba(255,255,255,.06) inset !important;}
 .cwpe-card:hover{border-color: rgba(255,255,255,.14) !important;}
 .cwpe-sec, .cwpe-sect{color: #c2c3ce !important;}
@@ -618,27 +688,21 @@ ${composerCss}
       });
       layer.__cwpePlateObs.observe(layer, { childList: true });
     }
-    syncChrome(true);
-    for (const t of [120, 300, 600, 1200, 2400, 4000]) setTimeout(syncChrome, t);
+    syncChrome();
   }
 
   for (const t of [300, 1000, 2500, 5000]) setTimeout(function () { try { syncChrome(); } catch { /* ignore */ } }, t);
-  function sideW() {
-    const a = $('aside.app-shell-left-panel');
-    const aw = a ? Math.round(a.getBoundingClientRect().width) : 0;
-    if (aw > 0) return aw;
-    const n = $('nav');
-    const nw = n ? Math.round(n.getBoundingClientRect().width) : 0;
-    return nw > 0 ? nw : 0;   // aside/nav 都没了 = 侧栏已收起，别用假宽度去糊内容
+  function sideW(el) {
+    if (!el || !el.isConnected) return 0;
+    const rect = el.getBoundingClientRect();
+    // 收起时内部 nav 仍可能保持展开宽度。平移动画以可见右边缘为准。
+    return Math.max(0, Math.min(rect.width, rect.right));
   }
-  let chromeMemo = '';
-  let chromeMoveAt = 0;
-  let lastPaintTs = 0;
   let chromeQueued = false;
-  let chromeSw = 0;
+  let chromeSw = -1;
   let chromeSettle = 0;
   let chromeMoving = false;
-  let chromeGeom = null;   // 停稳时的标题栏/侧栏几何，动画中直接复用，避免每帧强制重排
+  let chromeGeom = null;
   function platePath(w, h, at, ch, sw, r, band, col) {
     if (!band && !col) return 'none';
     if (band && !col) return 'path("M0,0 H' + w + ' V' + ch + ' H0 Z")';
@@ -655,97 +719,61 @@ ${composerCss}
     const fx = Math.min(w, sw + f);
     return 'path("M0,0 H' + w + ' V' + ch + ' H' + fx + ' A' + f + ',' + f + ' 0 0 0 ' + sw + ',' + (ch + f) + ' V' + (h - f) + ' A' + f + ',' + f + ' 0 0 1 ' + Math.max(0, sw - f) + ',' + h + ' H0 Z")';
   }
-  function applyChrome() {
-    const root = document.documentElement;
-    const c = cfg();
-    const swRaw = sideW();
-    const w = Math.round(document.documentElement.clientWidth || innerWidth || 0);
-    const h = Math.round(document.documentElement.clientHeight || innerHeight || 0);
-    const band = c.cwpeGlassTitlebar !== false;
-    const col = c.cwpeGlassSidebar !== false && swRaw >= 24;
-    const sw = Math.max(0, Math.min(swRaw, w));
-    // 侧栏宽度在动：玻璃先藏起来（重绘整块模糊要 80~100ms，跟画必卡），
-    // 停稳 160ms 后按最终几何画一次 + 淡入。
-    let moving = chromeSw > 0 && Math.abs(sw - chromeSw) > 2;
-    if (moving && !chromeMoveAt) chromeMoveAt = Date.now();
-    if (!moving) chromeMoveAt = 0;
-    if (moving && chromeMoveAt && Date.now() - chromeMoveAt > 700) moving = false;   // 兜底：宽度在 1~2px 间抖也不能永远停在「动画中」
+  function paintChrome(swRaw) {
+    const { plate, w, h, ch, top, rr, band, side } = chromeGeom;
+    const sw = Math.min(swRaw, w);
+    if (sw === chromeSw) return;
     chromeSw = sw;
-    if (moving) { chromeMoving = true; clearTimeout(chromeSettle); }
-    // 动画中不读布局：几何用停稳时缓存的那份，省掉每帧 getBoundingClientRect 强制的重排
-    if (!moving || !chromeGeom) {
-      const tb = $('[data-app-shell-titlebar="true"]');
-      const menu = $('[class*="ApplicationMenuTopBar"]');
-      const bottom = Math.max(tb ? tb.getBoundingClientRect().bottom : 0, menu ? menu.getBoundingClientRect().bottom : 0, 36);
-      const asideEl = $('aside.app-shell-left-panel');
-      chromeGeom = {
-        bottom: Math.round(bottom) || 90,
-        asideTop: asideEl ? Math.round(asideEl.getBoundingClientRect().top) : (Math.round(bottom) || 90),
-      };
-    }
-    const alpha = (Number(c.glassAlpha) || 62) / 100;
-    const blur = (Number(c.glassBlur) || 12) + 10;
-    const ch = chromeGeom.bottom;
-    const rTop = col ? Math.max(0, Math.min(chromeGeom.asideTop, h - 1)) : ch;
-    const rr = Math.max(0, Math.min(60, c.cwpeRadiusSidebar === undefined || c.cwpeRadiusSidebar === null ? 18 : Number(c.cwpeRadiusSidebar) || 0));
-    const r = Math.max(0, Math.min(rr, sw - 1, h - ch - 1));
-    if (moving) {
-      // 侧栏宽度在动：只改玻璃的裁剪路径，一个 CSS 变量都不写。
-      // 写 --cwpe-* 会让整棵子树失效重算，每帧写一次就是卡顿的来源；玻璃始终是同一块，
-      // 形状跟着侧栏边缘走，所以看起来是「附着」而不是「消失再出现」。
-      chromeSettle = setTimeout(function () {
-        chromeMoving = false; chromeMemo = ''; chromeGeom = null; chromeSw = -1;
-        syncChrome(true); try { ensureNativeEntry(); } catch { /* ignore */ } glassSyncLater(320);
-      }, 160);
-      const plateA = document.getElementById('cwpe-plate');
-      const flatA = document.getElementById('cwpe-plate-flat');
-      if (flatA) { flatA.style.display = 'none'; flatA.style.clipPath = ''; flatA.style.webkitClipPath = ''; }
-      if (plateA && c.glass && !state.native) {
-        const pa = platePath(w, h, rTop, ch, sw, r, band, col);
-        if (plateA.style.display === 'none') plateA.style.display = '';
-        plateA.style.clipPath = pa;
-        plateA.style.webkitClipPath = pa;
-      } else if (plateA) {
-        plateA.style.display = 'none';
-      }
+    const col = side && sw > 0;
+    if (!band && !col) { plate.style.display = 'none'; return; }
+    const r = Math.max(0, Math.min(rr, sw, (h - (band ? ch : top)) / 2, band ? w - sw : sw));
+    if (plate.style.display === 'none') plate.style.display = '';
+    plate.style.clipPath = platePath(w, h, top, ch, sw, r, band, col);
+  }
+  function followSide() {
+    if (!chromeGeom?.plate.isConnected || !chromeGeom.side || state.native) return;
+    const sw = Math.min(sideW(sideObsEl), chromeGeom.w);
+    if (sw === chromeSw) return;
+    // ResizeObserver 已在布局之后，直接裁剪才能赶上本帧绘制。
+    paintChrome(sw);
+    chromeMoving = true;
+    clearTimeout(chromeSettle);
+    chromeSettle = setTimeout(() => {
+      chromeMoving = false;
+      syncChrome();
+      ensureNativeEntry();
+      glassSyncLater(180);
+    }, 100);
+  }
+  function applyChrome() {
+    const plate = document.getElementById('cwpe-plate');
+    const c = cfg();
+    if (!plate || !c.glass || state.native) {
+      chromeGeom = null;
+      if (plate) plate.style.display = 'none';
       return;
     }
-    const memo = [w, h, ch, rTop, sw, r, alpha.toFixed(3), blur, band ? 1 : 0, col ? 1 : 0].join('|');
-    if (memo === chromeMemo) return;
-    chromeMemo = memo;
+    const root = document.documentElement;
+    const w = root.clientWidth || innerWidth;
+    const h = root.clientHeight || innerHeight;
+    const tb = $('[data-app-shell-titlebar="true"]');
+    const menu = $('[class*="ApplicationMenuTopBar"]');
+    const ch = Math.max(tb?.getBoundingClientRect().bottom || 0, menu?.getBoundingClientRect().bottom || 0, 36);
+    const top = sideObsEl?.getBoundingClientRect().top ?? ch;
+    const sw = sideW(sideObsEl);
+    const rr = c.cwpeRadius === false ? 0 : clampNum(c.cwpeRadiusSidebar ?? 18, 0, 60, 18);
+    const alpha = clampNum(c.glassAlpha, 0, 100, 62) / 100;
+    const blur = clampNum(c.glassBlur, 0, 40, 12) + 10;
+    chromeGeom = { plate, w, h, ch, top, rr, band: c.cwpeGlassTitlebar !== false, side: c.cwpeGlassSidebar !== false };
+    chromeSw = -1;
     root.style.setProperty('--cwpe-chrome-h', ch + 'px');
     root.style.setProperty('--cwpe-side-w', sw + 'px');
     root.style.setProperty('--cwpe-side-r', rr + 'px');
     root.style.setProperty('--cwpe-plate-bg', 'rgba(' + glassRgb() + ', ' + alpha.toFixed(3) + ')');
     root.style.setProperty('--cwpe-plate-blur', blur + 'px');
-    const flat1 = document.getElementById('cwpe-plate-flat');
-    if (flat1) flat1.style.display = 'none';
-    const show = !!c.glass && (band || col) && !state.native;
-    if (show && !document.getElementById('cwpe-plate')) { try { ensurePlates(); } catch { /* ignore */ } }
-    const plate = document.getElementById('cwpe-plate');
-    if (!plate) return;
-    plate.style.display = show ? '' : 'none';
-    if (!show) return;
-    // 一整块玻璃：侧栏宽度每帧变，形状路径跟着重算，永远没有第二层、没有接缝
-    if (plate.style.getPropertyValue('border-radius')) {
-      plate.style.removeProperty('top');
-      plate.style.removeProperty('width');
-      plate.style.removeProperty('height');
-      plate.style.removeProperty('border-radius');
-      plate.style.removeProperty('clip-path');
-      plate.style.removeProperty('-webkit-clip-path');
-    }
-    const p = platePath(w, h, rTop, ch, sw, r, band, col);
-    if (plate.style.display === 'none') {
-      plate.style.opacity = '0';
-      plate.style.display = '';
-      requestAnimationFrame(function () { plate.style.opacity = '1'; });
-    }
-    plate.style.clipPath = p;
-    plate.style.webkitClipPath = p;
+    paintChrome(sw);
   }
-  function syncChrome(force) {
-    if (force) chromeMemo = '';
+  function syncChrome() {
     if (chromeQueued) return;
     chromeQueued = true;
     requestAnimationFrame(function () { chromeQueued = false; try { applyChrome(); } catch { /* ignore */ } });
@@ -844,7 +872,10 @@ ${composerCss}
       }
     }
     const cur = c.cwpeGlassColor || '#ffffff';
-    for (const b of $$('[data-color]', host)) b.dataset.on = b.dataset.color === cur ? '1' : '0';
+    for (const b of $$('[data-color]', host)) {
+      b.dataset.on = b.dataset.color === cur ? '1' : '0';
+      b.setAttribute('aria-pressed', String(b.dataset.color === cur));
+    }
     for (const p of $$('.cwpe-swatch-pick', host)) {
       p.style.setProperty('--pick', cur);
       p.dataset.on = GLASS_SWATCHES.includes(cur) ? '0' : '1';
@@ -878,7 +909,17 @@ ${composerCss}
     d.appendChild(head); host.appendChild(d);
     return d;
   }
-  const applyAll = () => { ensureChat(); ensureStyle(); syncBox('look'); syncBox('glass'); syncBox('radius'); syncBadges(); };
+  let appearanceFrame = 0;
+  function applyAll() {
+    if (appearanceFrame) return;
+    appearanceFrame = requestAnimationFrame(() => {
+      appearanceFrame = 0;
+      if (!alive() || state.native) return;
+      ensureStyle();
+      syncBox(state.pane);
+      syncBadges();
+    });
+  }
 
   function applyMode(mode) {
     const empty = cfg().cwpeWallpaper === false || window.__CWPE_NATIVE__ === true;
@@ -892,7 +933,7 @@ ${composerCss}
         });
         ensureStyle(); ensureChat(); refreshAll();
       }
-      try { ensurePlates(); syncChrome(true); glassSyncLater(120); } catch { /* ignore */ }
+      try { ensurePlates(); glassSyncLater(120); } catch { /* ignore */ }
     } else {
       saveCfg({ cwpeMode: 'native' });
       enterNative();
@@ -902,6 +943,7 @@ ${composerCss}
   /** 分段控件的亮块改成一颗会滑动的滑块：换值、换页、窗口缩放都重算位置。 */
   function syncSegThumb(seg) {
     if (!seg || !seg.isConnected) return;
+    for (const b of seg.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.on === '1'));
     const on = seg.querySelector('button[data-on="1"]');
     const first = seg.querySelector('button');
     const wrapTop = first ? first.offsetTop : 0;
@@ -962,14 +1004,6 @@ ${composerCss}
       addToggleRow(p, 'cwpeGlassSidebar', '侧边栏玻璃', applyAll);
       addToggleRow(p, 'cwpeGlassTitlebar', '标题栏玻璃', applyAll);
       addToggleRow(p, 'cwpeGlassPanels', '面板玻璃', applyAll);
-      addToggleRow(p, 'cwpeParallax', '跟随指针', (key, on) => {
-        if (!on) {
-          PAR.tx = 0; PAR.ty = 0; PAR.x = 0; PAR.y = 0;
-          const l = document.getElementById(LAYER_ID);
-          if (l) { l.style.setProperty('--cwpe-px', '0px'); l.style.setProperty('--cwpe-py', '0px'); }
-        }
-        resizeLayerMedia();
-      });
       syncBadges();
     });
   }
@@ -982,12 +1016,15 @@ ${composerCss}
       for (const color of GLASS_SWATCHES) {
         const b = mk('button', 'cwpe-swatch');
         b.type = 'button'; b.dataset.color = color; b.style.background = color;
+        b.title = '玻璃颜色 ' + color;
+        b.setAttribute('aria-label', b.title);
         b.addEventListener('click', () => { saveCfg({ cwpeGlassColor: color }); applyAll(); });
         sw.appendChild(b);
       }
       const pick = mk('label', 'cwpe-swatch-pick'); pick.title = '自定义颜色';
       const custom = mk('input', 'cwpe-swatch-input');
       custom.type = 'color'; custom.dataset.key = 'cwpeGlassColor';
+      custom.setAttribute('aria-label', '自定义玻璃颜色');
       custom.addEventListener('input', () => { saveCfg({ cwpeGlassColor: custom.value }); applyAll(); });
       pick.appendChild(custom); sw.appendChild(pick); col.appendChild(sw);
 
@@ -1027,6 +1064,7 @@ ${composerCss}
     const row = mk('label', 'cwpe-crow');
     const input = mk('input');
     input.type = 'range'; input.min = String(min); input.max = String(max);
+    input.setAttribute('aria-label', name);
     const start = cfg()[key] == null ? (BEST[key] ?? min) : cfg()[key];
     input.value = String(start);
     input.dataset.key = key; input.dataset.unit = unit || '';
@@ -1034,6 +1072,7 @@ ${composerCss}
     const out = mk('output', null, String(start) + unit);
     const reset = mk('button', 'cwpe-reset', '↺');
     reset.type = 'button'; reset.title = '重置为推荐值 ' + (BEST[key] ?? '') + unit;
+    reset.setAttribute('aria-label', '重置' + name);
     reset.addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation();
       const v = BEST[key] ?? Math.round((min + max) / 2);
@@ -1152,6 +1191,7 @@ ${composerCss}
     for (const b of scene.querySelectorAll('[data-sdpr]')) b.dataset.on = Number(b.dataset.sdpr) === sceneDpr() ? '1' : '0';
     for (const b of scene.querySelectorAll('[data-post]')) b.dataset.on = b.dataset.post === scenePost() ? '1' : '0';
     for (const b of scene.querySelectorAll('[data-tex]')) b.dataset.on = Number(b.dataset.tex) === sceneTex() ? '1' : '0';
+    if (live) syncSegs(scene);
   }
 
   // ── 壁纸属性：壁纸自己在 project.json 里声明的开关（时钟 / 日期 / 颜色…）────────
@@ -1351,6 +1391,7 @@ ${composerCss}
     for (const b of row.querySelectorAll('[data-quality]')) b.dataset.on = b.dataset.quality === qcur ? '1' : '0';
     const note = row.querySelector('#cwpe-fps-note');
     if (note) { note.textContent = state.fpsNote || ''; note.hidden = !state.fpsNote; }
+    syncSegs(row);
     syncSceneRow();
   }
 
@@ -1445,7 +1486,9 @@ ${composerCss}
       el = mk('style'); el.id = STYLE_ID;
       (document.head || document.documentElement).appendChild(el);
     }
-    el.textContent = cssText(); ensureChat(); applyWallDim(); ensurePlates();
+    const next = cssText();
+    if (el.textContent !== next) el.textContent = next;
+    ensureChat(); applyWallDim();
     const c = cfg();
     document.documentElement.classList.toggle('cwpe-glass', !!c.glass);
     document.documentElement.classList.toggle('cwpe-glasspanels', !!c.glass && c.cwpeGlassPanels !== false);
@@ -1503,7 +1546,7 @@ ${composerCss}
   // ── 浮层面板玻璃化 ───────────────────────────────────────────────────────
   const PANEL_SELECTOR = '[class*="summary-panel"], [class*="bg-surface-elevated-secondary"], [class*="app-shell-panel-background"]';
   const RIGHT_PANEL_SELECTOR = '[class*="app-shell-panel-background"]';
-  const PANEL_SKIP = '#cwpe-panel, #cwpe-layer, .cwpe-fab, .cwpe-native-chip';
+  const PANEL_SKIP = '#cwpe-panel, #cwpe-layer, .cwpe-fab, .cwpe-native-chip, ' + PEEK_GLASS;
   const MIN_PANEL_AREA = 9000;   // 小芯片不铺模糊，省性能
   function isDarkSolid(color) {
     const m = /rgba?\(([\d.]+), ?([\d.]+), ?([\d.]+)(?:, ?([\d.]+))?\)/.exec(color || '');
@@ -1661,12 +1704,25 @@ ${composerCss}
   function startPanelObserver() {
     if (!document.body) return;
     try { window.__CWPE_PANEL_OBSERVER__?.disconnect(); } catch { /* ignore */ }
-    let queued = false, composerQueued = false, markSwitchTimer = 0;
+    let queued = false, composerQueued = false, entryQueued = false, markSwitchTimer = 0;
     const has = (n, sel) => n.nodeType === 1 && ((n.matches && n.matches(sel)) || (n.querySelector && n.querySelector(sel)));
     panelObserver = new MutationObserver((muts) => {
       if (!alive()) { try { panelObserver.disconnect(); } catch { /* ignore */ } return; }
+      if (!entryQueued && muts.some(m => m.type === 'childList' &&
+          (m.target.closest?.('header.shell-header-controls,[data-app-shell-titlebar="true"]') ||
+           [...m.addedNodes].some(n => has(n, 'header.shell-header-controls,[data-app-shell-titlebar="true"]'))))) {
+        entryQueued = true;
+        requestAnimationFrame(() => {
+          entryQueued = false;
+          if (nativeEntry?.isConnected) placeEntry(nativeEntry);
+          if (!chromeMoving) syncChrome();
+        });
+      }
       // 侧栏收放动画期间页面会在几十毫秒里抖出成百上千条 class 变更，这时别扫 DOM。
-      if (chromeMoving) return;
+      if ((sideObsEl && !sideObsEl.isConnected) ||
+          (!sideObsEl && muts.some(m => m.type === 'childList' &&
+            [...m.addedNodes].some(n => has(n, 'aside.app-shell-left-panel'))))) observeSide();
+      if (chromeMoving) { panelsDirty = true; return; }
       if (!composerQueued && muts.some((m) => m.type === 'childList' && [...m.addedNodes].some((n) => has(n, '[class*="ComposerLayoutBody"]')))) {
         composerQueued = true;
         requestAnimationFrame(() => {
@@ -1759,7 +1815,7 @@ ${composerCss}
         }
       }
     }
-    const titleSel = '[data-app-shell-titlebar="true"], [class*="ApplicationMenuTopBar"], [class*="h-toolbar-sm"], [class*="ActionBar"], aside.app-shell-left-panel';
+    const titleSel = '[data-app-shell-titlebar="true"], [class*="ApplicationMenuTopBar"], [class*="h-toolbar-sm"], [class*="ActionBar"]';
     const pr = clampNum(c.cwpeRadiusSidebar, 0, 60, 18);
     for (const el of document.querySelectorAll(titleSel)) {
       clearTitlebar(el, titleOn);
@@ -1773,10 +1829,12 @@ ${composerCss}
       }
     }
     if (sideOn) {
+      const opaque = [];
       for (const el of document.querySelectorAll('main *, [class*="ComposerLayoutRoot"] *')) {
         const g = getComputedStyle(el).backgroundColor;
-        if (g === 'rgb(40, 40, 40)' || g === 'rgb(24, 24, 24)') el.style.setProperty('background', 'transparent', 'important');
+        if (g === 'rgb(40, 40, 40)' || g === 'rgb(24, 24, 24)') opaque.push(el);
       }
+      for (const el of opaque) el.style.setProperty('background', 'transparent', 'important');
     }
     const body = document.body;
     if (body) {
@@ -1862,6 +1920,7 @@ ${composerCss}
 
   /** 铺满视口的媒体节点（Tailwind preflight 的 max-width:100% 要压掉）。 */
   function mediaEl(node) {
+    if (node.id === 'cwpe-plate') return;
     const d = layerHeadroom();
     const size = d ? 'calc(100% + ' + d * 2 + 'px)' : '100%';
     const off = d ? '-' + d + 'px' : '0px';
@@ -1899,7 +1958,11 @@ ${composerCss}
       return;
     }
     const el = layer();
-    el.replaceChildren(); stopSlides();
+    for (const child of Array.from(el.children)) {
+      if (child.id !== 'cwpe-plate') child.remove();
+    }
+    ensurePlates();
+    stopSlides();
     const w = state.current;
     document.documentElement.classList.toggle('cwpe-on', !!w);
     if (!w) { el.style.display = 'none'; return; }
@@ -2046,18 +2109,22 @@ ${composerCss}
     if (fab && fab.isConnected) return;
     // 重建前先清掉上一套同名节点：重建路径（原生切换、守卫补建）会把引用置空再重建，
     // 不清就会留下两套面板，一个开一个关，看起来像点了自己跳回去。
-    for (const n of $$('.cwpe-panel, .cwpe-fab, #cwpe-tip')) n.remove();
+    for (const n of $$('.cwpe-panel, .cwpe-fab, #cwpe-tip, #cwpe-fpop')) n.remove();
     fab = mk('div', 'cwpe-fab');
     fab.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>';
     fab.title = '壁纸引擎';
     fab.addEventListener('click', (e) => { e.stopPropagation(); togglePanel(); });
     document.body.appendChild(fab);
     panel = mk('div', 'cwpe-panel');
+    panel.id = 'cwpe-panel';
+    panel.setAttribute('role', 'region');
+    panel.setAttribute('aria-labelledby', 'cwpe-name');
     panel.hidden = !state.panelOpen;
     panel.innerHTML = `
       <div class="cwpe-head"><span class="cwpe-dot" id="cwpe-dot"></span><span id="cwpe-name">壁纸引擎</span><span class="sp"></span>
-        <button class="cwpe-tbtn" data-act="close">✕</button></div>
-      <div class="cwpe-tabs">
+        <button class="cwpe-check" data-act="update" aria-live="polite">检查更新</button>
+        <button class="cwpe-tbtn" data-act="close" aria-label="关闭壁纸面板" title="关闭">✕</button></div>
+      <div class="cwpe-tabs" role="group" aria-label="壁纸设置">
         <button class="cwpe-tab" data-tab="wall">壁纸</button>
         <button class="cwpe-tab" data-tab="look">外观</button>
         <button class="cwpe-tab" data-tab="glass">玻璃</button>
@@ -2078,7 +2145,9 @@ ${composerCss}
           </div>
         </div>
         </div>
-        <div class="cwpe-wallbox" id="cwpe-wallbox"></div>
+        <details class="cwpe-adjust"><summary>播放与画面</summary>
+          <div class="cwpe-wallbox" id="cwpe-wallbox"></div>
+        </details>
         <div class="cwpe-lib-head" id="cwpe-lib-sect">
           <div class="cwpe-lh1"><span class="cwpe-sec">壁纸库</span>
             <div class="cwpe-lhtabs">
@@ -2093,7 +2162,8 @@ ${composerCss}
           </div>
         </div>
         <div class="cwpe-grid" id="cwpe-grid"></div>
-        <div class="cwpe-fpop" id="cwpe-fpop" hidden></div>
+        <button class="cwpe-tbtn" data-act="restore-hidden" hidden></button>
+        <div class="cwpe-fpop" id="cwpe-fpop" role="group" aria-label="筛选壁纸" hidden></div>
       </div>
       <div class="cwpe-pane" data-pane="look" hidden>
         <div class="cwpe-lookbox" id="cwpe-lookbox"></div>
@@ -2111,7 +2181,22 @@ ${composerCss}
     buildWallBox(); buildAppearance(); buildGlassPane(); buildRadiusPane();
     showPane(state.pane || 'wall');
     const pop = document.getElementById('cwpe-fpop');
-    if (pop && pop.parentElement !== document.body) document.body.appendChild(pop);
+    document.body.appendChild(pop);
+    pop.addEventListener('click', onPanelClick);
+    const filter = panel.querySelector('#cwpe-filterbtn');
+    filter.removeAttribute('aria-haspopup');
+    filter.setAttribute('aria-controls', pop.id);
+    panel.querySelector('.cwpe-adjust').addEventListener('toggle', e => {
+      if (e.target.open) syncSegs(e.target);
+    });
+    function escapePanel(e) {
+      if (e.key !== 'Escape' || e.isComposing) return;
+      e.stopPropagation();
+      if (!pop.hidden) { toggleFilter(false); filter.focus(); }
+      else { closePanel(); nativeEntry?.focus(); }
+    }
+    panel.addEventListener('keydown', escapePanel);
+    pop.addEventListener('keydown', escapePanel);
     panel.addEventListener('click', onPanelClick);
     panel.addEventListener('input', (e) => {
       const t = e.target;
@@ -2120,6 +2205,7 @@ ${composerCss}
       if (t.id === 'cwpe-q') { state.query = String(t.value || '').trim(); try { saveCfg({ cwpeFilterQuery: state.query }); } catch { /* ignore */ } refreshGrid(); }
     });
     const q = panel.querySelector('#cwpe-q');
+    q.setAttribute('aria-label', '搜索壁纸');
     if (q) q.value = cfg().cwpeFilterQuery || '';
     toTop = mk('button', 'cwpe-totop');
     toTop.type = 'button'; toTop.setAttribute('aria-label', '回到顶部'); toTop.title = '回到顶部';
@@ -2132,29 +2218,40 @@ ${composerCss}
     fileInput.style.display = 'none';
     panel.appendChild(fileInput);
     fileInput.addEventListener('change', onUpload);
+    panelEvents?.abort();
+    panelEvents = new AbortController();
     document.addEventListener('pointerdown', (e) => {
       if (!panel || panel.hidden) return;
       // 只认真实指针事件：应用/其它插件会派发合成的 pointerdown（例如 codex-plus-modal-body），
       // 之前这类合成事件被当成「点了外面」，面板开 1.5 秒就自己关掉。
       if (!e.isTrusted) return;
       const t = e.target;
+      if (!pop.hidden && !pop.contains(t) && !filter.contains(t)) toggleFilter(false);
       if (!t || panel.contains(t) || (nativeEntry && nativeEntry.contains(t))) return;
-      if (t.closest && (t.closest('#cwpe-tip') || t.closest('#cwpe-fpop'))) return;
+      if (t.closest && t.closest('#cwpe-tip, #cwpe-fpop, #cwpe-update')) return;
       closePanel();
-    }, true);
+    }, {capture:true, signal:panelEvents.signal});
     const scroller = wallPane();
-    if (scroller) scroller.addEventListener('scroll', syncToTop);
+    if (scroller) scroller.addEventListener('scroll', () => {
+      syncToTop();
+      if (!pop.hidden) toggleFilter(false);
+    });
     syncLibTabs();
   }
 
-  /** 切页签：一次只显示一页，杜绝「同一项在两处各出现一遍」。 */
+  let panelEvents;
   function showPane(name) {
     if (!panel) return;
     if (name && !panel.querySelector('[data-pane="' + name + '"]')) name = 'look';
     state.pane = name;
-    for (const b of panel.querySelectorAll('[data-tab]')) b.dataset.on = b.getAttribute('data-tab') === name ? '1' : '0';
+    toggleFilter(false);
+    for (const b of panel.querySelectorAll('[data-tab]')) {
+      b.dataset.on = b.dataset.tab === name ? '1' : '0';
+      b.setAttribute('aria-pressed', String(b.dataset.tab === name));
+    }
     for (const p of panel.querySelectorAll('[data-pane]')) p.hidden = p.getAttribute('data-pane') !== name;
     syncPane(name);
+    if (toTop) toTop.dataset.on = name === 'wall' && wallPane().scrollTop > 320 ? '1' : '0';
   }
   function syncPane(name) {
     if (name === 'wall') { syncWallBox(); refreshGrid(); updateHero(); }
@@ -2164,23 +2261,53 @@ ${composerCss}
   function syncAllPanes() { syncWallBox(); syncBox('look'); syncBox('glass'); syncBox('radius'); syncBadges(); syncModeSeg(); syncSegs(); }
   function togglePanel() {
     if (!panel) return;
-    panel.hidden = !panel.hidden; state.panelOpen = !panel.hidden;
-    if (state.panelOpen) { showPane(state.pane || 'wall'); syncAllPanes(); }
+    if (!panel.hidden) { closePanel(); return; }
+    panel.hidden = false; state.panelOpen = true;
+    showPane(state.pane || 'wall');
+    panel.querySelector('[data-tab][data-on="1"]').focus({preventScroll:true});
     syncEntryState();
   }
 
   // 入口按钮：常驻 #root 的 fixed 叠加层（React 会清 nav/body 里的外来节点）。
-  // 落点优先顶栏右侧胶囊左边，取不到才回侧栏头像上方；锚点未就绪前保持隐藏，
-  // 避免「刚打开先在左下角闪一下再跳到位」。
+  // 顶栏挂载前保持隐藏；缺少胶囊的页面保留右侧入口。
   let nativeEntry = null;
-  let entryHidden = false;      // 锚点没就绪时先藏着，避免先在兜底角落闪一下再跳走
+  let entryHidden = false;
+  let entryAnchor = null;
   const entryBornAt = Date.now();
   const ENTRY_FALLBACK_MS = 6000;
-  let lastSideW = -1;
   let sideObs = null, sideObsEl = null;
+  let sideFrame = 0;
+  function trackSlide() {
+    sideFrame = 0;
+    followSide();
+    if (sideObsEl?.isConnected && sideObsEl.getAnimations().some(a => a.playState === 'running' &&
+      ['transform', 'translate'].includes(a.transitionProperty))) {
+      sideFrame = requestAnimationFrame(trackSlide);
+    }
+  }
+  function startSlide(e) {
+    if (e.target === sideObsEl && !sideFrame && ['transform', 'translate'].includes(e.propertyName)) {
+      sideFrame = requestAnimationFrame(trackSlide);
+    }
+  }
+  function observeSide() {
+    const el = sidebarShell();
+    if (el === sideObsEl) return;
+    sideObsEl?.removeEventListener('transitionrun', startSlide);
+    sideObsEl = el;
+    sideObs ??= new ResizeObserver(followSide);
+    sideObs.disconnect();
+    if (el) {
+      sideObs.observe(el, { box: 'border-box' });
+      el.addEventListener('transitionrun', startSlide);
+    }
+    syncChrome();
+  }
   function syncEntryState() {
     if (!nativeEntry || !nativeEntry.isConnected) return;
     nativeEntry.dataset.selected = state.panelOpen ? '1' : '0';
+    nativeEntry.setAttribute('aria-expanded', String(state.panelOpen));
+    nativeEntry.setAttribute('aria-controls', 'cwpe-panel');
   }
   // 悬停提示。原生按钮由 Radix Tooltip 在 280ms 后从底部居中弹出，尺寸 30px 高、2px 间距。
   // 这里用同样式的自绘气泡，只在指针停留/键盘聚焦时出现。
@@ -2234,101 +2361,83 @@ ${composerCss}
   // 调试钩子：确认当前代数与面板状态（线上排查用，无副作用）
   window.__CWPE_DEBUG_PANEL__ = () => ({ gen: GEN, active: window.__CWPE_GEN__, hidden: panel ? panel.hidden : null, native: state.native, booted: !!window.__CWPE_BOOTED__ });
   window.__CWPE_TOGGLE__ = () => { togglePanel(); return panel && !panel.hidden; };
-  /** 侧栏最底部那颗按钮（个人资料菜单）的位置：入口钉在它上面 8px。 */
-  /**
-   * 侧栏那一列：nav 里按钮最多、竖向 flex 的那个子节点的父级。
-   * 入口作为 nav 的最后一个工具位插进去 —— 排在图标列之后、头像之前：
-   * 图标增减、侧栏收放都跟着走，也不会盖住任何一颗。
-   */
-  /** 侧栏底部那颗「个人资料/账户」按钮：入口槽位插在它所在工具条的上方。 */
-  function profileAnchor() {
-    for (const el of document.querySelectorAll('button[aria-label], [role="button"][aria-label], button[data-testid]')) {
-      const lbl = (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('data-testid') || '');
-      if (!/个人资料|个人账户|profile|account/i.test(lbl)) continue;
-      const r = el.getBoundingClientRect();
-      if (r.width < 20 || r.height < 20) continue;
-      if (r.top < innerHeight * 0.4) continue;   // 只要侧栏底部那颗
-      return el;
-    }
-    return null;
-  }
   /** 入口的落脚容器：#root 最稳 —— Codex 的清理逻辑会扫 body 的外来节点，但不碰 #root。 */
   function entryHome() {
     const root = document.getElementById('root');
     if (root && root.isConnected) return root;
     return document.body || document.documentElement;
   }
-  /** 侧栏容器：展开时是 aside，收起时是 nav 本身。 */
+  /** 收起时没有常驻侧栏；正文导航和悬停预览都不是壁纸层的裁剪依据。 */
   function sidebarShell() {
-    return document.querySelector('aside.app-shell-left-panel') || document.querySelector('nav');
+    return document.querySelector('aside.app-shell-left-panel');
   }
   /** 顶栏右侧那颗胶囊（装着「显示标签页 / 摘要」的容器）。只认它，别扫整行按钮 ——
    *  消息悬停时浮出来的「复制消息」之类也在这条带里，扫到它入口就会飘到正文上。 */
   function headerAnchor() {
-    const cands = document.querySelectorAll('[class*="capsule"]');
+    const header = $('[data-app-shell-titlebar="true"]') || $('header.shell-header-controls');
+    if (!header) return null;
+    const cands = header.querySelectorAll('[class*="capsule"]');
+    const boxes = [];
     for (const el of cands) {
       if (el.classList.contains('cwpe-entry') || el.querySelector('.cwpe-entry')) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 20 || r.height < 18) continue;
       if (r.top < 0 || r.top > 130) continue;
-      if (r.right < innerWidth - 260) continue;
-      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      if (r.right < innerWidth - 260 || r.right > innerWidth + 1) continue;
+      if (header && !el.querySelector('button,[role="button"]') && !el.matches('button,[role="button"]')) continue;
+      boxes.push(r);
     }
-    return null;
+    // 仅合并紧挨右端的同排胶囊，不把另一行的状态栏算进来。
+    boxes.sort((a, b) => b.right - a.right);
+    let anchor = boxes[0];
+    for (const r of boxes.slice(1)) {
+      if (r.right >= anchor.left - 12 && r.left < anchor.left &&
+          Math.abs(r.top + r.bottom - anchor.top - anchor.bottom) < 10) anchor = r;
+    }
+    return anchor;
   }
   /** 顶栏那条带上、胶囊左边真正压住落点的小元素（状态胶囊、计时），入口往左让开。
    *  整条工具栏这种超宽容器不算 —— 它会把落点一路推到屏幕外。 */
   function headerClearLeft(top, size, limit) {
     let left = limit;
-    for (const el of document.querySelectorAll('header *, [class*="titlebar"] *')) {
-      if (el.classList.contains('cwpe-entry')) continue;
+    const header = $('[data-app-shell-titlebar="true"]') || $('header.shell-header-controls');
+    if (!header) return left;
+    const obstacles = [];
+    for (const el of header.querySelectorAll('button, [role="button"], a[href], input, [role="status"]')) {
+      if (el.closest('.cwpe-entry')) continue;
       const q = el.getBoundingClientRect();
-      if (q.width < 24 || q.width > 420 || q.height < 16 || q.height > 60) continue;
-      if (q.top > top + size || q.bottom < top) continue;
-      if (q.right < left - 4 || q.left > left + size) continue;
+      if (q.width < 16 || q.height < 16 || q.height > 60) continue;
+      if (q.top >= top + size || q.bottom <= top) continue;
+      obstacles.push(q);
+    }
+    for (const q of obstacles.sort((a,b) => b.right - a.right)) {
+      if (q.right <= left - 4 || q.left >= left + size) continue;
       left = Math.max(8, Math.round(q.left - 6 - size));
     }
     return left;
   }
 
-  /** 入口落点：优先钉在顶栏右侧工具组左边（各版本都在、且不压内容），找不到才回退到侧栏头像上方。 */
+  /** 入口落点始终相对右边缘。 */
   function entryPos() {
     const size = 36;
     const head = headerAnchor();
     if (head) {
       const ht = Math.round((head.top + head.bottom) / 2 - size / 2);
       const hl = Math.max(8, headerClearLeft(ht, size, Math.round(head.left - 8 - size)));
-      return { left: hl, top: Math.max(4, Math.min(ht, innerHeight - size - 4)) };
+      entryAnchor = { right: innerWidth - hl, top: Math.max(4, Math.min(ht, innerHeight - size - 4)) };
     }
-    const prof = profileAnchor();
-    if (!prof) return null;
-    const r = prof.getBoundingClientRect();
-    if (!r.width) return null;
-    let left = Math.round(r.left + Math.min(r.width, 52) / 2 - size / 2);
-    let top = Math.round(r.top - 8 - size);
-    const shell = prof.closest('nav') || sidebarShell();
-    if (shell) {
-      for (const el of shell.querySelectorAll('button, [role="button"]')) {
-        if (el === prof || el.classList.contains('cwpe-entry')) continue;
-        const q = el.getBoundingClientRect();
-        if (q.width < 20 || q.height < 20) continue;
-        if (left + size <= q.left || left >= q.right) continue;
-        if (top + size <= q.top || top >= q.bottom) continue;
-        top = Math.round(q.top - 4 - size);
-      }
-    }
-    return { left: Math.max(4, Math.min(left, innerWidth - size - 4)), top: Math.max(40, Math.min(top, innerHeight - size - 4)) };
+    // 路由切换时工具组短暂卸载，保留右侧间距，不跳去侧栏。
+    if (entryAnchor) return { left: Math.max(4, innerWidth - entryAnchor.right), top: entryAnchor.top };
+    if (Date.now() - entryBornAt < ENTRY_FALLBACK_MS) return null;
+    const top = Math.max(40, Math.round(($('[data-app-shell-titlebar="true"]')?.getBoundingClientRect().bottom || 82) - 41));
+    return {left: headerClearLeft(top, size, Math.max(4, innerWidth - size - 12)), top};
   }
-  /** 写坐标：锚点没就绪就先藏起来（别先钉在兜底角落再跳走），就绪后落笔并纠正基准偏移。
-   *  6 秒还找不到锚点（异常布局）才退回左下角，保证按钮不会永久缺席。 */
   function placeEntry(b) {
-    let p = entryPos();
+    const p = entryPos();
     if (!p) {
-      if (Date.now() - entryBornAt < ENTRY_FALLBACK_MS) {
-        if (!entryHidden) { entryHidden = true; b.style.setProperty('visibility', 'hidden', 'important'); }
-        return;
-      }
-      p = { left: 8, top: Math.round(innerHeight - 44 - 36 - 8) };
+      entryHidden = true;
+      b.style.setProperty('visibility', 'hidden', 'important');
+      return;
     }
     if (entryHidden) { entryHidden = false; b.style.removeProperty('visibility'); }
     if (b.dataset.px === String(p.left) && b.dataset.py === String(p.top)) {
@@ -2353,21 +2462,8 @@ ${composerCss}
   }
   function ensureNativeEntry() {
     if (state.native || !document.body) return;
-    // 侧栏收放时跟着重算玻璃板宽度（动画中连续触发，不靠轮询）
-    const asideEl = $('aside.app-shell-left-panel');
-    if (asideEl && sideObsEl !== asideEl) {
-      if (!sideObs) sideObs = new ResizeObserver(function () {
-      chromeMoving = true;
-      clearTimeout(chromeSettle);
-      chromeSettle = setTimeout(function () { chromeMoving = false; chromeMemo = ''; syncChrome(true); glassSyncLater(320); }, 240);
-      syncChrome();
-    });
-      sideObs.disconnect(); sideObs.observe(asideEl); sideObsEl = asideEl;
-      try { syncChrome(); } catch { /* ignore */ }
-    }
-    // 侧栏宽度变了（收/放）：玻璃板跟着缩，面板也让位
-    const sw = sideW();
-    if (sw !== lastSideW) { lastSideW = sw; try { syncChrome(); } catch { /* ignore */ } }
+    observeSide();
+    if (chromeMoving && nativeEntry?.isConnected) return;
     let b = document.querySelector('.cwpe-entry');
     // 采纳现有节点，不按自己的 KEY 判「谁的不该留」：同一份源码可能活在另一个执行世界里，
     // 它也会盯着这颗按钮 —— 两边轮流删自己那份就成了 450ms 一闪。谁先建的谁留着，
@@ -2394,9 +2490,53 @@ ${composerCss}
     nativeEntry = b;
     syncEntryState();
   }
+  let checking, updateLabelTimer, startupCheck;
+  async function checkForUpdates(manual = false) {
+    const btn = panel?.querySelector('.cwpe-check');
+    if (!btn || !alive()) return;
+    if (manual) {
+      clearTimeout(startupCheck);
+      clearTimeout(updateLabelTimer);
+      btn.disabled = true;
+      btn.textContent = '正在检查…';
+    }
+    try {
+      checking ??= fetch(API('/cwpe/update'), { cache: 'no-store', signal: AbortSignal.timeout(15000) })
+        .then(res => {
+          if (!res.ok) throw new Error('update');
+          return res.json();
+        }).finally(() => { checking = null; });
+      const info = await checking;
+      if (!alive() || !btn.isConnected) return;
+      if (typeof info.available !== 'boolean') throw new Error('update');
+      btn.title = `当前 v${info.current} · GitHub v${info.latest}`;
+      if (manual) btn.textContent = info.available ? '有新版本' : `无需更新 v${info.current}`;
+      document.getElementById('cwpe-update')?.remove();
+      if (!info.available) return;
+      const notice = mk('aside');
+      notice.id = 'cwpe-update';
+      notice.setAttribute('role', 'status');
+      const later = mk('button', '', '稍后');
+      const link = mk('a', '', '下载安装包');
+      link.href = info.download;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      later.onclick = () => notice.remove();
+      put(notice, mk('strong', '', `壁纸引擎 v${info.latest} 可用`),
+        put(mk('div'), later, link));
+      document.body.appendChild(notice);
+    } catch {
+      if (manual) btn.textContent = '检查失败，重试';
+    } finally {
+      if (manual) {
+        btn.disabled = false;
+        updateLabelTimer = setTimeout(() => { btn.textContent = '检查更新'; }, 5000);
+      }
+    }
+  }
   function onPanelClick(e) {
     const tab = e.target.closest('[data-tab]');
-    if (tab) { showPane(tab.getAttribute('data-tab')); return; }
+    if (tab) { tab.focus({preventScroll:true}); showPane(tab.getAttribute('data-tab')); return; }
     const lib = e.target.closest('[data-lib]');
     if (lib) { setLibFilter(lib.dataset.lib); return; }
     const fk = e.target.closest('[data-fk]');
@@ -2406,7 +2546,20 @@ ${composerCss}
     const btn = e.target.closest('[data-act]');
     if (!btn) return;
     const act = btn.getAttribute('data-act');
-    if (act === 'close') closePanel();
+    if (act === 'close') { closePanel(); nativeEntry?.focus(); }
+    else if (act === 'update') checkForUpdates(true);
+    else if (act === 'pick') selectWallpaper(btn.closest('[data-wid]').dataset.wid);
+    else if (act === 'restore-hidden') {
+      writeHidden([]);
+      refreshGrid(); syncLibTabs();
+      if (!state.current && visibleWallpapers().length) step(1);
+    }
+    else if (act === 'clear-filters') {
+      state.filterType = state.filterRating = state.query = '';
+      panel.querySelector('#cwpe-q').value = '';
+      saveCfg({cwpeFilterType:'', cwpeFilterRating:'', cwpeFilterQuery:''});
+      refreshGrid(); syncLibTabs();
+    }
     else if (act === 'refresh') refreshAll();
     else if (act === 'connlib') connectLibrary();
     else if (act === 'prev') step(-1);
@@ -2439,7 +2592,9 @@ ${composerCss}
     const el = wallPane();
     toTop.dataset.on = el && el.scrollTop > 320 ? '1' : '0';
   }
+  let cancelScrollToTop;
   function scrollPanelToTop() {
+    cancelScrollToTop?.();
     const el = wallPane();
     if (!el) return;
     const start = el.scrollTop;
@@ -2449,9 +2604,11 @@ ${composerCss}
     let raf = 0;
     const stop = () => {
       cancelAnimationFrame(raf);
+      cancelScrollToTop = null;
       el.removeEventListener('wheel', stop);
       el.removeEventListener('touchstart', stop);
     };
+    cancelScrollToTop = stop;
     el.addEventListener('wheel', stop, { passive: true });
     el.addEventListener('touchstart', stop, { passive: true });
     const stepFn = (now) => {
@@ -2518,11 +2675,16 @@ ${composerCss}
       const again = g1.querySelector('[data-wid="' + CSS.escape(anchor.id) + '"]');
       if (again) want = sc.scrollTop + (again.getBoundingClientRect().top - anchor.top);
     }
+    restorePaneOffset(sc, want);
+  }
+  function restorePaneOffset(sc, want) {
     const sp = paneSpacer(sc);
     if (sp) {
-      sp.style.height = '0px';
-      const max = sc.scrollHeight - sc.clientHeight;
-      sp.style.height = Math.max(0, Math.round(want - max)) + 'px';
+      // 短列表的 scrollHeight 至少等于视口高度。临时撑开一屏，量出内容实际高度（含底部留白）。
+      const viewport = sc.clientHeight;
+      sp.style.height = viewport + 'px';
+      const content = sc.scrollHeight - viewport;
+      sp.style.height = want > 0 ? Math.max(0, Math.ceil(viewport + want - content)) + 'px' : '0px';
     }
     sc.scrollTop = Math.max(0, want);
   }
@@ -2540,9 +2702,7 @@ ${composerCss}
     let a = [], b = [];
     try { a = JSON.parse(localStorage.getItem(HIDDEN_KEY) || '[]'); } catch { /* ignore */ }
     try { b = JSON.parse(localStorage.getItem(CFG_KEY) || '{}').cwpeHidden || []; } catch { /* ignore */ }
-    const out = [];
-    for (const x of [].concat(Array.isArray(a) ? a : [], Array.isArray(b) ? b : [])) { const id = String(x); if (id && !out.includes(id)) out.push(id); }
-    return out;
+    return [...new Set([...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])].map(String).filter(Boolean))];
   };
   function writeHidden(list) {
     saveCfg({ cwpeHidden: list });
@@ -2553,15 +2713,25 @@ ${composerCss}
     if (!id) return;
     writeHidden(hiddenList().concat(String(id)));
     if (state.current && state.current.id === id) {
-      const rest = ((state.inventory && state.inventory.wallpapers) || []).filter((w) => w.id !== id && !hiddenList().includes(w.id));
+      const rest = visibleWallpapers();
       if (rest.length) selectWallpaper(rest[0].id);
+      else { state.current = null; render(); updateHero(); }
     }
     keepScroll(() => refreshGrid()); syncLibTabs();
   }
   function setLibFilter(kind) {
-    state.libFilter = ['fav', 'up'].includes(kind) ? kind : 'all';
-    saveCfg({ cwpeLibTab: state.libFilter });
-    keepScroll(() => refreshGrid()); syncLibTabs(); syncToTop(); toggleFilter(false);
+    toggleFilter(false);
+    const next = ['fav', 'up'].includes(kind) ? kind : 'all';
+    if (next === state.libFilter) return;
+    cancelScrollToTop?.();
+    state.libFilter = next;
+    saveCfg({ cwpeLibTab: next });
+    // 切换分类保持按钮位置，不跟随某张壁纸在新列表里的位置。
+    const pane = wallPane();
+    const offset = pane.scrollTop;
+    refreshGrid();
+    restorePaneOffset(pane, offset);
+    syncLibTabs(); syncToTop();
   }
   /* ── 筛选浮层 ─────────────────────────────────────────────── */
   const FILTER_TYPES = [['', '全部'], ['scene', '场景'], ['video', '视频'], ['image', '图片'], ['web', '网页']];
@@ -2573,13 +2743,13 @@ ${composerCss}
     f.hidden = !open;
     const b = panel.querySelector('#cwpe-filterbtn');
     if (b) { b.dataset.open = open ? '1' : '0'; b.setAttribute('aria-expanded', open ? 'true' : 'false'); }
-    if (open) { renderFilter(); placeFilter(); }
+    if (open) { renderFilter(); placeFilter(); f.querySelector('.opt')?.focus({preventScroll:true}); }
   }
   function renderFilter() {
     const f = document.getElementById('cwpe-fpop');
     if (!f) return;
     const sec = (label, key, opts, cur) => '<div class="grp">' + label + '</div>'
-      + opts.map(([v, n]) => '<button type="button" class="opt" data-fk="' + key + '" data-fv="' + v + '" data-on="' + (v === cur ? '1' : '0') + '">' + n + '</button>').join('');
+      + opts.map(([v, n]) => '<button type="button" class="opt" data-fk="' + key + '" data-fv="' + v + '" aria-pressed="' + (v === cur) + '" data-on="' + (v === cur ? '1' : '0') + '">' + n + '</button>').join('');
     f.innerHTML = sec('类型', 'type', FILTER_TYPES, state.filterType || '') + '<div class="sep"></div>'
       + sec('分级', 'rating', FILTER_RATINGS, state.filterRating || '');
   }
@@ -2598,12 +2768,19 @@ ${composerCss}
   function pickFilter(key, val) {
     if (key === 'type') { state.filterType = val; saveCfg({ cwpeFilterType: val }); }
     else { state.filterRating = val; saveCfg({ cwpeFilterRating: val }); }
-    renderFilter(); refreshGrid(); syncLibTabs(); toggleFilter(false);
+    refreshGrid(); syncLibTabs(); toggleFilter(false);
+    panel.querySelector('#cwpe-filterbtn').focus({preventScroll:true});
   }
-  function filteredList() {
-    let list = ((state.inventory && state.inventory.wallpapers) || []).filter((w) => !hiddenList().includes(w.id));
-    if (state.libFilter === 'fav') list = list.filter((w) => favList().includes(w.id));
-    else if (state.libFilter === 'up') list = list.filter((w) => uploadedList().includes(w.id));
+  function visibleWallpapers(hidden = new Set(hiddenList())) {
+    return (state.inventory?.wallpapers || []).filter(w => !hidden.has(String(w.id)));
+  }
+  function filteredList(favorites) {
+    let list = visibleWallpapers();
+    if (state.libFilter === 'fav') list = list.filter(w => favorites.has(w.id));
+    else if (state.libFilter === 'up') {
+      const uploads = new Set(uploadedList());
+      list = list.filter(w => uploads.has(w.id));
+    }
     const t = state.filterType, r = state.filterRating, q = String(state.query || '').toLowerCase();
     if (t) list = list.filter((w) => w.type === t);
     if (r) list = list.filter((w) => String(w.contentrating || 'Everyone') === r);
@@ -2612,12 +2789,21 @@ ${composerCss}
   }
   function syncLibTabs() {
     if (!panel) return;
-    const all = ((state.inventory && state.inventory.wallpapers) || []).filter((w) => !hiddenList().includes(w.id));
+    const hidden = new Set(hiddenList());
+    const all = visibleWallpapers(hidden);
+    const favorites = new Set(favList()), uploads = new Set(uploadedList());
+    const filter = panel.querySelector('#cwpe-filterbtn');
+    filter.firstChild.textContent = [FILTER_TYPES.find(([v]) => v && v === state.filterType)?.[1],
+      FILTER_RATINGS.find(([v]) => v && v === state.filterRating)?.[1]].filter(Boolean).join(' · ') || '筛选';
+    const restore = panel.querySelector('[data-act="restore-hidden"]');
+    restore.hidden = !hidden.size;
+    restore.textContent = '恢复隐藏的壁纸 (' + hidden.size + ')';
     const setn = (sel, n) => { const el = panel.querySelector(sel); if (el) el.textContent = String(n); };
     setn('#cwpe-alln', all.length);
-    setn('#cwpe-favn', all.filter((w) => favList().includes(w.id)).length);
-    setn('#cwpe-upn', all.filter((w) => uploadedList().includes(w.id)).length);
+    setn('#cwpe-favn', all.filter(w => favorites.has(w.id)).length);
+    setn('#cwpe-upn', all.filter(w => uploads.has(w.id)).length);
     panel.querySelectorAll('.cwpe-libt').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.lib === state.libFilter));
       if (b.dataset.lib === state.libFilter) b.dataset.on = '1'; else delete b.dataset.on;
     });
   }
@@ -2625,7 +2811,7 @@ ${composerCss}
     const el = panel && panel.querySelector('#cwpe-hero');
     if (!el) return;
     const w = state.current;
-    if (!w) { el.dataset.empty = '1'; el.innerHTML = '<span>还没选壁纸</span>'; return; }
+    if (!w) { el.dataset.empty = '1'; el.title = ''; el.innerHTML = '<span>还没选壁纸</span>'; return; }
     delete el.dataset.empty;
     const img = w.preview ? BASE + w.preview : '';
     const full = (w.title || w.id) + ' · ' + typeBadge(w.type) + (w.contentrating ? ' · ' + w.contentrating : '');
@@ -2638,12 +2824,16 @@ ${composerCss}
   function refreshGrid() {
     if (!grid) return;
     if (dot) dot.className = 'cwpe-dot' + (state.inventory ? ' ok' : '');
-    const list = filteredList();
-    if (!list.length && state.libFilter !== 'up') {
+    const favorites = new Set(favList());
+    const list = filteredList(favorites);
+    const filtering = state.filterType || state.filterRating || state.query;
+    if (!list.length && (state.libFilter !== 'up' || filtering)) {
       const empty = !state.inventory ? '还没连上壁纸服务'
+        : filtering ? '没有符合条件的壁纸'
         : state.libFilter === 'fav' ? '还没有收藏的壁纸，点缩略图右上角的星标试试'
-        : (state.filterType || state.filterRating || state.query) ? '没有符合筛选条件的壁纸' : '没有可用壁纸';
-      grid.innerHTML = '<div class="cwpe-empty">' + empty + '</div>';
+        : '没有可用壁纸';
+      grid.innerHTML = '<div class="cwpe-empty">' + empty + (filtering && state.inventory ?
+        '<br><button class="cwpe-tbtn" data-act="clear-filters">清除搜索与筛选</button>' : '') + '</div>';
       return;
     }
     const frag = document.createDocumentFragment();
@@ -2671,14 +2861,15 @@ ${composerCss}
       it.innerHTML = '<div class="meta" style="position:absolute;left:0;right:0;bottom:0;padding:12px 7px 5px;font-size:11px;line-height:1.3;background:linear-gradient(to bottom,rgba(10,10,12,0),rgba(10,10,12,.86));">'
         + '<div class="nm" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all;color:#f0f0f2;">'
         + esc(w.title || w.id) + '</div></div>';
-      const on = favList().includes(w.id);
+      const pick = mk('button', 'cwpe-pick');
+      pick.dataset.act = 'pick';
+      pick.setAttribute('aria-label', '使用壁纸：' + (w.title || w.id));
+      pick.setAttribute('aria-pressed', String(w.id === curId));
+      it.appendChild(pick);
+      const on = favorites.has(w.id);
       it.insertAdjacentHTML('beforeend', '<button class="cwpe-star' + (on ? ' on' : '') + '"'
         + ' title="' + (on ? '取消收藏' : '收藏') + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + ICON.star + '</button>'
-        + '<button class="cwpe-del" data-del="' + esc(w.id) + '" title="删除壁纸" aria-label="删除壁纸">' + ICON.del + '</button>');
-      it.addEventListener('click', (ev) => {
-        if (ev.target.closest('button')) return;   // 星标/删除自己处理，不切壁纸
-        selectWallpaper(w.id);
-      });
+        + '<button class="cwpe-del" data-del="' + esc(w.id) + '" title="从壁纸库隐藏" aria-label="从壁纸库隐藏">' + ICON.del + '</button>');
       const star = it.querySelector('.cwpe-star');
       if (star) star.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); toggleFav(w.id); });
       frag.appendChild(it);
@@ -2691,14 +2882,20 @@ ${composerCss}
     const list = (state.inventory && state.inventory.wallpapers) || [];
     const w = list.find((x) => x.id === id);
     if (!w) return;
-    state.current = w; state.playing = true; render(); syncPlayBtn(); refreshGrid(); updateHero(); syncLibTabs(); syncTitle(); loadProps(true); persist({ id });
+    state.current = w; state.playing = true; render(); syncPlayBtn();
+    for (const it of grid.querySelectorAll('.cur, [data-wid="' + CSS.escape(String(id)) + '"]')) {
+      const selected = it.dataset.wid === String(id);
+      it.classList.toggle('cur', selected);
+      it.querySelector('.cwpe-pick')?.setAttribute('aria-pressed', String(selected));
+    }
+    updateHero(); syncFpsRow(); syncTitle(); loadProps(true); persist({ id });
   }
   function syncTitle() {
     const nm = panel && panel.querySelector('#cwpe-name');
     if (nm) nm.textContent = '壁纸引擎';
   }
   function step(delta) {
-    const list = (state.inventory && state.inventory.wallpapers) || [];
+    const list = visibleWallpapers();
     if (!list.length) return;
     let idx = list.findIndex((w) => w.id === (state.current && state.current.id));
     if (idx < 0) idx = delta > 0 ? -1 : 0;
@@ -2745,14 +2942,10 @@ ${composerCss}
         state.settings = (s && s.settings) || {};
       } catch { state.settings = {}; }
       if (warn) warn.hidden = true;
-      if (!state.current) {
-        const list = inv.wallpapers || [];
-        const wanted = state.settings.id;
-        const found = wanted ? list.find((x) => x.id === wanted) : null;
-        if (found) state.current = found;
-        else if (list.length) state.current = list[0];
-      }
-      render(); syncPlayBtn(); refreshGrid(); updateHero(); syncLibTabs(); syncTitle();
+      const list = visibleWallpapers();
+      const wanted = state.current?.id ?? state.settings.id;
+      state.current = list.find(x => x.id === wanted) || list[0] || null;
+      render(); syncPlayBtn(); syncFpsRow(); refreshGrid(); updateHero(); syncLibTabs(); syncTitle();
     } catch (err) {
       if (warn) { warn.hidden = false; warn.textContent = '连接壁纸服务失败（127.0.0.1:' + PORT + '）：' + err.message; }
       if (typeof showCspChip === 'function') showCspChip();
@@ -2803,7 +2996,8 @@ ${composerCss}
     try { stopSlides(); } catch { /* ignore */ }
     state.current = null; state.slides.images = []; restoreInlineOverrides(); purgeInlineGlass();
     document.documentElement.classList.remove('cwpe-glass', 'cwpe-on');
-    for (const sel of ['#' + LAYER_ID, '#cwpe-chat', '#cwpe-style', '.cwpe-panel', '.cwpe-fab']) {
+    panelEvents?.abort();
+    for (const sel of ['#' + LAYER_ID, '#cwpe-chat', '#cwpe-style', '.cwpe-panel', '.cwpe-fab', '#cwpe-fpop', '#cwpe-update']) {
       document.querySelectorAll(sel).forEach((n) => n.remove());
     }
     fab = null; panel = null; grid = null; dot = null; state.panelOpen = false;
@@ -2887,7 +3081,7 @@ ${composerCss}
     if (layerEl) layerEl.remove();
     document.documentElement.classList.remove('cwpe-on');
     ensureStyle(); ensureChat(); refreshAll(); syncAllPanes();
-    try { syncChrome(true); } catch { /* ignore */ }
+    try { syncChrome(); } catch { /* ignore */ }
     return 'native';
   }
   /** 回到完整外观：壁纸 + 玻璃 + 圆角全开（幂等，重复调用不报错）。 */
@@ -2907,7 +3101,7 @@ ${composerCss}
     (async () => {
       try { await refreshAll(); } catch { /* ignore */ }
       try { if (!document.getElementById(LAYER_ID) && state.current) render(); } catch { /* ignore */ }
-      try { ensurePlates(); syncChrome(true); glassSyncLater(120); } catch { /* ignore */ }
+      try { ensurePlates(); glassSyncLater(120); } catch { /* ignore */ }
     })();
     try { startParallax(); } catch { /* ignore */ }
     return wasFull ? 'already-wallpaper' : 'wallpaper';
@@ -3092,6 +3286,7 @@ ${composerCss}
     state.fpsTarget = fpsTargetFrom(cfg().cwpeWallpaperFps); ensureStyle(); buildUi(); refreshAll(); startParallax(); ensureNativeEntry();
     document.addEventListener('visibilitychange', onVisibility);
     window.__CWPE_BOOTED__ = true; startDomGuard(); startPanelObserver(); hookRouteChanges(); setTimeout(maybeShowTutorial, 1200);
+    startupCheck = setTimeout(() => checkForUpdates(), 2000);
   }
 
   let guardStarted = false;
@@ -3107,14 +3302,12 @@ ${composerCss}
       ensureNativeEntry();
       if (state.current && !document.getElementById(LAYER_ID)) render();
     }, 3000);
-    setInterval(ensureNativeEntry, 900);
-    setInterval(() => { if (alive()) ownerStamp(); }, 900);
+    every(() => { ensureNativeEntry(); ownerStamp(); }, 900);
   }
 
   if (document.readyState === 'complete') {
     boot();
   } else {
     window.addEventListener('load', () => boot(), { once: true });
-    setTimeout(boot, 800);
   }
 })();
