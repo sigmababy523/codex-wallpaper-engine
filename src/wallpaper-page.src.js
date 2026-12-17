@@ -150,7 +150,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="ComposerLayoutBody"]{b
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="ComposerLayoutBody"]::after{content: "" !important;position: absolute !important;inset: 0 !important;border-radius: inherit !important;pointer-events: none !important;z-index: -1 !important;background: radial-gradient(130% 74% at 50% -28%, rgba(255, 255, 255, .22), rgba(255, 255, 255, 0) 62%), linear-gradient(180deg, rgba(255, 255, 255, .07), rgba(255, 255, 255, 0) 20%) !important;box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08) !important;}
 html.cwpe-switching.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="ComposerLayoutBody"]{box-shadow: inset 0 1px 0 rgba(255, 255, 255, .50), inset 0 -1px 0 rgba(255, 255, 255, .08), inset 1px 0 0 rgba(255, 255, 255, .14), inset -1px 0 0 rgba(255, 255, 255, .14) !important;}
 `;
-    return `#${LAYER_ID}{position:fixed !important;inset:0 !important;width:100vw !important;height:100vh !important;z-index:-1 !important;overflow:hidden !important;pointer-events:none !important;background:transparent !important}#${LAYER_ID}[hidden]{display:none !important}#${LAYER_ID}>video,#${LAYER_ID}>img,#${LAYER_ID}>iframe,#${LAYER_ID}>.cwpe-slide{position:absolute !important;inset:0 !important;width:100% !important;height:100% !important;border:0 !important;margin:0 !important;padding:0 !important}#${LAYER_ID}>.cwpe-slide{transition:opacity 900ms ease !important;opacity:0 !important}#${LAYER_ID}>.cwpe-slide.cwpe-on{opacity:1 !important}#${LAYER_ID}::after{content:"" !important;position:absolute !important;inset:0 !important;z-index:2 !important;pointer-events:none !important;background:rgba(0,0,0,var(--cwpe-wall-dim,0)) !important}html.cwpe-on,html.cwpe-on body{background:transparent !important}#${LAYER_ID}>#cwpe-plate{transform:none !important}#cwpe-plate{transition:opacity 160ms ease !important;position:absolute !important;left:0 !important;top:0 !important;width:100% !important;height:100% !important;z-index:3 !important;pointer-events:none !important;background:var(--cwpe-plate-bg,rgba(255,255,255,.14)) !important;backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important;-webkit-backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important;transition:opacity .18s linear !important}#cwpe-plate-band{position:absolute !important;left:0 !important;top:0 !important;width:100% !important;z-index:3 !important;pointer-events:none !important;background:var(--cwpe-plate-bg,rgba(255,255,255,.14)) !important;backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important;-webkit-backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important}#cwpe-plate-fillet{position:absolute !important;z-index:3 !important;pointer-events:none !important;background:var(--cwpe-plate-bg,rgba(255,255,255,.14)) !important;backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important;-webkit-backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important}html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass:is([data-app-shell-titlebar="true"],[class*="ApplicationMenuTopBar"],[class*="h-toolbar-sm"],[class*="ActionBar"]){background:transparent !important;background-image:none !important;backdrop-filter:none !important;-webkit-backdrop-filter:none !important;box-shadow:none !important;border-color:transparent !important}${c.cwpeGlassSidebar === false ? '':`html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass aside.app-shell-left-panel{background:transparent !important;backdrop-filter:none !important;-webkit-backdrop-filter:none !important;border-radius:0 0 var(--cwpe-side-r,18px) 0 !important}`}
+    return `#${LAYER_ID}{position:fixed !important;inset:0 !important;width:100vw !important;height:100vh !important;z-index:-1 !important;overflow:hidden !important;pointer-events:none !important;background:transparent !important}#${LAYER_ID}[hidden]{display:none !important}#${LAYER_ID}>video,#${LAYER_ID}>img,#${LAYER_ID}>canvas,#${LAYER_ID}>iframe,#${LAYER_ID}>.cwpe-slide{position:absolute !important;inset:0 !important;width:100% !important;height:100% !important;border:0 !important;margin:0 !important;padding:0 !important}#${LAYER_ID}>.cwpe-slide{transition:opacity 900ms ease !important;opacity:0 !important}#${LAYER_ID}>.cwpe-slide.cwpe-on{opacity:1 !important}#${LAYER_ID}::after{content:"" !important;position:absolute !important;inset:0 !important;z-index:2 !important;pointer-events:none !important;background:rgba(0,0,0,var(--cwpe-wall-dim,0)) !important}html.cwpe-on,html.cwpe-on body{background:transparent !important}#${LAYER_ID}>#cwpe-plate{transform:none !important}#cwpe-plate{transition:opacity 160ms ease !important;position:absolute !important;left:0 !important;top:0 !important;width:100% !important;height:100% !important;z-index:3 !important;pointer-events:none !important;background:var(--cwpe-plate-bg,rgba(255,255,255,.14)) !important;backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important;-webkit-backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important;transition:opacity .18s linear !important}#cwpe-plate-band{position:absolute !important;left:0 !important;top:0 !important;width:100% !important;z-index:3 !important;pointer-events:none !important;background:var(--cwpe-plate-bg,rgba(255,255,255,.14)) !important;backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important;-webkit-backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important}#cwpe-plate-fillet{position:absolute !important;z-index:3 !important;pointer-events:none !important;background:var(--cwpe-plate-bg,rgba(255,255,255,.14)) !important;backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important;-webkit-backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important}html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass:is([data-app-shell-titlebar="true"],[class*="ApplicationMenuTopBar"],[class*="h-toolbar-sm"],[class*="ActionBar"]){background:transparent !important;background-image:none !important;backdrop-filter:none !important;-webkit-backdrop-filter:none !important;box-shadow:none !important;border-color:transparent !important}${c.cwpeGlassSidebar === false ? '':`html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass aside.app-shell-left-panel{background:transparent !important;backdrop-filter:none !important;-webkit-backdrop-filter:none !important;border-radius:0 0 var(--cwpe-side-r,18px) 0 !important}`}
 html.cwpe-glass body{background: transparent !important;}
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is( [class*="ApplicationMenuTopBar"], [class*="ActionBar"] ){background: transparent !important;backdrop-filter: none !important;-webkit-backdrop-filter: none !important;}
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is([class*="MainContentTopFade"], [class*="MainContentBottomFade"], [class*="ContentTopFade"], [class*="ContentBottomFade"]){background: transparent !important;background-image: none !important;backdrop-filter: none !important;-webkit-backdrop-filter: none !important;}
@@ -1957,11 +1957,47 @@ ${composerCss}
     applyCropLayer();
   }
 
-  function stillEl(src) {
-    const img = document.createElement('img');
-    img.src = BASE + src; img.style.objectFit = fitCss();
-    img.addEventListener('load', () => { try { applyCropLayer(); } catch { /* ignore */ } }, { once: true });
-    return img;
+  /**
+   * 静态图壁纸画进 canvas，而不是直接挂 <img>：
+   * <img> 被提升为独立合成层、又在合成器里缩小重采样时，Chromium 的栅格接续处
+   * 会漏出 1px 亮线（有的壁纸能看到十字线）。canvas 的位图尺寸 = 盒子 CSS 尺寸 × dpr，
+   * 屏幕上 1:1 贴像素，之后只做平移（视差），不在合成器里缩放，接缝就不会出现。
+   */
+  function paintStill(canvas, fit) {
+    const img = canvas.__cwpeImg;
+    const iw = img && img.naturalWidth, ih = img && img.naturalHeight;
+    if (!iw || !ih) return;
+    const cw = canvas.clientWidth, ch = canvas.clientHeight;
+    if (cw < 1 || ch < 1) return;
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const W = Math.max(1, Math.round(cw * dpr)), H = Math.max(1, Math.round(ch * dpr));
+    if (canvas.width !== W) canvas.width = W;
+    if (canvas.height !== H) canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.imageSmoothingEnabled = true;
+    try { ctx.imageSmoothingQuality = 'high'; } catch { /* ignore */ }
+    const f = fit === 'fill' ? 'fill' : fit === 'contain' ? 'contain' : 'cover';
+    if (f === 'fill') { ctx.drawImage(img, 0, 0, iw, ih, 0, 0, W, H); return; }
+    const s = f === 'contain' ? Math.min(W / iw, H / ih) : Math.max(W / iw, H / ih);
+    const dw = iw * s, dh = ih * s;
+    ctx.drawImage(img, 0, 0, iw, ih, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  }
+
+  function stillEl(src, cls) {
+    const canvas = document.createElement('canvas');
+    if (cls) canvas.className = cls;
+    const img = new Image();
+    img.decoding = 'async';
+    img.addEventListener('load', () => {
+      if (!canvas.isConnected) return;
+      try { applyCropLayer(); } catch { /* ignore */ }
+    }, { once: true });
+    if (src) img.src = BASE + src;
+    canvas.__cwpeImg = img;
+    return canvas;
   }
 
   function render() {
@@ -2062,13 +2098,11 @@ ${composerCss}
 
   function renderSlides(el, w) {
     getJson(w.slides).then((d) => {
-      const list = (d.images || []).map((e) => BASE + e.url);
+      const list = (d.images || []).map((e) => e.url);
       if (!list.length) return;
       state.slides.images = list;
-      const a = document.createElement('img');
-      const b = document.createElement('img');
-      a.className = 'cwpe-slide cwpe-on'; b.className = 'cwpe-slide'; a.style.objectFit = b.style.objectFit = fitCss(); a.src = list[0];
-      if (list[1]) b.src = list[1];
+      const a = stillEl(list[0], 'cwpe-slide cwpe-on');
+      const b = stillEl(list[1] || '', 'cwpe-slide');
       el.append(a, b);
       const imgs = [a, b];
       state.slides.timer = every(() => {
@@ -2076,7 +2110,8 @@ ${composerCss}
         if (!s.images.length || !state.playing) return;
         s.index = (s.index + 1) % s.images.length;
         const show = s.index % 2, hide = (s.index + 1) % 2;
-        imgs[show].src = s.images[s.index]; imgs[hide].src = s.images[(s.index + 1) % s.images.length];
+        imgs[show].__cwpeImg.src = BASE + s.images[s.index];
+        imgs[hide].__cwpeImg.src = BASE + s.images[(s.index + 1) % s.images.length];
         imgs[show].classList.add('cwpe-on'); imgs[hide].classList.remove('cwpe-on');
       }, Math.max(5, Number(cfg().slidesSeconds) || 30) * 1000);
     }).catch(() => {});
@@ -3206,20 +3241,23 @@ ${composerCss}
     for (const node of el.children) {
       if (node.id === 'cwpe-plate') continue;
       const tag = node.tagName;
-      if (tag !== 'IMG' && tag !== 'VIDEO') continue;
+      if (tag !== 'IMG' && tag !== 'VIDEO' && tag !== 'CANVAS') continue;
+      const isCanvas = tag === 'CANVAS';
       if (!crop) {
         node.style.removeProperty('transform');
         node.style.removeProperty('transform-origin');
         mediaEl(node);
         node.style.setProperty('object-fit', fitCss(), 'important');
+        if (isCanvas) paintStill(node, fitCss());
         continue;
       }
-      const iw = tag === 'IMG' ? node.naturalWidth : node.videoWidth;
-      const ih = tag === 'IMG' ? node.naturalHeight : node.videoHeight;
+      const iw = isCanvas ? (node.__cwpeImg && node.__cwpeImg.naturalWidth) || 0 : tag === 'IMG' ? node.naturalWidth : node.videoWidth;
+      const ih = isCanvas ? (node.__cwpeImg && node.__cwpeImg.naturalHeight) || 0 : tag === 'IMG' ? node.naturalHeight : node.videoHeight;
       if (!iw || !ih) continue;
       const ew = vw + d * 2, eh = vh + d * 2;
       if (ew < 2 || eh < 2) continue;
       placeCroppedMedia(node, iw, ih, crop, ew, eh, -d, -d);
+      if (isCanvas) paintStill(node, 'cover');
     }
   }
   function closeCropEditor() {
