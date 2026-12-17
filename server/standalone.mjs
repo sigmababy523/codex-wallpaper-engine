@@ -29,24 +29,58 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkUpdate, startUpdate, updateStatus } from './updates.mjs';
 import { updatePageHtml } from './update-page.mjs';
+import { readRegistryEnv, resolveSharedDataDir, sameDir, mergeUploadDirs } from './data-paths.mjs';
 const PORT_ROOT = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(PORT_ROOT, '..', 'data');
 const CACHE_DIR = join(PORT_ROOT, '..', 'cache');
 // ⚠️ 必须**无条件**覆盖 DSH_WE_DATA_DIR：用户机器上它是**全局用户环境变量**
 // （实测 = E:\AI\DSH\.dsh-wallpaper-engine），子进程原样继承 —— 只写「没设才设」等于没隔离，
 // 官方 Codex 与 DSH 桌面读同一份 config.json，任何一边换壁纸另一边跟着变。
+// 但更新器从旧版继承来的可能是安装目录的 data：这里先从调用方/上次记录/注册表找回原库。
 const INHERITED_DATA_DIR = String(process.env.DSH_WE_DATA_DIR || '').trim();
+const savedConnect = readConnect();
+const entryUploadDir = String(process.env.DSH_WE_UPLOAD_DIR || '').trim();
+const existingDir = (p) => !!p && existsSync(p);
+const inheritedShared = process.env.CWPE_SHARED_DATA_DIR || INHERITED_DATA_DIR;
+const inheritedReady = existingDir(inheritedShared) && !sameDir(inheritedShared, DATA_DIR);
+const registryShared = inheritedReady ? '' : readRegistryEnv('DSH_WE_DATA_DIR');
+const homeData = join(homedir(), '.dsh-wallpaper-engine');
+const SHARED_DATA_DIR = resolveSharedDataDir({
+  inherited: existingDir(inheritedShared) ? inheritedShared : '',
+  saved: existingDir(savedConnect.sharedDataDir) ? savedConnect.sharedDataDir : '',
+  registry: existingDir(registryShared) ? registryShared : '',
+  home: existingDir(homeData) ? homeData : '',
+  installDataDir: DATA_DIR,
+});
 process.env.DSH_WE_DATA_DIR = DATA_DIR;
 if (!process.env.DSH_WE_CACHE_DIR) process.env.DSH_WE_CACHE_DIR = CACHE_DIR;
+if (SHARED_DATA_DIR) process.env.CWPE_SHARED_DATA_DIR = SHARED_DATA_DIR;
+else delete process.env.CWPE_SHARED_DATA_DIR;
+
+// 旧版更新器把安装目录的 DSH_WE_DATA_DIR 传了下去，启动后会把空的安装目录 uploads
+// 当成共享库。首次发现原库时，把那次误落进安装目录的上传补回原库；只补缺，不覆盖。
+if (SHARED_DATA_DIR && !savedConnect.sharedDataDir && !savedConnect.uploadDir && !entryUploadDir) {
+  try {
+    const merged = mergeUploadDirs(join(DATA_DIR, 'uploads'), join(SHARED_DATA_DIR, 'uploads'));
+    if (merged.copied || merged.meta) {
+      console.log(`[cwpe] recovered local uploads: copied=${merged.copied} skipped=${merged.skipped} meta=${merged.meta}`);
+    }
+  } catch (err) {
+    console.error('[cwpe] local upload recovery failed (continuing):', err && err.message);
+  }
+}
+if (SHARED_DATA_DIR && savedConnect.sharedDataDir !== SHARED_DATA_DIR) {
+  try { writeConnect({ sharedDataDir: SHARED_DATA_DIR }); } catch { /* ignore */ }
+}
+
 // 上传默认位置：用户在面板里选过的目录（data/connect.json 的 uploadDir）优先于 DSH 共享上传库；
 // 都没选过才退回与 DSH 共用（换壁纸要分开，但「库里有哪些壁纸」是同一批文件）。
 if (!process.env.DSH_WE_UPLOAD_DIR) {
-  let savedUploadDir = '';
-  try { savedUploadDir = readConnect().uploadDir; } catch { /* ignore */ }
+  const savedUploadDir = savedConnect.uploadDir;
   if (savedUploadDir) process.env.DSH_WE_UPLOAD_DIR = savedUploadDir;
 }
 if (!process.env.DSH_WE_UPLOAD_DIR) {
-  const sharedUploads = INHERITED_DATA_DIR ? join(INHERITED_DATA_DIR, 'uploads') : '';
+  const sharedUploads = SHARED_DATA_DIR ? join(SHARED_DATA_DIR, 'uploads') : '';
   if (sharedUploads && existsSync(sharedUploads)) process.env.DSH_WE_UPLOAD_DIR = sharedUploads;
 }
 try {
@@ -54,7 +88,7 @@ try {
   const target = join(DATA_DIR, 'config.json');
   if (!existsSync(target)) {
     // 一次性种子：优先继承当前共用的那份配置（保住用户此刻的壁纸），再退旧的 homedir 位置。
-    const seeds = [INHERITED_DATA_DIR && join(INHERITED_DATA_DIR, 'config.json'), join(homedir(), '.dsh-wallpaper-engine', 'config.json')].filter(Boolean);
+    const seeds = [SHARED_DATA_DIR && join(SHARED_DATA_DIR, 'config.json'), join(homedir(), '.dsh-wallpaper-engine', 'config.json')].filter(Boolean);
     const hit = seeds.find((p) => existsSync(p));
     if (hit) {
       copyFileSync(hit, target);
@@ -106,7 +140,7 @@ const mediaProbe = createMp4ProbeKit();
 
 /** 没有选过保存位置时的默认路径：与 DSH 共用的上传库（存在时），否则 data/uploads。 */
 function defaultUploadDir() {
-  const shared = INHERITED_DATA_DIR ? join(INHERITED_DATA_DIR, 'uploads') : '';
+  const shared = SHARED_DATA_DIR ? join(SHARED_DATA_DIR, 'uploads') : '';
   return shared && existsSync(shared) ? shared : join(DATA_DIR, 'uploads');
 }
 

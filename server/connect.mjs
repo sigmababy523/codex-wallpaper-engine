@@ -50,11 +50,12 @@ export function readConnect() {
     return {
       steamRoots: Array.isArray(j.steamRoots) ? j.steamRoots.filter((s) => typeof s === 'string' && s) : [],
       uploadDir: typeof j.uploadDir === 'string' ? j.uploadDir : '',
+      sharedDataDir: typeof j.sharedDataDir === 'string' ? j.sharedDataDir : '',
       tutorialDone: j.tutorialDone === true,
       updatedAt: j.updatedAt || null,
     };
   } catch {
-    return { steamRoots: [], uploadDir: '', tutorialDone: false, updatedAt: null };
+    return { steamRoots: [], uploadDir: '', sharedDataDir: '', tutorialDone: false, updatedAt: null };
   }
 }
 
@@ -63,6 +64,7 @@ export function writeConnect(patch) {
   const next = {
     steamRoots: Array.isArray(patch.steamRoots) ? patch.steamRoots : cur.steamRoots,
     uploadDir: patch.uploadDir !== undefined ? patch.uploadDir : cur.uploadDir,
+    sharedDataDir: patch.sharedDataDir !== undefined ? patch.sharedDataDir : cur.sharedDataDir,
     tutorialDone: patch.tutorialDone !== undefined ? !!patch.tutorialDone : cur.tutorialDone,
     updatedAt: new Date().toISOString(),
   };

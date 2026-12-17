@@ -10,6 +10,19 @@ const RESULT_FILE = new URL('../data/update-result.json', import.meta.url);
 const MAX_SETUP_BYTES = 512 * 1024 * 1024;
 const UPDATE_MS = 15 * 60 * 1000;
 
+/** 更新辅助进程只带回原共享库，不能把安装目录自己的数据路径继续传下去。 */
+export function updateHelperEnv(env = process.env) {
+  const next = { ...env };
+  const shared = String(env.CWPE_SHARED_DATA_DIR || '').trim();
+  if (shared) {
+    next.DSH_WE_DATA_DIR = shared;
+  } else {
+    delete next.DSH_WE_DATA_DIR;
+    delete next.CWPE_SHARED_DATA_DIR;
+  }
+  return next;
+}
+
 export function localVersion() {
   const file = existsSync(versionFile) ? versionFile : new URL('../package.json', import.meta.url);
   return JSON.parse(readFileSync(file, 'utf8')).version;
@@ -191,6 +204,7 @@ async function runDownload(info, exe, version, root) {
     job.message = '正在启动安装程序';
     const child = spawn(process.execPath, [helper, exe, root, version, String(process.pid)], {
       detached: true, stdio: 'ignore', windowsHide: true, cwd: dirname(helper),
+      env: updateHelperEnv(process.env),
     });
     child.on('error', () => { job.state = 'error'; job.message = '无法启动安装程序'; });
     child.unref();
