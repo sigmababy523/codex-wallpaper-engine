@@ -38,11 +38,16 @@ try {
     }));
     window.updateResult = { current: '1.0.26', latest: '1.0.27', available: true,
       download: 'https://github.com/sigmababy523/codex-wallpaper-engine/releases/download/v1.0.27/cwpe-1.0.27-setup.exe' };
-    window.fetch = async url => {
-      if (String(url).endsWith('/cwpe/update')) {
+    window.updateApply = { ok: true, state: 'downloading', version: '1.0.27', percent: 0 };
+    window.updateState = { state: 'downloading', version: '1.0.27', percent: 42, current: '1.0.26' };
+    window.fetch = async (url, opts) => {
+      const u = String(url);
+      if (u.endsWith('/cwpe/update')) {
         if (!window.updateResult) throw new Error('offline');
         return Response.json(window.updateResult);
       }
+      if (u.endsWith('/cwpe/update/apply')) return Response.json(window.updateApply);
+      if (u.endsWith('/cwpe/update/status')) return Response.json(window.updateState);
       return Response.json({ wallpapers, tutorialDone: true });
     };
   });
@@ -78,8 +83,8 @@ try {
   }, Array.from(edge));
   console.log('caption bottom rows', brightness);
   assert.ok(brightness.every(v => v < 90), 'white thumbnail leaked below caption');
-  await page.waitForSelector('#cwpe-update a', { timeout: 4000 });
-  assert.equal(await page.$eval('#cwpe-update a', a => a.href), await page.evaluate(() => window.updateResult.download));
+  await page.waitForSelector('#cwpe-update .cwpe-upgo', { timeout: 4000 });
+  assert.ok((await page.$eval('#cwpe-update', el => el.textContent)).includes('立即更新'));
   await page.click('#cwpe-update button');
   assert.equal(await page.$('#cwpe-update'), null);
   await page.evaluate(() => { window.updateResult = null; });
@@ -89,6 +94,16 @@ try {
   await page.click('.cwpe-check');
   await page.waitForFunction(() => document.querySelector('.cwpe-check').textContent.includes('无需更新'));
   assert.equal(await page.$('#cwpe-update'), null);
+  await page.evaluate(() => {
+    window.updateResult = { current: '1.0.26', latest: '1.0.27', available: true, download: 'x' };
+  });
+  await page.click('.cwpe-check');
+  await page.waitForSelector('#cwpe-update .cwpe-upgo', { timeout: 4000 });
+  await page.click('#cwpe-update .cwpe-upgo');
+  await page.waitForFunction(() => document.querySelector('#cwpe-update strong')?.textContent.includes('42%'));
+  await page.evaluate(() => { window.updateState = { state: 'restarting', version: '1.0.27', current: '1.0.26' }; });
+  await page.waitForFunction(() => document.querySelector('#cwpe-update strong')?.textContent.includes('正在安装'));
+  await page.evaluate(() => { document.getElementById('cwpe-update')?.remove(); });
   await page.click('[data-tab="glass"]');
   await shot('glass');
   const panes = await page.$$eval('[data-pane]', (els) =>

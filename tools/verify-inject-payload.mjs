@@ -4,7 +4,7 @@
 // （转义、语法、换代没清干净），失败方式全是「页面里什么也没发生」，日志只剩一句
 // ERR Failed to fetch —— 排查成本极高。这里用 vm 沙箱把每条约束钉住：
 //   1. 拼出来的东西必须是合法脚本（不合法就整个静默失效）
-//   2. 执行时先清上一代状态，再把源码原地跑起来
+//   2. 执行时先清上一代状态（含 __CWPE_CLIENT_LIVE__ 闸门），再把源码原地跑起来
 //   3. 源码抛错必须落到 __CWPE_INJECT_ERROR__，不能冒泡（否则注入器只看到 timeout）
 //   4. 载荷里不能出现 eval / new Function（页面 CSP 禁）
 //   5. assetKey 走 JSON.stringify，含引号/反斜杠也不能破坏表达式
@@ -68,7 +68,9 @@ ok('空源码 -> 抛错', threw);
 const FAKE = `
 window.__RUNS__ = (window.__RUNS__ || 0) + 1;
 if (window.__CWPE_ACTIVE__) window.__ACTIVE_LEAK__ = true;
+if (window.__CWPE_CLIENT_LIVE__) window.__LIVE_LEAK__ = true;
 window.__CWPE_ACTIVE__ = true;
+window.__CWPE_CLIENT_LIVE__ = true;
 `;
 const code = buildPayload(FAKE, { assetKey: 'k1' });
 ok('拼出来的表达式可编译', (() => { try { new vm.Script(code); return true; } catch { return false; } })());
@@ -86,6 +88,10 @@ ok('旧节点被摘掉', s1.removed.length === 7, JSON.stringify(s1.removed));
 run(s1.ctx, code);
 ok('二次注入仍会执行', s1.win.__RUNS__ === 2, String(s1.win.__RUNS__));
 ok('二次注入不带旧 active 标记', s1.win.__ACTIVE_LEAK__ === undefined);
+// 客户端源码自带 `if (window.__CWPE_CLIENT_LIVE__) throw already running` 闸门，
+// 外壳不清这个标记的话，DOM 被摘掉后的重注入会直接抛错、永远起不来。
+ok('二次注入不带旧 LIVE 标记', s1.win.__LIVE_LEAK__ === undefined);
+ok('源码执行后 LIVE 由客户端自己置 true', s1.win.__CWPE_CLIENT_LIVE__ === true);
 
 // ── 5. 源码抛错必须留痕，不冒泡 ────────────────────────────────────────────
 const s2 = makeSandbox();

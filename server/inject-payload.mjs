@@ -46,6 +46,9 @@ export function buildPayload(source, { assetKey = '' } = {}) {
     window.__CWPE_INJECT_ERROR__ = null;
     window.__CWPE_ACTIVE__ = undefined;
     window.__CWPE_BOOTED__ = false;
+    // 上代实例的 LIVE 标记必须一起摘掉：旧实例已死（或其 DOM 已被本轮摘除）时
+    // 还留着 true，新源码就会在 LIVE 判重处直接抛 already running，永远起不来。
+    window.__CWPE_CLIENT_LIVE__ = false;
     for (const sel of ${JSON.stringify(RESET_SELECTORS)}) {
       try { document.querySelectorAll(sel).forEach((n) => n.remove()); } catch (e) { /* 文档还没有 body */ }
     }
@@ -69,6 +72,9 @@ export function buildLegacyLoader(base) {
     const src = await res.text();
     window.__CWPE_ACTIVE__ = undefined;
     window.__CWPE_BOOTED__ = false;
+    // 上代实例的 LIVE 标记必须一起摘掉：旧实例已死（或其 DOM 已被本轮摘除）时
+    // 还留着 true，新源码就会在 LIVE 判重处直接抛 already running，永远起不来。
+    window.__CWPE_CLIENT_LIVE__ = false;
     for (const sel of ${JSON.stringify(RESET_SELECTORS)}) {
       document.querySelectorAll(sel).forEach((n) => n.remove());
     }

@@ -1,3 +1,14 @@
+## 1.0.30 · 自动更新、框选壁纸与上传增强（附自检修复）
+
+- 自动更新：更新提示里的「下载安装包」改为「立即更新」按钮。点击后自动下载并校验安装包、静默安装、重启壁纸服务，页面在安装完成后自动刷新。安装期间不需要关闭 Codex。
+- 框选壁纸：在图上拖出任意比例的选区（拖四角/四边调大小、框内移动）；显示时按选区裁切铺满屏幕，窗口尺寸变化后自动重算；支持清除选区。未框选的壁纸行为不变。
+- 上传默认位置：壁纸面板「上传」页签可查看并更改本地上传的默认保存目录，已有文件会一起迁移；「恢复默认」可切回默认目录。
+- 视频上传：只接受 MP4，时长 ≤ 60 秒、大小 ≤ 100 MB、分辨率 ≤ 3840×2160，编码限 H.264/H.265/VP9/AV1；图片仍为 JPG/PNG ≤ 50 MB。超限时前端与服务端都会提示。
+- 修复安装后自检失败：安装程序走到「配置后台服务并自检」会报「安装文件已复制，但自动配置没有完全成功（退出码 2）」，`install.log` 写着「页面在，但客户端没进来」；`injector.log` 反复出现 `cwpe client: already running in this document`。
+- 根因：`server/inject-payload.mjs` 的外壳在重注入时重置了 `__CWPE_ACTIVE__` / `__CWPE_BOOTED__` 并摘掉旧 DOM，但漏了 `__CWPE_CLIENT_LIVE__`。客户端源码开头有 `if (window.__CWPE_CLIENT_LIVE__) throw new Error('cwpe client: already running in this document')` 的自保闸门，于是第二次注入必抛错，页面停在 `booted:false`。
+- 改法：`buildPayload` 与 `buildLegacyLoader` 在执行客户端源码前补 `window.__CWPE_CLIENT_LIVE__ = false`。`tools/verify-inject-payload.mjs` 增加对应断言（二次注入不带旧 LIVE 标记、源码执行后 LIVE 置 true）。
+- 验证：`npm test` 通过；`node server/setup.mjs --verify` 自检 ok；页面状态 `booted/live/entry/style/layer` 均为 true。
+
 ## 1.0.29 · 修复安装向导欢迎页点「卸载」报内部错误
 
 - 启动安装包后，在还没走到「选择安装位置」页时点左下角「卸载」会弹出「内部错误：An attempt was made to expand the "app" constant before it was initialized」——`{app}` 要到选目录那页才初始化。

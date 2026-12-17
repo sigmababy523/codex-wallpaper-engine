@@ -24,10 +24,10 @@ if (!process.env.DSH_WE_LOG_LEVEL) process.env.DSH_WE_LOG_LEVEL = 'info';
 // 独立数据目录：不与 DSH 里已装的同名插件共享 config.json / 缓存（双进程会互相竞写）。
 // 首次启动若没有历史配置，从 DSH 的数据目录做一次性种子（带上用户之前选中的壁纸）。
 import { existsSync, mkdirSync, copyFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkUpdate } from './updates.mjs';
+import { checkUpdate, startUpdate, updateStatus } from './updates.mjs';
 const PORT_ROOT = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(PORT_ROOT, '..', 'data');
 const CACHE_DIR = join(PORT_ROOT, '..', 'cache');
@@ -37,7 +37,13 @@ const CACHE_DIR = join(PORT_ROOT, '..', 'cache');
 const INHERITED_DATA_DIR = String(process.env.DSH_WE_DATA_DIR || '').trim();
 process.env.DSH_WE_DATA_DIR = DATA_DIR;
 if (!process.env.DSH_WE_CACHE_DIR) process.env.DSH_WE_CACHE_DIR = CACHE_DIR;
-// 上传库仍与 DSH 共用：换壁纸要分开，但「库里有哪些壁纸」是同一批文件，不要因为隔离而double导入。
+// 上传默认位置：用户在面板里选过的目录（data/connect.json 的 uploadDir）优先于 DSH 共享上传库；
+// 都没选过才退回与 DSH 共用（换壁纸要分开，但「库里有哪些壁纸」是同一批文件）。
+if (!process.env.DSH_WE_UPLOAD_DIR) {
+  let savedUploadDir = '';
+  try { savedUploadDir = readConnect().uploadDir; } catch { /* ignore */ }
+  if (savedUploadDir) process.env.DSH_WE_UPLOAD_DIR = savedUploadDir;
+}
 if (!process.env.DSH_WE_UPLOAD_DIR) {
   const sharedUploads = INHERITED_DATA_DIR ? join(INHERITED_DATA_DIR, 'uploads') : '';
   if (sharedUploads && existsSync(sharedUploads)) process.env.DSH_WE_UPLOAD_DIR = sharedUploads;
@@ -59,11 +65,12 @@ try {
 }
 
 import http from 'node:http';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, closeSync, createWriteStream, openSync, readFileSync, readSync, unlinkSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { applyConnectEnv, connect, pickFolder, preflight, writeConnect, readConnect } from './connect.mjs';
 import { createReadStream } from 'node:fs';
 import { statSync } from 'node:fs';
+import { createMp4ProbeKit } from './node_modules/dsh-plugin-wallpaper-engine/lib/media/mp4-probe.js';
 import * as transcode from './transcode.mjs';
 import { patchRenderer } from './patch-renderer.mjs';
 
@@ -80,6 +87,57 @@ function reqLog(line) {
   try {
     appendFileSync(REQ_LOG, `${new Date().toISOString()} ${line}\n`);
   } catch { /* ignore */ }
+}
+
+// ── 上传默认位置 + 上传校验 ──────────────────────────────────────────────────
+// 上游插件的 /wallpaper-engine/upload 只认 MIME，不限视频时长/分辨率；客户端上传改走
+// /cwpe/upload 先校验，通过后再转发给上游存储（id、.meta.json 去重仍由插件负责）。
+const UPLOAD_MIME_EXT = { 'video/mp4': 'mp4', 'image/jpeg': 'jpg', 'image/png': 'png' };
+const UPLOAD_LIMITS = {
+  imageBytes: 50 * 1024 * 1024,
+  videoBytes: 100 * 1024 * 1024,
+  videoSeconds: 60,
+  videoWidth: 3840,
+  videoHeight: 2160,
+};
+const UPLOAD_VIDEO_CODECS = new Set(['avc1', 'hvc1', 'hev1', 'vp09', 'av01']);
+const mediaProbe = createMp4ProbeKit();
+
+/** 没有选过保存位置时的默认路径：与 DSH 共用的上传库（存在时），否则 data/uploads。 */
+function defaultUploadDir() {
+  const shared = INHERITED_DATA_DIR ? join(INHERITED_DATA_DIR, 'uploads') : '';
+  return shared && existsSync(shared) ? shared : join(DATA_DIR, 'uploads');
+}
+
+/** 给本机自己的另一条路由发 JSON POST（切上传目录时转发给插件路由）。 */
+function postSelfJson(pathname, payload) {
+  return new Promise((resolveP, rejectP) => {
+    const raw = Buffer.from(JSON.stringify(payload || {}), 'utf8');
+    const r = http.request({
+      host: HOST, port: PORT, path: pathname, method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': raw.length },
+    }, (up) => {
+      const chunks = [];
+      up.on('data', (c) => chunks.push(c));
+      up.on('end', () => resolveP({ status: up.statusCode || 0, text: Buffer.concat(chunks).toString('utf8') }));
+    });
+    r.on('error', rejectP);
+    r.end(raw);
+  });
+}
+
+/** 读文件头判断 JPG / PNG 魔数（防 MIME 伪装）。 */
+function imageMagicOk(abs, ext) {
+  try {
+    const fd = openSync(abs, 'r');
+    try {
+      const head = Buffer.alloc(8);
+      const n = readSync(fd, head, 0, 8, 0);
+      if (ext === 'jpg') return n >= 3 && head[0] === 0xFF && head[1] === 0xD8 && head[2] === 0xFF;
+      if (ext === 'png') return n >= 8 && head.equals(Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]));
+      return false;
+    } finally { closeSync(fd); }
+  } catch { return false; }
 }
 
 // ── webServer shim ────────────────────────────────────────────────────────────
@@ -244,7 +302,10 @@ async function main() {
   router.register({
     kind: 'exact', path: '/cwpe/pick-folder', method: ['POST', 'GET'],
     handler: async (req, res) => {
-      const picked = await pickFolder();
+      let body = {};
+      if ((req.method || '').toUpperCase() === 'POST') body = await readBody(req);
+      const desc = body && typeof body.description === 'string' ? body.description.slice(0, 120) : undefined;
+      const picked = await pickFolder(desc);
       sendJson(res, picked);
     },
   });
@@ -259,6 +320,132 @@ async function main() {
         console.log('[cwpe] connected to ' + out.root + ' -> restarting host');
         setTimeout(() => process.exit(0), 400);
       }
+    },
+  });
+  // 上传默认保存位置：reset=true 恢复默认（DSH 共享上传库 / data/uploads），否则切到 dir。
+  // 插件的 setUploadDir 负责迁移文件并写它自己的 config.json；这里再写 connect.json，
+  // 让下次启动 standalone 时优先用这个目录（否则会被共享上传库/旧配置覆盖回去）。
+  router.register({
+    kind: 'exact', path: '/cwpe/upload-dir', method: 'POST',
+    handler: async (req, res) => {
+      const body = await readBody(req);
+      const reset = body && body.reset === true;
+      const dir = reset ? defaultUploadDir() : String((body && body.dir) || '').trim();
+      if (!dir) { sendJson(res, { ok: false, error: '请输入有效的目录路径' }, 400); return; }
+      let out;
+      try {
+        out = await postSelfJson('/wallpaper-engine/upload-dir', { dir, migrate: !(body && body.migrate === false) });
+      } catch (err) {
+        sendJson(res, { ok: false, error: '切换保存位置失败：' + String((err && err.message) || err) }, 502);
+        return;
+      }
+      let parsed = {};
+      try { parsed = JSON.parse(out.text || '{}'); } catch { /* ignore */ }
+      if (out.status < 200 || out.status >= 300) {
+        sendJson(res, { ok: false, error: parsed.error || ('切换保存位置失败（HTTP ' + out.status + '）') }, out.status || 500);
+        return;
+      }
+      const target = parsed.uploadDir || dir;
+      const saved = writeConnect({ uploadDir: reset ? '' : target });
+      process.env.DSH_WE_UPLOAD_DIR = target;
+      console.log('[cwpe] upload dir -> ' + target + (parsed.migrated ? ' (migrated ' + parsed.migrated + ')' : ''));
+      sendJson(res, Object.assign({}, parsed, { ok: true, dir: target, saved: saved.ok }));
+    },
+  });
+  // 上传入口：先校验格式 / 大小 / 视频时长与分辨率，通过后原样转发给上游 /wallpaper-engine/upload。
+  router.register({
+    kind: 'exact', path: '/cwpe/upload', method: 'POST',
+    handler: async (req, res) => {
+      const q = new URL(req.url || '/', 'http://x').searchParams;
+      const title = String(q.get('title') || '').trim().slice(0, 80);
+      const ctype = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      const ext = UPLOAD_MIME_EXT[ctype];
+      if (!ext) {
+        sendJson(res, { error: '不支持的格式：' + (ctype || '空') + '（仅支持 JPG / PNG 图片和 MP4 视频）' }, 415);
+        return;
+      }
+      const isVideo = ext === 'mp4';
+      const maxBytes = isVideo ? UPLOAD_LIMITS.videoBytes : UPLOAD_LIMITS.imageBytes;
+      const tmpAbs = join(tmpdir(), 'cwpe-upload-' + process.pid + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8) + '.' + ext + '.part');
+      const saved = await new Promise((resolveP) => {
+        const ws = createWriteStream(tmpAbs);
+        let size = 0, failed = false, ended = false;
+        let timer = setTimeout(() => fail(408, '上传超时'), 60000);
+        const cleanup = () => { try { unlinkSync(tmpAbs); } catch { /* ignore */ } };
+        function fail(code, error) {
+          if (failed) return;
+          failed = true;
+          clearTimeout(timer);
+          try { ws.destroy(); } catch { /* ignore */ }
+          cleanup();
+          if (!res.headersSent) {
+            sendJson(res, { error }, code);
+            res.once('finish', () => { try { req.destroy(); } catch { /* ignore */ } });
+          }
+          resolveP(null);
+        }
+        const bump = () => { clearTimeout(timer); timer = setTimeout(() => fail(408, '上传超时'), 60000); };
+        ws.on('error', () => fail(500, '上传写入失败'));
+        req.on('data', (chunk) => {
+          if (failed) return;
+          bump();
+          size += chunk.length;
+          if (size > maxBytes) {
+            fail(413, '文件过大（' + (isVideo ? '视频上限 100MB' : '图片上限 50MB') + '）');
+            return;
+          }
+          if (!ws.write(chunk)) req.pause();
+        });
+        ws.on('drain', () => { if (!failed) req.resume(); });
+        req.on('end', () => {
+          if (failed) return;
+          ended = true;
+          clearTimeout(timer);
+          ws.end(() => resolveP({ size }));
+        });
+        req.on('close', () => { if (!ended && !failed) fail(400, '上传中断'); });
+        req.on('error', () => fail(400, '上传中断'));
+      });
+      if (!saved) return;
+      let bad = '';
+      if (isVideo) {
+        const info = mediaProbe.getMediaInfo(tmpAbs);
+        if (!info) bad = '无法读取这个 MP4 的视频信息（请使用常规 MP4，如 H.264 编码）';
+        else if (!(Number(info.duration) > 0)) bad = '无法读取这个视频的时长（请使用常规 MP4）';
+        else if (info.duration > UPLOAD_LIMITS.videoSeconds + 0.05) bad = '视频时长超出上限（' + info.duration.toFixed(1) + ' 秒，最多 ' + UPLOAD_LIMITS.videoSeconds + ' 秒）';
+        else if (info.codec && !UPLOAD_VIDEO_CODECS.has(String(info.codec).toLowerCase())) bad = '不支持的视频编码：' + info.codec + '（请导出为 H.264 / H.265 / VP9 / AV1 的 MP4）';
+        else if ((Number(info.width) || 0) > UPLOAD_LIMITS.videoWidth || (Number(info.height) || 0) > UPLOAD_LIMITS.videoHeight) bad = '视频分辨率超出上限（最多 ' + UPLOAD_LIMITS.videoWidth + '×' + UPLOAD_LIMITS.videoHeight + '）';
+      } else if (!imageMagicOk(tmpAbs, ext)) {
+        bad = '文件内容不是有效的 ' + (ext === 'png' ? 'PNG' : 'JPG') + ' 图片';
+      }
+      if (bad) { try { unlinkSync(tmpAbs); } catch { /* ignore */ } sendJson(res, { error: bad }, 415); return; }
+      let upRes;
+      try {
+        upRes = await new Promise((resolveP, rejectP) => {
+          const up = http.request({
+            host: HOST, port: PORT,
+            path: '/wallpaper-engine/upload' + (title ? '?title=' + encodeURIComponent(title) : ''),
+            method: 'POST',
+            headers: { 'Content-Type': ctype, 'Content-Length': saved.size },
+          }, (r) => {
+            const chunks = [];
+            r.on('data', (c) => chunks.push(c));
+            r.on('end', () => resolveP({ status: r.statusCode || 0, text: Buffer.concat(chunks).toString('utf8') }));
+          });
+          up.on('error', rejectP);
+          const rs = createReadStream(tmpAbs);
+          rs.on('error', rejectP);
+          rs.pipe(up);
+        });
+      } catch (err) {
+        try { unlinkSync(tmpAbs); } catch { /* ignore */ }
+        sendJson(res, { error: '保存上传失败：' + String((err && err.message) || err) }, 500);
+        return;
+      }
+      try { unlinkSync(tmpAbs); } catch { /* ignore */ }
+      let json = { error: '保存上传失败' };
+      try { json = JSON.parse(upRes.text || '{}'); } catch { /* ignore */ }
+      sendJson(res, json, upRes.status >= 200 && upRes.status < 300 ? 200 : (upRes.status || 500));
     },
   });
   router.register({
@@ -319,6 +506,17 @@ async function main() {
     handler: async (req, res) => {
       try { sendJson(res, await checkUpdate()); }
       catch { sendJson(res, { error: 'update-unavailable' }, 502); }
+    },
+  });
+  router.register({
+    kind: 'exact', method: 'GET', path: '/cwpe/update/status',
+    handler: (req, res) => sendJson(res, updateStatus()),
+  });
+  router.register({
+    kind: 'exact', method: 'POST', path: '/cwpe/update/apply',
+    handler: async (req, res) => {
+      const out = await startUpdate(join(PORT_ROOT, '..'));
+      sendJson(res, out, out && out.ok ? 200 : (out && out.error === 'no-update' ? 409 : 502));
     },
   });
 

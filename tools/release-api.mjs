@@ -41,9 +41,11 @@ const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).tri
 const notes = [
   `**${VER}**`,
   '',
-  '- 修复安装向导欢迎页点左下角「卸载」报「内部错误：An attempt was made to expand the "app" constant before it was initialized」',
-  '- 卸载按钮改为按注册表卸载项 / 向导目录 / 默认目录查找 unins000.exe，不依赖尚未初始化的 {app}',
-  '- 找不到已安装的卸载程序时给出提示，不再弹内部错误',
+  '- 自动更新：提示框改为「立即更新」，自动下载校验、静默安装并重启壁纸服务，完成后自动刷新页面；安装期间无需关闭 Codex',
+  '- 框选壁纸：可拖选任意比例区域并按选区裁切显示，窗口变化自动重算',
+  '- 上传默认位置：可更改并迁移本地上传目录，可恢复默认',
+  '- 视频上传：仅 MP4，≤ 60 秒、≤ 100 MB、≤ 3840×2160，编码限 H.264/H.265/VP9/AV1；图片 JPG/PNG ≤ 50 MB',
+  '- 修复安装后自检失败（重注入时缺 `__CWPE_CLIENT_LIVE__` 重置）',
 ].join('\n');
 
 // 远端 main 的 sha：本地 HEAD 可能因为 API 推送而和远端不同（parent 不一样），target_commitish 必须是 GitHub 认识的提交。

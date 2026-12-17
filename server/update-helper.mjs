@@ -1,0 +1,68 @@
+// 自动更新的落尾步骤：静默运行安装包，装完重启壁纸服务栈。独立进程，不占着
+// standalone 的事件循环；standalone 会被一起换掉，所以这里不能依赖它活着。
+import { spawn } from 'node:child_process';
+import { existsSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const [installer, rootArg, version] = process.argv.slice(2);
+const root = rootArg || join(HERE, '..');
+const resultFile = join(root, 'data', 'update-result.json');
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function writeResult(obj) {
+  try { writeFileSync(resultFile, JSON.stringify({ ...obj, version, time: Date.now() }), 'utf8'); } catch { /* ignore */ }
+}
+
+function psQuote(s) {
+  return "'" + String(s).replace(/'/g, "''") + "'";
+}
+
+function runInstaller() {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(installer, ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS'], { stdio: 'ignore', windowsHide: true });
+    } catch (err) {
+      resolve({ code: -1, error: String((err && err.message) || err) });
+      return;
+    }
+    child.on('error', (err) => resolve({ code: -1, error: String((err && err.message) || err) }));
+    child.on('exit', (code) => resolve({ code }));
+  });
+}
+
+function stopStack() {
+  return new Promise((resolve) => {
+    const ps = `$root = ${psQuote(root)}; Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($root, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.CommandLine -match '(supervisor|injector|standalone|catalog-guard)\\.mjs' -and $_.ProcessId -ne ${process.pid} } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`;
+    try {
+      const c = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', ps], { stdio: 'ignore', windowsHide: true });
+      c.on('error', () => resolve());
+      c.on('exit', () => resolve());
+    } catch { resolve(); }
+  });
+}
+
+function startSupervisor() {
+  const vbs = join(root, 'server', 'setup', 'launch-supervisor.vbs');
+  if (!existsSync(vbs)) return;
+  const wscript = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe');
+  try {
+    const c = spawn(wscript, [vbs, root], { detached: true, stdio: 'ignore', windowsHide: true, cwd: root });
+    c.unref();
+  } catch { /* ignore */ }
+}
+
+(async () => {
+  await wait(1200);
+  const r = await runInstaller();
+  if (r.code !== 0) {
+    writeResult({ state: 'error', message: (r.error || `安装程序退出码 ${r.code}`).slice(0, 200) });
+    return;
+  }
+  await wait(400);
+  await stopStack();
+  await wait(1500);
+  startSupervisor();
+})();

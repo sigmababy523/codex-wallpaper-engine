@@ -90,7 +90,7 @@
     cwpeRadiusSidebar: 18, cwpeRadiusComposer: 22,
     cwpeComposerAlpha: 78, cwpeComposerBlur: 26,
     cwpeWallpaper: true, cwpeRadius: true,
-    cwpeFavs: [], cwpeHidden: [], cwpeUploaded: [],
+    cwpeFavs: [], cwpeHidden: [], cwpeUploaded: [], cwpeCrops: {},
     cwpeFilterType: '', cwpeFilterRating: '', cwpeFilterQuery: '', cwpeLibTab: 'all',
     cwpeGlassPanels: true, cwpePanelAlpha: 62, cwpeRightPanelAlpha: 0, cwpeMode: 'glass',
     cwpeSideAlpha: null, cwpeTitleAlpha: null,   // null = 跟随 glassAlpha
@@ -242,6 +242,11 @@ html.cwpe-glass ${PEEK_MOTION} > .contents > ${PEEK_ASIDE}{
 .cwpe-upcard{aspect-ratio: 16/9 !important;display: flex !important;flex-direction: column !important;align-items: center !important;justify-content: center !important;gap: 6px !important;border: 1px dashed rgba(255,255,255,.18) !important;border-radius: 10px !important;background: rgba(255,255,255,.035) !important;color: var(--cwpe-muted) !important;font-size: 11.5px !important;cursor: pointer !important;font-family: inherit !important;}
 .cwpe-upcard svg{width: 15px !important;height: 15px !important;}
 .cwpe-upcard:hover{background: rgba(255,255,255,.07) !important;color: #fff !important;border-color: rgba(255,255,255,.3) !important;}
+.cwpe-upcard small{font-size: 10px !important;line-height: 1.25 !important;opacity: .72 !important;padding: 0 8px !important;text-align: center !important;}
+.cwpe-updir{grid-column: 1 / -1 !important;display: flex !important;align-items: center !important;gap: 8px !important;min-width: 0 !important;padding: 8px 10px !important;border-radius: 8px !important;background: rgba(255,255,255,.04) !important;font-size: 11px !important;color: var(--cwpe-muted) !important;}
+.cwpe-updir .cwpe-updir-label{flex: none !important;color: var(--cwpe-text) !important;font-weight: 500 !important;}
+.cwpe-updir .cwpe-updir-path{flex: 1 1 auto !important;min-width: 0 !important;overflow: hidden !important;text-overflow: ellipsis !important;white-space: nowrap !important;}
+.cwpe-updir .cwpe-tbtn{flex: none !important;padding: 4px 8px !important;font-size: 11px !important;}
 @keyframes cwpe-panel-in{from{opacity: .3;transform: translateX(-18px);}to{opacity: 1;transform: translateX(0);}}
 .cwpe-panel[hidden]{display: none !important;}
 
@@ -286,9 +291,11 @@ html.cwpe-glass ${PEEK_MOTION} > .contents > ${PEEK_ASIDE}{
   box-sizing:border-box;width:min(300px,calc(100vw - 24px));padding:16px;border:1px solid #ffffff24;border-radius:8px;
   background:#242428;color:#fafafa;box-shadow:0 8px 30px #0004;font:14px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;-webkit-app-region:no-drag;}
 #cwpe-update div{display:flex;align-items:center;justify-content:flex-end;gap:12px;margin-top:12px;}
-#cwpe-update button,#cwpe-update a{cursor:pointer;font-size:13px;padding:5px 10px;border:0;border-radius:6px;color:inherit;background:transparent;}
-#cwpe-update a{background:#0969da;text-decoration:none;}
+#cwpe-update button{cursor:pointer;font-size:13px;padding:5px 10px;border:0;border-radius:6px;color:inherit;background:transparent;}
+#cwpe-update .cwpe-upgo{background:#0969da;color:#fff;}
 #cwpe-update button:hover{background:#ffffff16;}
+#cwpe-update .cwpe-upgo:hover{background:#1f7ae0;}
+#cwpe-update button:disabled{opacity:.7;cursor:default;}
 .cwpe-head .cwpe-tbtn{width: 28px !important;height: 28px !important;border-radius: 7px !important;padding: 0 !important;border-color: transparent !important;background: transparent !important;color: #a9aab4 !important;font-size: 13px !important;}
 .cwpe-head .cwpe-tbtn:hover{background: rgba(255,255,255,.08) !important;color: #fff !important;}
 .cwpe-dot{width: 7px !important;height: 7px !important;border-radius: 50% !important;background: #c95454 !important;box-shadow: 0 0 0 3px rgba(201,84,84,.14) !important;}
@@ -1943,11 +1950,13 @@ ${composerCss}
     if (!el) return;
     for (const node of el.children) mediaEl(node);
     reapplyParallax();
+    applyCropLayer();
   }
 
   function stillEl(src) {
     const img = document.createElement('img');
     img.src = BASE + src; img.style.objectFit = fitCss();
+    img.addEventListener('load', () => { try { applyCropLayer(); } catch { /* ignore */ } }, { once: true });
     return img;
   }
 
@@ -1978,6 +1987,7 @@ ${composerCss}
       v.autoplay = false;   // 开着的话一挂上去就自己播，暂停档等于没生效
       v.loop = true; v.playsInline = true; v.preload = 'auto'; v.muted = cfg().volume === 0;
       v.volume = Math.min(1, (Number(cfg().volume) || 0) / 100); v.style.objectFit = fitCss(); el.appendChild(v);
+      v.addEventListener('loadedmetadata', () => { try { applyCropLayer(); } catch { /* ignore */ } });
       const kick = () => {
         if (!v.isConnected) return;
         if (state.playing) v.play().catch(() => {});
@@ -1996,6 +2006,7 @@ ${composerCss}
     }
     for (const node of el.children) mediaEl(node);
     reapplyParallax();
+    applyCropLayer();
     enforceGlass(); glassifyPanels();
   }
 
@@ -2110,6 +2121,7 @@ ${composerCss}
     if (fab && fab.isConnected) return;
     // 重建前先清掉上一套同名节点：重建路径（原生切换、守卫补建）会把引用置空再重建，
     // 不清就会留下两套面板，一个开一个关，看起来像点了自己跳回去。
+    closeCropEditor();
     for (const n of $$('.cwpe-panel, .cwpe-fab, #cwpe-tip, #cwpe-fpop')) n.remove();
     fab = mk('div', 'cwpe-fab');
     fab.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>';
@@ -2143,6 +2155,7 @@ ${composerCss}
           <div class="cwpe-actions">
             <button class="cwpe-tbtn" data-act="refresh">刷新</button>
             <button class="cwpe-tbtn" data-act="connlib">连接库</button>
+            <button class="cwpe-tbtn" data-act="crop" title="框选壁纸显示区域（图片 / 视频）">框选</button>
           </div>
         </div>
         </div>
@@ -2490,8 +2503,55 @@ ${composerCss}
     nativeEntry = b;
     syncEntryState();
   }
-  let checking, updateLabelTimer, startupCheck;
+  let checking, updateLabelTimer, startupCheck, updateBusy = false;
+  async function runUpdate(version, btn, label) {
+    if (updateBusy) return;
+    updateBusy = true;
+    btn.disabled = true;
+    btn.textContent = '准备更新…';
+    const fail = (msg) => {
+      updateBusy = false;
+      btn.disabled = false;
+      btn.textContent = '重试更新';
+      if (label && label.isConnected) label.textContent = msg;
+    };
+    try {
+      const res = await fetch(API('/cwpe/update/apply'), { method: 'POST', signal: AbortSignal.timeout(20000) });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok || !out.ok) throw new Error(out.message || out.error || ('HTTP ' + res.status));
+    } catch (err) {
+      fail('更新启动失败：' + ((err && err.message) || err));
+      return;
+    }
+    const began = Date.now();
+    const tick = async () => {
+      if (!alive() || !btn.isConnected) return;
+      let st = null;
+      try {
+        const res = await fetch(API('/cwpe/update/status'), { cache: 'no-store', signal: AbortSignal.timeout(4000) });
+        if (res.ok) st = await res.json();
+      } catch { /* 服务重启那几秒会断线 */ }
+      if (st && st.state === 'error') { fail('更新失败：' + (st.message || '未知错误')); return; }
+      if (st && (st.state === 'done' || (st.state === 'idle' && st.current === version))) {
+        if (label && label.isConnected) label.textContent = '已更新到 v' + version + '，正在刷新页面…';
+        btn.textContent = '更新完成';
+        setTimeout(() => { if (alive()) location.reload(); }, 900);
+        return;
+      }
+      if (Date.now() - began > 15 * 60 * 1000) { fail('更新超时，请重试'); return; }
+      if (st) {
+        if (st.state === 'downloading') label.textContent = '正在下载 v' + version + '… ' + Math.round(Number(st.percent) || 0) + '%';
+        else if (st.state === 'installing' || st.state === 'restarting') label.textContent = '正在安装 v' + version + '，马上重启服务…';
+        else label.textContent = '正在更新 v' + version + '…';
+      } else {
+        label.textContent = '正在重启服务，请稍候…';
+      }
+      setTimeout(tick, 1000);
+    };
+    tick();
+  }
   async function checkForUpdates(manual = false) {
+    if (updateBusy) return;
     const btn = panel?.querySelector('.cwpe-check');
     if (!btn || !alive()) return;
     if (manual) {
@@ -2517,13 +2577,12 @@ ${composerCss}
       notice.id = 'cwpe-update';
       notice.setAttribute('role', 'status');
       const later = mk('button', '', '稍后');
-      const link = mk('a', '', '下载安装包');
-      link.href = info.download;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
+      const title = mk('strong', '', `壁纸引擎 v${info.latest} 可用`);
+      const go = mk('button', '', '立即更新');
+      go.className = 'cwpe-upgo';
       later.onclick = () => notice.remove();
-      put(notice, mk('strong', '', `壁纸引擎 v${info.latest} 可用`),
-        put(mk('div'), later, link));
+      go.onclick = () => runUpdate(info.latest, go, title);
+      put(notice, title, put(mk('div'), later, go));
       document.body.appendChild(notice);
     } catch {
       if (manual) btn.textContent = '检查失败，重试';
@@ -2557,6 +2616,9 @@ ${composerCss}
     }
     else if (act === 'refresh') refreshAll();
     else if (act === 'connlib') connectLibrary();
+    else if (act === 'pickupdir') pickUploadDir();
+    else if (act === 'resetupdir') resetUploadDir();
+    else if (act === 'crop') openCropEditor();
     else if (act === 'prev') step(-1);
     else if (act === 'next') step(1);
     else if (act === 'play') {
@@ -2813,6 +2875,316 @@ ${composerCss}
       + esc(typeBadge(w.type)) + (w.contentrating ? ' · ' + esc(w.contentrating) : '') + '</span></div>';
   }
 
+  // ── 框选显示区域（仅图片/视频；按屏幕比例锁定，归一化存 cfg().cwpeCrops[id]） ──
+  let cropUi = null;
+  function cropMap() {
+    const m = cfg().cwpeCrops;
+    return m && typeof m === 'object' && !Array.isArray(m) ? m : {};
+  }
+  function cropOf(w) {
+    if (!w) return null;
+    const r = cropMap()[w.id];
+    if (!r || typeof r !== 'object') return null;
+    const x = clampNum(r.x, 0, 1, 0), y = clampNum(r.y, 0, 1, 0);
+    const ww = clampNum(r.w, 0, 1, 0), hh = clampNum(r.h, 0, 1, 0);
+    if (ww <= 0.0005 || hh <= 0.0005 || x + ww > 1.00001 || y + hh > 1.00001) return null;
+    return { x, y, w: ww, h: hh };
+  }
+  function canCrop(w) {
+    return !!w && !w.slides && (w.type === 'image' || w.type === 'video') && !!(w.media || w.preview);
+  }
+  /**
+   * 框选区域铺满目标矩形：把一个归一化选区 x/y/w/h 等比放大到刚好盖住 cw×ch，
+   * 多出来的部分居中裁掉。媒体先在 ew×eh 的盒子里以 object-fit:cover 摆好
+   * （b = cover 比例，ox/oy = 居中留白），再整体 scale(s) + translate。
+   * 返回的 tx/ty 是「媒体盒左上角（未算 ex/ey）」的位移。
+   */
+  function cropPlacement(iw, ih, crop, cw, ch, ew, eh) {
+    const b = Math.max(ew / iw, eh / ih);
+    const ox = (ew - iw * b) / 2, oy = (eh - ih * b) / 2;
+    const wantW = Math.max(1e-6, crop.w * iw * b), wantH = Math.max(1e-6, crop.h * ih * b);
+    const s = Math.max(cw / wantW, ch / wantH);
+    return {
+      s,
+      tx: (cw - wantW * s) / 2 - (ox + crop.x * iw * b) * s,
+      ty: (ch - wantH * s) / 2 - (oy + crop.y * ih * b) * s,
+    };
+  }
+  function applyCropLayer() {
+    const el = document.getElementById(LAYER_ID);
+    if (!el) return;
+    const w = state.current;
+    const crop = canCrop(w) ? cropOf(w) : null;
+    for (const node of el.children) {
+      if (node.id === 'cwpe-plate') continue;
+      const tag = node.tagName;
+      if (tag !== 'IMG' && tag !== 'VIDEO') continue;
+      if (!crop) {
+        node.style.removeProperty('transform');
+        node.style.removeProperty('transform-origin');
+        node.style.removeProperty('object-fit');
+        if (node.style.objectFit !== fitCss()) node.style.objectFit = fitCss();
+        continue;
+      }
+      const iw = tag === 'IMG' ? node.naturalWidth : node.videoWidth;
+      const ih = tag === 'IMG' ? node.naturalHeight : node.videoHeight;
+      if (!iw || !ih) continue;
+      const ex = node.offsetLeft, ey = node.offsetTop, ew = node.offsetWidth, eh = node.offsetHeight;
+      const cw = el.clientWidth || window.innerWidth || 1, ch = el.clientHeight || window.innerHeight || 1;
+      if (ew < 2 || eh < 2) continue;
+      const t = cropPlacement(iw, ih, crop, cw, ch, ew, eh);
+      node.style.setProperty('object-fit', 'cover', 'important');
+      node.style.setProperty('transform-origin', '0 0', 'important');
+      node.style.setProperty('transform', 'translate(' + (t.tx - ex).toFixed(2) + 'px, ' + (t.ty - ey).toFixed(2) + 'px) scale(' + t.s.toFixed(5) + ')', 'important');
+    }
+  }
+  function closeCropEditor() {
+    const ui = cropUi;
+    cropUi = null;
+    if (ui) { try { ui.cleanup(); } catch { /* ignore */ } }
+    document.getElementById('cwpe-crop')?.remove();
+  }
+  function openCropEditor() {
+    const w = state.current;
+    if (!w) { setWarn('先选一张壁纸再框选'); return; }
+    if (!canCrop(w)) { setWarn('框选暂时只支持图片和视频壁纸'); return; }
+    closeCropEditor();
+    const docW = Math.max(320, window.innerWidth || 1280), docH = Math.max(240, window.innerHeight || 720);
+    const src = BASE + ((w.type === 'video' && w.media) ? w.media : (w.media || w.preview));
+    const root = document.createElement('div');
+    root.id = 'cwpe-crop';
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-modal', 'true');
+    root.setAttribute('aria-label', '框选壁纸显示区域');
+    root.style.cssText = 'position:fixed;inset:0;z-index:2147483020;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;color:#f3f4f6;';
+    const box = document.createElement('div');
+    box.style.cssText = 'display:flex;flex-direction:column;gap:10px;max-width:94vw;max-height:94vh;padding:16px 18px;border-radius:12px;background:#17171c;border:1px solid rgba(255,255,255,.14);box-shadow:0 18px 60px rgba(0,0,0,.55);';
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;';
+    head.innerHTML = '<b style="font-size:14px;">框选显示区域</b><span style="font-size:11.5px;color:#9ca3af;">在图上拖出任意比例的框；拖四角或四边改大小，拖框内移动</span>';
+    const rowEl = document.createElement('div');
+    rowEl.style.cssText = 'display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;';
+    const stage = document.createElement('div');
+    stage.id = 'cwpe-crop-stage';
+    const stageW = Math.round(Math.min(docW * 0.9, 1100));
+    const stageH = Math.round(Math.max(200, Math.min(docH * 0.62, 660)));
+    stage.style.cssText = 'position:relative;display:flex;align-items:center;justify-content:center;width:' + stageW + 'px;height:' + stageH + 'px;max-width:90vw;background:#0a0a0d;border-radius:8px;overflow:hidden;user-select:none;touch-action:none;flex:none;';
+    const wrap = document.createElement('div');
+    wrap.id = 'cwpe-crop-wrap';
+    wrap.style.cssText = 'position:relative;flex:none;overflow:hidden;';
+    const sel = document.createElement('div');
+    sel.className = 'cwpe-crop-sel';
+    sel.style.cssText = 'position:absolute;border:1.5px solid #fff;box-shadow:0 0 0 9999px rgba(0,0,0,.52);cursor:move;box-sizing:border-box;';
+    const mkHandle = (name, css) => {
+      const h = document.createElement('div');
+      h.className = 'cwpe-crop-handle';
+      h.dataset.h = name;
+      h.style.cssText = 'position:absolute;width:14px;height:14px;border-radius:2px;background:#fff;border:1px solid rgba(0,0,0,.55);box-sizing:border-box;' + css;
+      return h;
+    };
+    sel.append(
+      mkHandle('nw', 'left:-7px;top:-7px;cursor:nwse-resize;'),
+      mkHandle('n', 'left:50%;margin-left:-7px;top:-7px;cursor:ns-resize;'),
+      mkHandle('ne', 'right:-7px;top:-7px;cursor:nesw-resize;'),
+      mkHandle('e', 'right:-7px;top:50%;margin-top:-7px;cursor:ew-resize;'),
+      mkHandle('se', 'right:-7px;bottom:-7px;cursor:nwse-resize;'),
+      mkHandle('s', 'left:50%;margin-left:-7px;bottom:-7px;cursor:ns-resize;'),
+      mkHandle('sw', 'left:-7px;bottom:-7px;cursor:nesw-resize;'),
+      mkHandle('w', 'left:-7px;top:50%;margin-top:-7px;cursor:ew-resize;')
+    );
+    let media;
+    if (w.type === 'video') {
+      media = document.createElement('video');
+      media.src = src; media.muted = true; media.loop = true; media.autoplay = true; media.playsInline = true; media.preload = 'auto';
+    } else {
+      media = document.createElement('img');
+      media.src = src; media.alt = '';
+    }
+    media.style.cssText = 'display:block;width:100%;height:100%;pointer-events:none;user-select:none;-webkit-user-drag:none;';
+    wrap.append(media, sel);
+    stage.append(wrap);
+    const side = document.createElement('div');
+    side.style.cssText = 'display:flex;flex-direction:column;gap:6px;flex:none;';
+    const pvLabel = document.createElement('div');
+    pvLabel.style.cssText = 'font-size:11.5px;color:#9ca3af;';
+    pvLabel.textContent = '铺满窗口效果 ' + docW + '×' + docH;
+    const pvBox = document.createElement('div');
+    const PVW = 200;
+    const PVH = Math.max(60, Math.round(PVW * docH / docW));
+    pvBox.id = 'cwpe-crop-preview';
+    pvBox.style.cssText = 'position:relative;width:' + PVW + 'px;height:' + PVH + 'px;overflow:hidden;border-radius:6px;background:#000;border:1px solid rgba(255,255,255,.12);flex:none;';
+    let pvMedia;
+    if (w.type === 'video') {
+      pvMedia = document.createElement('video');
+      pvMedia.src = src; pvMedia.muted = true; pvMedia.loop = true; pvMedia.autoplay = true; pvMedia.playsInline = true; pvMedia.preload = 'auto';
+    } else {
+      pvMedia = document.createElement('img');
+      pvMedia.src = src; pvMedia.alt = '';
+    }
+    pvMedia.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;transform-origin:0 0;display:block;pointer-events:none;user-select:none;-webkit-user-drag:none;';
+    pvBox.append(pvMedia);
+    const pvNote = document.createElement('div');
+    pvNote.style.cssText = 'font-size:11px;color:#6b7280;line-height:1.35;max-width:' + PVW + 'px;';
+    pvNote.textContent = '框和窗口比例不一致时，超出的部分会居中裁掉。';
+    side.append(pvLabel, pvBox, pvNote);
+    rowEl.append(stage, side);
+    const foot = document.createElement('div');
+    foot.style.cssText = 'display:flex;align-items:center;gap:8px;';
+    const info = document.createElement('span');
+    info.id = 'cwpe-crop-info';
+    info.style.cssText = 'flex:1 1 auto;min-width:0;font-size:11.5px;color:#9ca3af;';
+    info.textContent = '载入图片中…';
+    const mkBtn = (label, act) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = label; b.dataset.crop = act;
+      b.style.cssText = 'padding:6px 12px;border-radius:7px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#f3f4f6;font:inherit;cursor:pointer;';
+      return b;
+    };
+    foot.append(info, mkBtn('恢复整张', 'clear'), mkBtn('取消', 'cancel'), mkBtn('完成', 'ok'));
+    box.append(head, rowEl, foot);
+    root.append(box);
+    document.body.appendChild(root);
+
+    const MIN = 28;
+    let iw = 0, ih = 0, wrapW = 0, wrapH = 0;
+    let selPx = { x: 0, y: 0, w: 0, h: 0 };
+    let drag = null;
+    const paintPreview = () => {
+      if (!iw || !ih || !wrapW || !wrapH) return;
+      const crop = {
+        x: selPx.x / wrapW, y: selPx.y / wrapH,
+        w: Math.max(1e-4, selPx.w / wrapW), h: Math.max(1e-4, selPx.h / wrapH),
+      };
+      const t = cropPlacement(iw, ih, crop, PVW, PVH, PVW, PVH);
+      pvMedia.style.transform = 'translate(' + t.tx.toFixed(2) + 'px, ' + t.ty.toFixed(2) + 'px) scale(' + t.s.toFixed(4) + ')';
+    };
+    const paint = () => {
+      if (!wrapW) return;
+      sel.style.left = selPx.x.toFixed(1) + 'px';
+      sel.style.top = selPx.y.toFixed(1) + 'px';
+      sel.style.width = Math.max(1, selPx.w).toFixed(1) + 'px';
+      sel.style.height = Math.max(1, selPx.h).toFixed(1) + 'px';
+      const nw = Math.round(selPx.w / wrapW * iw), nh = Math.round(selPx.h / wrapH * ih);
+      const sa = selPx.w / Math.max(1e-6, selPx.h), da = docW / docH;
+      const same = Math.abs(sa - da) / da < 0.02;
+      info.textContent = '所选区域 ' + nw + '×' + nh + ' 像素 · ' + (same ? '与窗口同比例，正好铺满' : '比例与窗口不同，铺满时居中裁掉超出部分');
+      paintPreview();
+    };
+    const clampRect = (r) => {
+      r.w = Math.max(1, Math.min(wrapW, r.w)); r.h = Math.max(1, Math.min(wrapH, r.h));
+      r.x = Math.max(0, Math.min(wrapW - r.w, r.x)); r.y = Math.max(0, Math.min(wrapH - r.h, r.y));
+      return r;
+    };
+    const init = () => {
+      if (wrapW) return;
+      iw = Number(media.naturalWidth || media.videoWidth) || 0;
+      ih = Number(media.naturalHeight || media.videoHeight) || 0;
+      if (!iw || !ih) return;
+      const sw = stage.clientWidth || stageW, sh = stage.clientHeight || stageH;
+      const f = Math.min(sw / iw, sh / ih);
+      wrapW = Math.max(2, Math.round(iw * f)); wrapH = Math.max(2, Math.round(ih * f));
+      wrap.style.width = wrapW + 'px'; wrap.style.height = wrapH + 'px';
+      const saved = cropOf(w);
+      if (saved) selPx = clampRect({ x: saved.x * wrapW, y: saved.y * wrapH, w: saved.w * wrapW, h: saved.h * wrapH });
+      else selPx = { x: 0, y: 0, w: wrapW, h: wrapH };
+      paint();
+    };
+    if (w.type === 'video') {
+      media.addEventListener('loadedmetadata', init);
+      if (media.readyState >= 1) init();
+    } else {
+      media.addEventListener('load', init);
+      if (media.complete && media.naturalWidth) init();
+    }
+    const pt = (e) => { const r = wrap.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    wrap.addEventListener('pointerdown', (e) => {
+      if (!wrapW || e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation();
+      const p = pt(e);
+      const handle = e.target.closest && e.target.closest('.cwpe-crop-handle');
+      const inside = p.x >= selPx.x && p.x <= selPx.x + selPx.w && p.y >= selPx.y && p.y <= selPx.y + selPx.h;
+      if (handle) {
+        drag = {
+          mode: 'resize', h: handle.dataset.h,
+          left: selPx.x, top: selPx.y, right: selPx.x + selPx.w, bottom: selPx.y + selPx.h,
+          px: p.x, py: p.y,
+        };
+      } else if (inside) {
+        drag = { mode: 'move', px: p.x, py: p.y, sx: selPx.x, sy: selPx.y };
+      } else {
+        drag = { mode: 'draw', ax: clampNum(p.x, 0, wrapW, 0), ay: clampNum(p.y, 0, wrapH, 0), prev: { x: selPx.x, y: selPx.y, w: selPx.w, h: selPx.h } };
+        selPx = { x: drag.ax, y: drag.ay, w: 1, h: 1 };
+        paint();
+      }
+      try { wrap.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    });
+    wrap.addEventListener('pointermove', (e) => {
+      if (!drag || !wrapW) return;
+      e.preventDefault();
+      const p = pt(e);
+      const px = clampNum(p.x, 0, wrapW, 0), py = clampNum(p.y, 0, wrapH, 0);
+      if (drag.mode === 'move') {
+        selPx.x = clampNum(drag.sx + (p.x - drag.px), 0, Math.max(0, wrapW - selPx.w), 0);
+        selPx.y = clampNum(drag.sy + (p.y - drag.py), 0, Math.max(0, wrapH - selPx.h), 0);
+        paint(); return;
+      }
+      if (drag.mode === 'draw') {
+        const x0 = Math.min(drag.ax, px), y0 = Math.min(drag.ay, py);
+        selPx = { x: x0, y: y0, w: Math.max(1, Math.abs(px - drag.ax)), h: Math.max(1, Math.abs(py - drag.ay)) };
+        paint(); return;
+      }
+      const h = drag.h;
+      let L = drag.left, T = drag.top, R = drag.right, B = drag.bottom;
+      const dx = p.x - drag.px, dy = p.y - drag.py;
+      if (h.includes('w')) L = clampNum(drag.left + dx, 0, Math.max(0, R - MIN), 0);
+      if (h.includes('e')) R = clampNum(drag.right + dx, L + MIN, wrapW, wrapW);
+      if (h.includes('n')) T = clampNum(drag.top + dy, 0, Math.max(0, B - MIN), 0);
+      if (h.includes('s')) B = clampNum(drag.bottom + dy, T + MIN, wrapH, wrapH);
+      if (R - L < MIN) R = Math.min(wrapW, L + MIN);
+      if (B - T < MIN) B = Math.min(wrapH, T + MIN);
+      selPx = { x: L, y: T, w: R - L, h: B - T };
+      paint();
+    });
+    const endDrag = (e) => {
+      if (!drag) return;
+      if (drag.mode === 'draw' && (selPx.w < MIN || selPx.h < MIN)) selPx = drag.prev;
+      drag = null;
+      try { wrap.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+      paint();
+    };
+    wrap.addEventListener('pointerup', endDrag);
+    wrap.addEventListener('pointercancel', endDrag);
+    root.addEventListener('pointerdown', (e) => { if (e.target === root) closeCropEditor(); });
+    root.addEventListener('click', (e) => {
+      const b = e.target.closest && e.target.closest('[data-crop]');
+      if (!b) return;
+      const act = b.dataset.crop;
+      const crops = Object.assign({}, cropMap());
+      if (act === 'cancel') { closeCropEditor(); return; }
+      if (act === 'clear') { delete crops[w.id]; saveCfg({ cwpeCrops: crops }); closeCropEditor(); applyCropLayer(); return; }
+      if (act === 'ok') {
+        if (!wrapW) { info.textContent = '图片还没载入好，稍等…'; return; }
+        const cr = clampRect({ x: selPx.x, y: selPx.y, w: selPx.w, h: selPx.h });
+        crops[w.id] = {
+          x: +(cr.x / wrapW).toFixed(5),
+          y: +(cr.y / wrapH).toFixed(5),
+          w: +(cr.w / wrapW).toFixed(5),
+          h: +(cr.h / wrapH).toFixed(5),
+        };
+        saveCfg({ cwpeCrops: crops });
+        closeCropEditor();
+        applyCropLayer();
+      }
+    });
+    const onKey = (e) => {
+      if (e.key !== 'Escape' || e.isComposing) return;
+      e.preventDefault(); e.stopPropagation();
+      closeCropEditor();
+    };
+    window.addEventListener('keydown', onKey, true);
+    cropUi = { cleanup: () => { window.removeEventListener('keydown', onKey, true); try { media.pause?.(); } catch { /* ignore */ } try { pvMedia.pause?.(); } catch { /* ignore */ } } };
+  }
+
   function refreshGrid() {
     if (!grid) return;
     if (dot) dot.className = 'cwpe-dot' + (state.inventory ? ' ok' : '');
@@ -2830,9 +3202,16 @@ ${composerCss}
     }
     const frag = document.createDocumentFragment();
     if (state.libFilter === 'up') {
+      const upDir = (state.inventory && state.inventory.uploadDir) || '';
+      const dirBar = mk('div', 'cwpe-updir');
+      dirBar.innerHTML = '<span class="cwpe-updir-label">默认保存位置</span>'
+        + '<span class="cwpe-updir-path" title="' + esc(upDir) + '">' + esc(upDir || '（尚未获取）') + '</span>'
+        + '<button class="cwpe-tbtn" data-act="pickupdir" title="选择新的保存位置，现有上传文件会一起迁移">更改…</button>'
+        + '<button class="cwpe-tbtn" data-act="resetupdir" title="恢复到默认上传位置">恢复默认</button>';
+      frag.appendChild(dirBar);
       const up = mk('button', 'cwpe-upcard');
       up.type = 'button'; up.dataset.act = 'upload';
-      up.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 11.4V3.2"/><path d="M4.6 6.6L8 3.2l3.4 3.4"/><path d="M3 12.8h10"/></svg><span>上传本地壁纸</span>';
+      up.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 11.4V3.2"/><path d="M4.6 6.6L8 3.2l3.4 3.4"/><path d="M3 12.8h10"/></svg><span>上传本地壁纸</span><small>JPG / PNG · 图片 ≤ 50MB　MP4 · 视频 ≤ 60 秒、≤ 100MB</small>';
       frag.appendChild(up);
     }
     if (!list.length) {
@@ -2901,16 +3280,67 @@ ${composerCss}
       }).catch(() => {});
     } catch { /* ignore */ }
   }
+  const UPLOAD_MAX_IMAGE_MB = 50, UPLOAD_MAX_VIDEO_MB = 100, UPLOAD_MAX_VIDEO_SECONDS = 60;
+  function readVideoDuration(file) {
+    return new Promise((resolveP, rejectP) => {
+      const url = URL.createObjectURL(file);
+      const v = document.createElement('video');
+      let done = false;
+      let timer = 0;
+      const finish = (fn, val) => {
+        if (done) return; done = true;
+        clearTimeout(timer);
+        try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+        try { v.removeAttribute('src'); v.load(); } catch { /* ignore */ }
+        fn(val);
+      };
+      timer = setTimeout(() => finish(rejectP, new Error('读取视频时长超时')), 10000);
+      v.preload = 'metadata';
+      v.onloadedmetadata = () => finish(resolveP, Number(v.duration) || 0);
+      v.onerror = () => finish(rejectP, new Error('浏览器无法解码这个视频（建议使用 H.264 编码的 MP4）'));
+      v.src = url;
+    });
+  }
   async function onUpload(e) {
     const file = e.target.files && e.target.files[0];
     e.target.value = '';
     if (!file) return;
     const warn = panel && panel.querySelector('#cwpe-warn');
+    const showErr = (msg) => { if (warn) { warn.hidden = false; warn.textContent = msg; } };
+    const type = String(file.type || '').toLowerCase();
+    const isImage = type === 'image/jpeg' || type === 'image/png';
+    const isVideo = type === 'video/mp4';
+    if (!isImage && !isVideo) {
+      showErr('不支持的格式：' + (type || '未知') + '（仅支持 JPG / PNG 图片和 MP4 视频）');
+      return;
+    }
+    if (isImage && file.size > UPLOAD_MAX_IMAGE_MB * 1024 * 1024) {
+      showErr('图片过大（上限 ' + UPLOAD_MAX_IMAGE_MB + 'MB，当前 ' + (file.size / 1048576).toFixed(1) + 'MB）');
+      return;
+    }
+    if (isVideo) {
+      if (file.size > UPLOAD_MAX_VIDEO_MB * 1024 * 1024) {
+        showErr('视频过大（上限 ' + UPLOAD_MAX_VIDEO_MB + 'MB，当前 ' + (file.size / 1048576).toFixed(1) + 'MB）');
+        return;
+      }
+      let sec = 0;
+      try { sec = await readVideoDuration(file); } catch (err) { showErr('读取视频信息失败：' + (err && err.message || err)); return; }
+      if (!Number.isFinite(sec) || !(sec > 0)) { showErr('读不到这个视频的时长（请换一个常规 MP4）'); return; }
+      if (sec > UPLOAD_MAX_VIDEO_SECONDS + 0.05) {
+        showErr('视频时长 ' + sec.toFixed(1) + ' 秒，超过上限 ' + UPLOAD_MAX_VIDEO_SECONDS + ' 秒');
+        return;
+      }
+    }
     try {
-      const res = await fetch(API('/wallpaper-engine/upload?title=' + encodeURIComponent(file.name.slice(0, 60))), {
-        method: 'POST', headers: { 'Content-Type': file.type }, body: file,
+      if (warn) { warn.hidden = false; warn.textContent = '正在上传：' + file.name + '…'; }
+      const res = await fetch(API('/cwpe/upload?title=' + encodeURIComponent(file.name.slice(0, 60))), {
+        method: 'POST', headers: { 'Content-Type': type }, body: file,
       });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
+      if (!res.ok) {
+        let msg = 'HTTP ' + res.status;
+        try { const j = await res.json(); if (j && j.error) msg = j.error; } catch { /* ignore */ }
+        throw new Error(msg);
+      }
       const entry = await res.json();
       if (entry && entry.id) {
         const list = uploadedList();
@@ -2921,8 +3351,52 @@ ${composerCss}
       if (entry && entry.id) selectWallpaper(String(entry.id));
       toggleFilter(false);
     } catch (err) {
-      if (warn) { warn.hidden = false; warn.textContent = '上传失败：' + err.message; }
+      showErr('上传失败：' + (err && err.message || err));
     }
+  }
+  async function postUploadDir(body) {
+    const res = await fetch(API('/cwpe/upload-dir'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    let out = {};
+    try { out = await res.json(); } catch { /* ignore */ }
+    return { ok: res.ok && out && out.ok !== false, out };
+  }
+  async function pickUploadDir() {
+    setWarn('正在打开目录选择框…');
+    let picked;
+    try {
+      picked = await (await fetch(API('/cwpe/pick-folder'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ description: '选择上传壁纸的默认保存位置' }),
+      })).json();
+    } catch (err) {
+      setWarn('打不开选择框：' + (err && err.message || err));
+      return;
+    }
+    if (!picked || !picked.ok) {
+      setWarn(picked && picked.error === 'cancelled' ? '已取消选择' : '没有选中目录');
+      return;
+    }
+    setWarn('正在切换保存位置：' + picked.path + '…');
+    let r;
+    try { r = await postUploadDir({ dir: picked.path, migrate: true }); }
+    catch (err) { setWarn('切换失败：' + (err && err.message || err)); return; }
+    if (!r.ok) { setWarn('切换失败：' + (r.out && r.out.error || '未知错误')); return; }
+    await refreshAll();
+    const moved = r.out && typeof r.out.migrated === 'number' ? r.out.migrated : 0;
+    setWarn('已切换到：' + (r.out.dir || picked.path) + (moved ? '（迁移了 ' + moved + ' 个文件）' : ''));
+    setTimeout(() => setWarn(''), 4000);
+  }
+  async function resetUploadDir() {
+    setWarn('正在恢复默认保存位置…');
+    let r;
+    try { r = await postUploadDir({ reset: true, migrate: true }); }
+    catch (err) { setWarn('恢复失败：' + (err && err.message || err)); return; }
+    if (!r.ok) { setWarn('恢复失败：' + (r.out && r.out.error || '未知错误')); return; }
+    await refreshAll();
+    setWarn('已恢复默认保存位置：' + (r.out.dir || ''));
+    setTimeout(() => setWarn(''), 4000);
   }
   async function refreshAll() {
     const warn = panel && panel.querySelector('#cwpe-warn');
@@ -3258,7 +3732,7 @@ ${composerCss}
         return out;
       },
     };
-    window.addEventListener('resize', () => { panelsDirty = true; try { syncChrome(); } catch { /* ignore */ } try { ensureNativeEntry(); } catch { /* ignore */ } try { syncSegs(); } catch { /* ignore */ } glassSyncLater(400); });
+    window.addEventListener('resize', () => { panelsDirty = true; try { syncChrome(); } catch { /* ignore */ } try { ensureNativeEntry(); } catch { /* ignore */ } try { syncSegs(); } catch { /* ignore */ } try { applyCropLayer(); } catch { /* ignore */ } glassSyncLater(400); });
     window.__CWPE_APPLY_CONFIG__ = () => {
       const c = cfg();
       window.__CWPE_NATIVE__ = c.cwpeWallpaper === false && c.glass === false && c.cwpeRadius === false;
