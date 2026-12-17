@@ -41,10 +41,9 @@ const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).tri
 const notes = [
   `**${VER}**`,
   '',
-  '- 壁纸自带的时间/日期开关摊在「壁纸属性」外面一行，不展开也能关（含「时间组件」分组里的开关）',
-  '- 属性表默认收成一行「壁纸属性 · N 项 ▸」，不再把壁纸网格挤出面板',
-  '- 改布尔/选项/颜色后按新 props 重开渲染 iframe，只认加载时 props 的场景也能立刻生效',
-  '- 安装包版本号改由构建脚本传入（此前固定 1.0.0）',
+  '- 修复安装向导欢迎页点左下角「卸载」报「内部错误：An attempt was made to expand the "app" constant before it was initialized」',
+  '- 卸载按钮改为按注册表卸载项 / 向导目录 / 默认目录查找 unins000.exe，不依赖尚未初始化的 {app}',
+  '- 找不到已安装的卸载程序时给出提示，不再弹内部错误',
 ].join('\n');
 
 // 远端 main 的 sha：本地 HEAD 可能因为 API 推送而和远端不同（parent 不一样），target_commitish 必须是 GitHub 认识的提交。

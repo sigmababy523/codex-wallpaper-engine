@@ -1,3 +1,9 @@
+## 1.0.29 · 修复安装向导欢迎页点「卸载」报内部错误
+
+- 启动安装包后，在还没走到「选择安装位置」页时点左下角「卸载」会弹出「内部错误：An attempt was made to expand the "app" constant before it was initialized」——`{app}` 要到选目录那页才初始化。
+- 改为按注册表卸载项（`InstallLocation` → `UninstallString`）定位已安装的 `unins000.exe`，再退到向导目录和默认目录，全程不展开 `{app}`；找不到时给提示，不再报错。
+- 安装包其余流程不变。
+
 ## 1.0.28 · 壁纸预览与移除操作
 
 - 修复壁纸缩略图底部黑色渐变与圆角边框之间的亮缝，保留悬停和选中描边。
