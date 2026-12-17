@@ -20,6 +20,14 @@ export function updateHelperEnv(env = process.env) {
     delete next.DSH_WE_DATA_DIR;
     delete next.CWPE_SHARED_DATA_DIR;
   }
+  const upload = String(env.CWPE_UPLOAD_DIR || '').trim();
+  if (upload) {
+    next.DSH_WE_UPLOAD_DIR = upload;
+    next.CWPE_UPLOAD_DIR = upload;
+  } else {
+    delete next.DSH_WE_UPLOAD_DIR;
+    delete next.CWPE_UPLOAD_DIR;
+  }
   return next;
 }
 

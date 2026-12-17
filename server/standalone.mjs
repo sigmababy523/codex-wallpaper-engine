@@ -29,7 +29,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkUpdate, startUpdate, updateStatus } from './updates.mjs';
 import { updatePageHtml } from './update-page.mjs';
-import { readRegistryEnv, resolveSharedDataDir, sameDir, mergeUploadDirs } from './data-paths.mjs';
+import { readRegistryEnv, resolveSharedDataDir, sameDir, mergeUploadDirs, isInstallUploadDir } from './data-paths.mjs';
 const PORT_ROOT = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(PORT_ROOT, '..', 'data');
 const CACHE_DIR = join(PORT_ROOT, '..', 'cache');
@@ -40,6 +40,8 @@ const CACHE_DIR = join(PORT_ROOT, '..', 'cache');
 const INHERITED_DATA_DIR = String(process.env.DSH_WE_DATA_DIR || '').trim();
 const savedConnect = readConnect();
 const entryUploadDir = String(process.env.DSH_WE_UPLOAD_DIR || '').trim();
+const entryUploadIsInternal = isInstallUploadDir(entryUploadDir, DATA_DIR);
+const explicitUploadEnv = entryUploadDir && !entryUploadIsInternal;
 const existingDir = (p) => !!p && existsSync(p);
 const inheritedShared = process.env.CWPE_SHARED_DATA_DIR || INHERITED_DATA_DIR;
 const inheritedReady = existingDir(inheritedShared) && !sameDir(inheritedShared, DATA_DIR);
@@ -56,21 +58,29 @@ process.env.DSH_WE_DATA_DIR = DATA_DIR;
 if (!process.env.DSH_WE_CACHE_DIR) process.env.DSH_WE_CACHE_DIR = CACHE_DIR;
 if (SHARED_DATA_DIR) process.env.CWPE_SHARED_DATA_DIR = SHARED_DATA_DIR;
 else delete process.env.CWPE_SHARED_DATA_DIR;
+// 1.0.31/1.0.32 的更新链会把安装目录自己的 uploads 原样继承下来；必须丢掉，
+// 否则它虽然存在，却会压过真正共享库，界面永远显示 0 张上传壁纸。
+if (entryUploadIsInternal) delete process.env.DSH_WE_UPLOAD_DIR;
 
 // 旧版更新器把安装目录的 DSH_WE_DATA_DIR 传了下去，启动后会把空的安装目录 uploads
 // 当成共享库。首次发现原库时，把那次误落进安装目录的上传补回原库；只补缺，不覆盖。
-if (SHARED_DATA_DIR && !savedConnect.sharedDataDir && !savedConnect.uploadDir && !entryUploadDir) {
+let recoveryRan = false;
+if (SHARED_DATA_DIR && !savedConnect.uploadDir && !savedConnect.uploadRecoveryDone && !explicitUploadEnv) {
   try {
     const merged = mergeUploadDirs(join(DATA_DIR, 'uploads'), join(SHARED_DATA_DIR, 'uploads'));
     if (merged.copied || merged.meta) {
       console.log(`[cwpe] recovered local uploads: copied=${merged.copied} skipped=${merged.skipped} meta=${merged.meta}`);
     }
+    recoveryRan = true;
   } catch (err) {
     console.error('[cwpe] local upload recovery failed (continuing):', err && err.message);
   }
 }
-if (SHARED_DATA_DIR && savedConnect.sharedDataDir !== SHARED_DATA_DIR) {
-  try { writeConnect({ sharedDataDir: SHARED_DATA_DIR }); } catch { /* ignore */ }
+const connectPatch = {};
+if (SHARED_DATA_DIR && savedConnect.sharedDataDir !== SHARED_DATA_DIR) connectPatch.sharedDataDir = SHARED_DATA_DIR;
+if (recoveryRan && savedConnect.uploadRecoveryDone !== true) connectPatch.uploadRecoveryDone = true;
+if (Object.keys(connectPatch).length) {
+  try { writeConnect(connectPatch); } catch { /* ignore */ }
 }
 
 // 上传默认位置：用户在面板里选过的目录（data/connect.json 的 uploadDir）优先于 DSH 共享上传库；
@@ -83,6 +93,8 @@ if (!process.env.DSH_WE_UPLOAD_DIR) {
   const sharedUploads = SHARED_DATA_DIR ? join(SHARED_DATA_DIR, 'uploads') : '';
   if (sharedUploads && existsSync(sharedUploads)) process.env.DSH_WE_UPLOAD_DIR = sharedUploads;
 }
+if (process.env.DSH_WE_UPLOAD_DIR) process.env.CWPE_UPLOAD_DIR = process.env.DSH_WE_UPLOAD_DIR;
+else delete process.env.CWPE_UPLOAD_DIR;
 try {
   mkdirSync(DATA_DIR, { recursive: true });
   const target = join(DATA_DIR, 'config.json');

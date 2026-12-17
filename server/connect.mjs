@@ -51,11 +51,12 @@ export function readConnect() {
       steamRoots: Array.isArray(j.steamRoots) ? j.steamRoots.filter((s) => typeof s === 'string' && s) : [],
       uploadDir: typeof j.uploadDir === 'string' ? j.uploadDir : '',
       sharedDataDir: typeof j.sharedDataDir === 'string' ? j.sharedDataDir : '',
+      uploadRecoveryDone: j.uploadRecoveryDone === true,
       tutorialDone: j.tutorialDone === true,
       updatedAt: j.updatedAt || null,
     };
   } catch {
-    return { steamRoots: [], uploadDir: '', sharedDataDir: '', tutorialDone: false, updatedAt: null };
+    return { steamRoots: [], uploadDir: '', sharedDataDir: '', uploadRecoveryDone: false, tutorialDone: false, updatedAt: null };
   }
 }
 
@@ -65,6 +66,7 @@ export function writeConnect(patch) {
     steamRoots: Array.isArray(patch.steamRoots) ? patch.steamRoots : cur.steamRoots,
     uploadDir: patch.uploadDir !== undefined ? patch.uploadDir : cur.uploadDir,
     sharedDataDir: patch.sharedDataDir !== undefined ? patch.sharedDataDir : cur.sharedDataDir,
+    uploadRecoveryDone: patch.uploadRecoveryDone !== undefined ? !!patch.uploadRecoveryDone : cur.uploadRecoveryDone,
     tutorialDone: patch.tutorialDone !== undefined ? !!patch.tutorialDone : cur.tutorialDone,
     updatedAt: new Date().toISOString(),
   };

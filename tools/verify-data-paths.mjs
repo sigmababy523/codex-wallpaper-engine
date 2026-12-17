@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { mergeUploadDirs, normalizeDir, readRegistryEnv, resolveSharedDataDir, sameDir } from '../server/data-paths.mjs';
+import { isInstallUploadDir, mergeUploadDirs, normalizeDir, readRegistryEnv, resolveSharedDataDir, sameDir } from '../server/data-paths.mjs';
 import { updateHelperEnv } from '../server/updates.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'cwpe-data-paths-'));
@@ -17,6 +17,8 @@ try {
   assert.equal(normalizeDir(`"${installData}"`), resolve(installData));
   assert.equal(normalizeDir('  '), '');
   if (process.platform === 'win32') assert.equal(sameDir(installData.toUpperCase(), installData), true);
+  assert.equal(isInstallUploadDir(join(installData, 'uploads'), installData), true);
+  assert.equal(isInstallUploadDir(join(shared, 'uploads'), installData), false);
 
   assert.equal(resolveSharedDataDir({
     inherited: installData,
@@ -74,6 +76,13 @@ try {
 
   assert.equal(updateHelperEnv({ DSH_WE_DATA_DIR: installData, CWPE_SHARED_DATA_DIR: shared }).DSH_WE_DATA_DIR, shared);
   assert.equal(updateHelperEnv({ DSH_WE_DATA_DIR: installData }).DSH_WE_DATA_DIR, undefined);
+  assert.equal(updateHelperEnv({
+    DSH_WE_DATA_DIR: installData,
+    CWPE_SHARED_DATA_DIR: shared,
+    CWPE_UPLOAD_DIR: join(shared, 'uploads'),
+    DSH_WE_UPLOAD_DIR: join(installData, 'uploads'),
+  }).DSH_WE_UPLOAD_DIR, join(shared, 'uploads'));
+  assert.equal(updateHelperEnv({ DSH_WE_UPLOAD_DIR: join(installData, 'uploads') }).DSH_WE_UPLOAD_DIR, undefined);
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

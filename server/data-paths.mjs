@@ -27,6 +27,12 @@ export function sameDir(a, b, platform = process.platform) {
   return platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y;
 }
 
+/** 安装目录自己的默认上传目录（被旧更新器误传进环境变量的那个路径）。 */
+export function isInstallUploadDir(uploadDir, installDataDir, platform = process.platform) {
+  return !!uploadDir && !!installDataDir
+    && sameDir(uploadDir, join(installDataDir, 'uploads'), platform);
+}
+
 /** 读取用户/系统环境变量在注册表里的原始值；非 Windows 或查询失败返回空串。 */
 export function readRegistryEnv(name, { platform = process.platform, execFile = execFileSync } = {}) {
   if (platform !== 'win32' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(String(name || ''))) return '';
