@@ -15,7 +15,7 @@
 ## 下载哪个
 
 ```
-cwpe-1.0.30-setup.exe      ← 就这一个文件，装和卸都在里面（约 6 MB）
+cwpe-1.0.31-setup.exe      ← 就这一个文件，装和卸都在里面（约 6 MB）
 ```
 
 双击 setup 是标准的 Windows 安装向导：许可协议 → 选择安装位置（带磁盘占用提示）→ 选择附加任务（开机自启 / 安装后启动 Codex / 桌面快捷方式）→ 安装进度 → 完成。
@@ -23,11 +23,11 @@ cwpe-1.0.30-setup.exe      ← 就这一个文件，装和卸都在里面（约 
 
 安装包不带 Node 运行时：安装时检测系统里的 Node 22+，没有就自动下载官方 win-x64 包（31 MB，校验 SHA-256 后只取 `node.exe` 放进安装目录的 `runtime\`）。这一步在向导的进度页里完成。
 
-从 v1.0.30 起，启动时会在后台检查 [GitHub 正式版](https://github.com/sigmababy523/codex-wallpaper-engine/releases/latest)，也可在壁纸面板右上角点「检查更新」。发现新版后可点「立即更新」：自动下载并校验安装包、静默安装、重启壁纸服务，完成后页面自动刷新（安装期间壁纸会短暂消失几秒，不需要关闭 Codex），或点「稍后」跳过。
+从 v1.0.30 起，启动时会在后台检查 [GitHub 正式版](https://github.com/sigmababy523/codex-wallpaper-engine/releases/latest)，也可在壁纸面板右上角点「检查更新」。发现新版后可点「立即更新」：自动下载并校验安装包、静默安装、重启壁纸服务，完成后页面自动刷新（安装期间壁纸会短暂消失几秒，不需要关闭 Codex），或点「稍后」跳过。从 v1.0.31 起，点「立即更新」会在默认浏览器打开一个进度页，显示下载百分比、安装与重启进度，不需要盯住壁纸面板。
 
 ## 安装
 
-1. 双击 `cwpe-1.0.30-setup.exe`，UAC 确认一次
+1. 双击 `cwpe-1.0.31-setup.exe`，UAC 确认一次
 2. 同意许可协议（MIT）
 3. 选安装位置，默认 `C:\Program Files\CodexWallpaper`
 4. 勾选：开机自启（推荐）、安装完成后启动 Codex、需要的话再勾桌面快捷方式
@@ -129,7 +129,7 @@ cwpe-1.0.30-setup.exe      ← 就这一个文件，装和卸都在里面（约 
 ## 目录结构
 
 ```
-cwpe-1.0.30-setup.exe   安装包（Inno Setup 编译产物，就是这个 exe 干的活）
+cwpe-1.0.31-setup.exe   安装包（Inno Setup 编译产物，就是这个 exe 干的活）
 installer\
   ├ cwpe.iss           安装向导脚本：页面顺序、选项、装完调用哪个脚本
   ├ wizard.bmp         向导左侧图片

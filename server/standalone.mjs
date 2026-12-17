@@ -28,6 +28,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkUpdate, startUpdate, updateStatus } from './updates.mjs';
+import { updatePageHtml } from './update-page.mjs';
 const PORT_ROOT = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(PORT_ROOT, '..', 'data');
 const CACHE_DIR = join(PORT_ROOT, '..', 'cache');
@@ -513,10 +514,31 @@ async function main() {
     handler: (req, res) => sendJson(res, updateStatus()),
   });
   router.register({
+    kind: 'exact', method: 'GET', path: '/cwpe/update/page',
+    handler: (req, res) => {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(updatePageHtml());
+    },
+  });
+  router.register({
     kind: 'exact', method: 'POST', path: '/cwpe/update/apply',
     handler: async (req, res) => {
       const out = await startUpdate(join(PORT_ROOT, '..'));
-      sendJson(res, out, out && out.ok ? 200 : (out && out.error === 'no-update' ? 409 : 502));
+      let opened = false;
+      try {
+        const u = new URL(req.url || '/', 'http://127.0.0.1');
+        if (out && out.ok && process.platform === 'win32' && u.searchParams.get('open') !== '0') {
+          const pageUrl = `http://127.0.0.1:${PORT}/cwpe/update/page`;
+          const c = spawn(process.env.ComSpec || 'cmd.exe', ['/c', 'start', '', pageUrl], {
+            detached: true, stdio: 'ignore', windowsHide: true,
+          });
+          c.on('error', () => { /* ignore */ });
+          c.unref();
+          opened = true;
+        }
+      } catch { /* ignore */ }
+      sendJson(res, Object.assign({}, out, { opened }), out && out.ok ? 200 : (out && out.error === 'no-update' ? 409 : 502));
     },
   });
 
