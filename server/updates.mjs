@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, openSync, readSync, closeSync, readFileSync, unlinkSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, openSync, readSync, closeSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -93,44 +93,92 @@ export async function startUpdate(root) {
   return { ok: true, ...updateStatus() };
 }
 
+async function hashFile(path) {
+  const hash = createHash('sha256');
+  await new Promise((resolve, reject) => {
+    const rs = createReadStream(path);
+    rs.on('data', (chunk) => hash.update(chunk));
+    rs.on('error', reject);
+    rs.on('end', resolve);
+  });
+  return hash.digest('hex');
+}
+
 async function runDownload(info, exe, version, root) {
   let ws = null;
   try {
-    const res = await fetch(info.download, {
-      headers: { Accept: 'application/octet-stream', 'User-Agent': `CodexWallpaper/${info.current}` },
-      signal: AbortSignal.timeout(UPDATE_MS),
-    });
-    if (!res.ok || !res.body) throw new Error(`下载安装包失败（HTTP ${res.status}）`);
-    let total = Number(res.headers.get('content-length')) || Number(info.size) || 0;
-    if (total > MAX_SETUP_BYTES) throw new Error('安装包超过大小上限');
-    job.total = total;
-    ws = createWriteStream(exe);
-    const hash = createHash('sha256');
-    let received = 0;
-    let painted = 0;
-    for await (const chunk of res.body) {
-      const buf = Buffer.from(chunk);
-      received += buf.length;
-      if (received > MAX_SETUP_BYTES) throw new Error('安装包超过大小上限');
-      hash.update(buf);
-      await new Promise((resolve, reject) => ws.write(buf, (err) => (err ? reject(err) : resolve())));
-      const now = Date.now();
-      if (now - painted > 250) {
-        painted = now;
-        job.received = received;
-        total = Math.max(total, received);
+    const started = Date.now();
+    let received = existsSync(exe) ? statSync(exe).size : 0;
+    let total = Number(info.size) || 0;
+    let attempt = 0;
+    for (;;) {
+      attempt++;
+      if (attempt > 12) throw new Error('下载多次中断，请检查网络后重试');
+      if (Date.now() - started > UPDATE_MS) throw new Error('下载超时，请重试');
+      received = existsSync(exe) ? statSync(exe).size : 0;
+      job.state = 'downloading';
+      job.message = attempt > 1 ? `下载中断，正在续传（第 ${attempt} 次）` : '正在下载安装包';
+      job.received = received;
+      job.total = Math.max(total, received);
+      job.percent = job.total ? Math.min(99, Math.floor((received / job.total) * 100)) : 0;
+      let progressed = false;
+      try {
+        const headers = { Accept: 'application/octet-stream', 'User-Agent': `CodexWallpaper/${info.current}` };
+        if (received > 0) headers.Range = `bytes=${received}-`;
+        const res = await fetch(info.download, { headers, signal: AbortSignal.timeout(10 * 60 * 1000) });
+        if (res.status === 416 && total && received >= total) { try { await res.body?.cancel(); } catch { /* ignore */ } break; }
+        if (res.status !== 200 && res.status !== 206) throw new Error(`下载安装包失败（HTTP ${res.status}）`);
+        if (!res.body) throw new Error('下载安装包失败（空响应）');
+        if (res.status === 200 && received > 0) { received = 0; total = 0; }
+        if (res.status === 206) {
+          const m = /bytes\s+(\d+)-/.exec(res.headers.get('content-range') || '');
+          if (!m || Number(m[1]) !== received) throw new Error('续传分段不匹配');
+        }
+        const len = Number(res.headers.get('content-length')) || 0;
+        if (!total) total = received + len;
+        if (total > MAX_SETUP_BYTES) throw new Error('安装包超过大小上限');
         job.total = total;
-        job.percent = total ? Math.min(99, Math.floor((received / total) * 100)) : 0;
+        ws = createWriteStream(exe, { flags: received > 0 ? 'a' : 'w' });
+        let painted = 0;
+        for await (const chunk of res.body) {
+          const buf = Buffer.from(chunk);
+          received += buf.length;
+          if (received > MAX_SETUP_BYTES) throw new Error('安装包超过大小上限');
+          await new Promise((resolve, reject) => ws.write(buf, (err) => (err ? reject(err) : resolve())));
+          progressed = true;
+          const now = Date.now();
+          if (now - painted > 250) {
+            painted = now;
+            job.received = received;
+            job.total = Math.max(total, received);
+            job.percent = job.total ? Math.min(99, Math.floor((received / job.total) * 100)) : 0;
+          }
+        }
+        await new Promise((resolve, reject) => { ws.once('finish', resolve); ws.once('error', reject); ws.end(); });
+        ws = null;
+        const have = existsSync(exe) ? statSync(exe).size : 0;
+        if (total && have < total) throw new Error('下载未完成');
+        if (total && have > total) throw new Error('安装包大小异常');
+        received = have;
+        break;
+      } catch (err) {
+        try { if (ws) ws.destroy(); } catch { /* ignore */ }
+        ws = null;
+        if (!progressed) await new Promise((r) => setTimeout(r, 1500));
       }
     }
-    await new Promise((resolve, reject) => { ws.once('finish', resolve); ws.once('error', reject); ws.end(); });
-    ws = null;
     job.received = received;
     job.percent = 100;
-    if (info.size && received !== info.size) throw new Error('安装包大小校验失败');
+    if (info.size && received !== info.size) {
+      try { unlinkSync(exe); } catch { /* ignore */ }
+      throw new Error('安装包大小校验失败');
+    }
     if (info.sha256) {
-      const got = hash.digest('hex');
-      if (got !== info.sha256) throw new Error('安装包内容校验失败');
+      const got = await hashFile(exe);
+      if (got !== info.sha256) {
+        try { unlinkSync(exe); } catch { /* ignore */ }
+        throw new Error('安装包内容校验失败');
+      }
     }
     const fd = openSync(exe, 'r');
     const head = Buffer.alloc(2);
@@ -150,7 +198,6 @@ async function runDownload(info, exe, version, root) {
     job.message = '正在安装并重启壁纸服务';
   } catch (err) {
     try { if (ws) ws.destroy(); } catch { /* ignore */ }
-    try { if (existsSync(exe)) unlinkSync(exe); } catch { /* ignore */ }
     if (job) {
       job.state = 'error';
       job.percent = 0;
