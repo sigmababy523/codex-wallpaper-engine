@@ -30,6 +30,7 @@ import { fileURLToPath } from 'node:url';
 import { autoPrepareUpdate, checkUpdate, installUpdate, startUpdate, updateStatus } from './updates.mjs';
 import { updatePageHtml } from './update-page.mjs';
 import { readRegistryEnv, resolveSharedDataDir, sameDir, mergeUploadDirs, isInstallUploadDir } from './data-paths.mjs';
+import { renameUploadMeta } from './upload-meta.mjs';
 const PORT_ROOT = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(PORT_ROOT, '..', 'data');
 const CACHE_DIR = join(PORT_ROOT, '..', 'cache');
@@ -335,11 +336,23 @@ async function main() {
     res.end(JSON.stringify(obj));
   };
   const readBody = (req) => new Promise((resolve) => {
-    let raw = '';
-    req.on('data', (c) => { raw += c; if (raw.length > 65536) req.destroy(); });
-    req.on('end', () => {
-      try { resolve(raw ? JSON.parse(raw) : {}); } catch { resolve({}); }
+    const chunks = [];
+    let size = 0;
+    let done = false;
+    const finish = (value) => { if (!done) { done = true; resolve(value); } };
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > 65536) { finish({}); req.destroy(); return; }
+      chunks.push(c);
     });
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        finish(raw ? JSON.parse(raw) : {});
+      } catch { finish({}); }
+    });
+    req.on('error', () => finish({}));
+    req.on('aborted', () => finish({}));
   });
 
   router.register({
@@ -395,8 +408,32 @@ async function main() {
       const target = parsed.uploadDir || dir;
       const saved = writeConnect({ uploadDir: reset ? '' : target });
       process.env.DSH_WE_UPLOAD_DIR = target;
+      process.env.CWPE_UPLOAD_DIR = target;
       console.log('[cwpe] upload dir -> ' + target + (parsed.migrated ? ' (migrated ' + parsed.migrated + ')' : ''));
       sendJson(res, Object.assign({}, parsed, { ok: true, dir: target, saved: saved.ok }));
+    },
+  });
+  // 重命名已上传的单张壁纸（只改 .meta.json 的 title，保留 sha256 / contentrating）。
+  router.register({
+    kind: 'exact', path: '/cwpe/rename', method: 'POST',
+    handler: async (req, res) => {
+      const body = await readBody(req);
+      let dir = String(process.env.DSH_WE_UPLOAD_DIR || '').trim();
+      if (!dir) {
+        try {
+          const cfg = JSON.parse(readFileSync(join(DATA_DIR, 'config.json'), 'utf8'));
+          if (cfg && typeof cfg.uploadDir === 'string') dir = cfg.uploadDir.trim();
+        } catch { /* ignore */ }
+      }
+      if (!dir) dir = join(DATA_DIR, 'uploads');
+      if (!dir) { sendJson(res, { ok: false, error: '还没有上传目录' }, 400); return; }
+      try {
+        const out = await renameUploadMeta(dir, body && body.id, body && body.title);
+        sendJson(res, Object.assign({ ok: true }, out));
+      } catch (err) {
+        const code = err && err.code === 'ENOENT' ? 404 : 400;
+        sendJson(res, { ok: false, error: String((err && err.message) || err) }, code);
+      }
     },
   });
   // 上传入口：先校验格式 / 大小 / 视频时长与分辨率，通过后原样转发给上游 /wallpaper-engine/upload。

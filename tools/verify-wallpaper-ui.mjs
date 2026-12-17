@@ -31,7 +31,7 @@ try {
   await page.goto('http://fixture.test');
   await page.evaluate(() => {
     const wallpapers = Array.from({ length: 242 }, (_, i) => ({
-      id: String(i),
+      id: i === 6 ? 'up-test-0006' : String(i),
       title: `风景 0${i + 1}`,
       preview: `/img2${i % 6}.jpg`,
       type: i % 2 ? 'video' : 'image',
@@ -42,8 +42,17 @@ try {
     window.updateInstall = { ok: true, state: 'installing', version: '1.0.27', percent: 100, current: '1.0.26' };
     window.updateState = { state: 'idle', current: '1.0.26' };
     window.updateCalls = [];
+    window.renameCalls = [];
     window.fetch = async (url, opts) => {
       const u = String(url);
+      if (u.endsWith('/cwpe/rename')) {
+        const body = JSON.parse((opts && opts.body) || '{}');
+        const item = wallpapers.find((x) => x.id === body.id);
+        if (!item) return Response.json({ ok: false, error: 'not found' }, { status: 404 });
+        item.title = body.title;
+        window.renameCalls.push(body);
+        return Response.json({ ok: true, id: body.id, title: body.title });
+      }
       if (u.endsWith('/cwpe/update')) {
         if (!window.updateResult) throw new Error('offline');
         return Response.json(window.updateResult);
@@ -98,7 +107,17 @@ try {
     assert.ok(metrics.footBottom <= metrics.boxBottom + 0.5, `${label}: crop footer clipped by box ${JSON.stringify(metrics)}`);
     assert.ok(metrics.footBottom <= metrics.vh + 0.5, `${label}: crop footer off-screen ${JSON.stringify(metrics)}`);
     assert.equal(metrics.side, 'flex', `${label}: crop preview column hidden`);
-    console.log('crop dialog', label, metrics);
+    const fixed = await page.evaluate(() => {
+      const fr = document.querySelector('#cwpe-crop-frame').getBoundingClientRect();
+      const handles = document.querySelectorAll('#cwpe-crop .cwpe-crop-handle').length;
+      const zoom = document.querySelector('#cwpe-crop-zoom');
+      return { ratio: fr.width / fr.height, handles, hasZoom: !!zoom, zoomMax: zoom && zoom.max };
+    });
+    assert.equal(fixed.handles, 0, `${label}: fixed crop must not expose resize handles`);
+    assert.equal(fixed.hasZoom, true, `${label}: fixed crop needs zoom slider`);
+    assert.equal(fixed.zoomMax, '8', `${label}: fixed crop zoom range`);
+    assert.ok(Math.abs(fixed.ratio - metrics.vw / metrics.vh) < 0.01, `${label}: crop frame ratio not window ratio ${JSON.stringify(fixed)}`);
+    console.log('crop dialog', label, metrics, fixed);
   };
   const closeCrop = async () => {
     await page.click('[data-crop="cancel"]');
@@ -138,6 +157,7 @@ try {
   await page.evaluate(() => { window.updateState = { state: 'downloading', version: '1.0.27', percent: 42, current: '1.0.26' }; });
   await page.click('.cwpe-check');
   await page.waitForFunction(() => document.querySelector('.cwpe-check').textContent.includes('下载中 42%'));
+  assert.equal(await page.$eval('#cwpe-ver', (el) => el.textContent), 'v1.0.26');
   await page.evaluate(() => { window.updateResult = null; });
   await page.click('.cwpe-check');
   await page.waitForFunction(() => document.querySelector('.cwpe-check').textContent.includes('检查失败'));
@@ -215,6 +235,16 @@ try {
   assert.equal(await page.$eval('.cwpe-item.cur', (el) => el.dataset.wid), '2');
   await openCrop('950x800');
   await closeCrop();
+  await page.$eval('[data-wid="up-test-0006"] .cwpe-pick', (el) => el.click());
+  await page.waitForSelector('.cwpe-ren');
+  await page.$eval('.cwpe-ren', (el) => el.click());
+  await page.waitForSelector('#cwpe-rename');
+  await page.$eval('#cwpe-rename input', (el) => { el.value = ''; });
+  await page.type('#cwpe-rename input', '测试重命名');
+  await page.$eval('#cwpe-rename button:last-child', (el) => el.click());
+  await page.waitForFunction(() => !document.querySelector('#cwpe-rename') && document.querySelector('#cwpe-hero .nm').textContent === '测试重命名');
+  assert.deepEqual(await page.evaluate(() => window.renameCalls), [{ id: 'up-test-0006', title: '测试重命名' }]);
+  await page.waitForFunction(() => document.querySelector('[data-wid="up-test-0006"]') && document.querySelector('[data-wid="up-test-0006"]').textContent.includes('测试重命名'));
   await page.click('.cwpe-adjust summary');
   await page.click('[data-fps="pause"]');
   assert.equal(await page.$eval('[data-fps="pause"]', (b) => b.getAttribute('aria-pressed')), 'true');
