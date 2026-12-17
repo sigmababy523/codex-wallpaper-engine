@@ -161,6 +161,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass main:is(.main-surface,[data-app
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is( [class~="bg-surface"][class~="rounded-s-xl-base"], [class~="bg-surface"][class~="inset-y-0"][class~="end-0"] ){background: transparent !important;background-color: transparent !important;background-image: none !important;}
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is([class*="shiftWithTranscript-"])::before, html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is([class*="shiftWithTranscript-"])::after{background: transparent !important;background-image: none !important;}
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade"]{background: transparent !important;background-image: none !important;backdrop-filter: none !important;-webkit-backdrop-filter: none !important;}
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [data-sticky]::before{background: transparent !important;background-image: none !important;box-shadow: none !important;}
 
 ${c.cwpeGlassSidebar === false ? '' : `
 html.cwpe-glass ${PEEK_GLASS}{
@@ -3173,11 +3174,35 @@ ${composerCss}
       ty: (ch - wantH * s) / 2 - (oy + crop.y * ih * b) * s,
     };
   }
+  /**
+   * 把“裁剪选区铺满 cw×ch 盒”直接摆成绝对盒子（不靠 scale）。
+   * 用 transform: scale 会把元素自己的裁剪框一起放大并移位：选区顶边超出媒体盒时，
+   * 上面那段被 object-fit 裁掉，露出页面底色（裁剪图 y>0 时顶部的白条）。
+   * 这里改成元素盒 = 整张图的尺寸，用 left/top 把选区摆到正好盖住目标盒，盒子始终包住选区。
+   */
+  function placeCroppedMedia(node, iw, ih, crop, cw, ch, ex, ey) {
+    const b = Math.max(cw / iw, ch / ih);
+    const ox = (cw - iw * b) / 2, oy = (ch - ih * b) / 2;
+    const t = cropPlacement(iw, ih, crop, cw, ch, cw, ch);
+    for (const [k, v] of [
+      ['width', (iw * b * t.s).toFixed(2) + 'px'],
+      ['height', (ih * b * t.s).toFixed(2) + 'px'],
+      ['left', (ex + t.tx + ox * t.s).toFixed(2) + 'px'],
+      ['top', (ey + t.ty + oy * t.s).toFixed(2) + 'px'],
+      ['right', 'auto'], ['bottom', 'auto'],
+      ['max-width', 'none'], ['max-height', 'none'],
+      ['object-fit', 'cover'],
+    ]) node.style.setProperty(k, v, 'important');
+    node.style.removeProperty('transform');
+  }
   function applyCropLayer() {
     const el = document.getElementById(LAYER_ID);
     if (!el) return;
     const w = state.current;
     const crop = canCrop(w) ? cropOf(w) : null;
+    const d = layerHeadroom();
+    const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 720;
     for (const node of el.children) {
       if (node.id === 'cwpe-plate') continue;
       const tag = node.tagName;
@@ -3185,20 +3210,16 @@ ${composerCss}
       if (!crop) {
         node.style.removeProperty('transform');
         node.style.removeProperty('transform-origin');
-        node.style.removeProperty('object-fit');
-        if (node.style.objectFit !== fitCss()) node.style.objectFit = fitCss();
+        mediaEl(node);
+        node.style.setProperty('object-fit', fitCss(), 'important');
         continue;
       }
       const iw = tag === 'IMG' ? node.naturalWidth : node.videoWidth;
       const ih = tag === 'IMG' ? node.naturalHeight : node.videoHeight;
       if (!iw || !ih) continue;
-      const ew = node.offsetWidth, eh = node.offsetHeight;
+      const ew = vw + d * 2, eh = vh + d * 2;
       if (ew < 2 || eh < 2) continue;
-      // 选区贴到视差媒体盒本身（不是视口），再叠加视差变量；否则指针一动就会露出选区外的内容。
-      const t = cropPlacement(iw, ih, crop, ew, eh, ew, eh);
-      node.style.setProperty('object-fit', 'cover', 'important');
-      node.style.setProperty('transform-origin', '0 0', 'important');
-      node.style.setProperty('transform', 'translate3d(var(--cwpe-px, 0px), var(--cwpe-py, 0px), 0) translate(' + t.tx.toFixed(2) + 'px, ' + t.ty.toFixed(2) + 'px) scale(' + t.s.toFixed(5) + ')', 'important');
+      placeCroppedMedia(node, iw, ih, crop, ew, eh, -d, -d);
     }
   }
   function closeCropEditor() {
@@ -3329,8 +3350,7 @@ ${composerCss}
     };
     const paintPreview = () => {
       if (!iw || !ih || !frameW) return;
-      const t = cropPlacement(iw, ih, cropNow(), PVW, PVH, PVW, PVH);
-      pvMedia.style.transform = 'translate(' + t.tx.toFixed(2) + 'px, ' + t.ty.toFixed(2) + 'px) scale(' + t.s.toFixed(4) + ')';
+      placeCroppedMedia(pvMedia, iw, ih, cropNow(), PVW, PVH, 0, 0);
     };
     const paint = () => {
       if (!frameW) return;
