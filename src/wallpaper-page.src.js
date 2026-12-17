@@ -2157,7 +2157,7 @@ ${composerCss}
           <div class="cwpe-actions">
             <button class="cwpe-tbtn" data-act="refresh">刷新</button>
             <button class="cwpe-tbtn" data-act="connlib">连接库</button>
-            <button class="cwpe-tbtn" data-act="crop" title="框选壁纸显示区域（图片 / 视频）">框选</button>
+            <button class="cwpe-tbtn" data-act="crop" title="选择壁纸显示边框（图片 / 视频）">边框</button>
           </div>
         </div>
         </div>
@@ -3100,8 +3100,8 @@ ${composerCss}
   }
   function openCropEditor() {
     const w = state.current;
-    if (!w) { setWarn('先选一张壁纸再框选'); return; }
-    if (!canCrop(w)) { setWarn('框选暂时只支持图片和视频壁纸'); return; }
+    if (!w) { setWarn('先选一张壁纸再选边框'); return; }
+    if (!canCrop(w)) { setWarn('边框暂时只支持图片和视频壁纸'); return; }
     closeCropEditor();
     const docW = Math.max(320, window.innerWidth || 1280), docH = Math.max(240, window.innerHeight || 720);
     const src = BASE + ((w.type === 'video' && w.media) ? w.media : (w.media || w.preview));
@@ -3109,13 +3109,13 @@ ${composerCss}
     root.id = 'cwpe-crop';
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-modal', 'true');
-    root.setAttribute('aria-label', '框选壁纸显示区域');
+    root.setAttribute('aria-label', '选择壁纸显示边框');
     root.style.cssText = 'position:fixed;inset:0;z-index:2147483020;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;color:#f3f4f6;';
     const box = document.createElement('div');
     box.style.cssText = 'display:flex;flex-direction:column;gap:10px;max-width:94vw;max-height:94vh;padding:16px 18px;border-radius:12px;background:#17171c;border:1px solid rgba(255,255,255,.14);box-shadow:0 18px 60px rgba(0,0,0,.55);';
     const head = document.createElement('div');
     head.style.cssText = 'display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;';
-    head.innerHTML = '<b style="font-size:14px;">框选显示区域</b><span style="font-size:11.5px;color:#9ca3af;">在图上拖出任意比例的框；拖四角或四边改大小，拖框内移动</span>';
+    head.innerHTML = '<b style="font-size:14px;">选择显示边框</b><span style="font-size:11.5px;color:#9ca3af;">在图上拖出显示区域；拖四角或四边改大小，拖框内移动</span>';
     const rowEl = document.createElement('div');
     rowEl.style.cssText = 'display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;';
     const stage = document.createElement('div');
@@ -3365,7 +3365,7 @@ ${composerCss}
       frag.appendChild(dirBar);
       const up = mk('button', 'cwpe-upcard');
       up.type = 'button'; up.dataset.act = 'upload';
-      up.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 11.4V3.2"/><path d="M4.6 6.6L8 3.2l3.4 3.4"/><path d="M3 12.8h10"/></svg><span>上传本地壁纸</span><small>JPG / PNG · 图片 ≤ 50MB　MP4 · 视频 ≤ 60 秒、≤ 100MB</small>';
+      up.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 11.4V3.2"/><path d="M4.6 6.6L8 3.2l3.4 3.4"/><path d="M3 12.8h10"/></svg><span>上传本地壁纸</span><small>JPG / PNG · 图片 ≤ 50MB　MP4 · 视频 ≤ 60 秒、≤ 100MB<br>上传后可选显示边框</small>';
       frag.appendChild(up);
     }
     if (!list.length) {
@@ -3502,8 +3502,12 @@ ${composerCss}
         state.libFilter = 'up'; saveCfg({ cwpeLibTab: 'up' });
       }
       await refreshAll();
-      if (entry && entry.id) selectWallpaper(String(entry.id));
       toggleFilter(false);
+      if (entry && entry.id) {
+        selectWallpaper(String(entry.id));
+        // 上传完成后直接进入显示边框选择，用户不必再单独点「框选」。
+        if (state.current && String(state.current.id) === String(entry.id)) openCropEditor();
+      }
     } catch (err) {
       showErr('上传失败：' + (err && err.message || err));
     }
