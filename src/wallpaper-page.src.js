@@ -300,6 +300,9 @@ html.cwpe-glass ${PEEK_MOTION} > .contents > ${PEEK_ASIDE}{
 .cwpe-update-dl:hover{background:#1f7ae0 !important;}
 .cwpe-update-dl[hidden]{display:none !important;}
 .cwpe-update-dl svg{width:12px !important;height:12px !important;display:block !important;}
+.cwpe-entry--update{background:#0969da !important;border-radius:50% !important;color:#fff !important;box-shadow:0 2px 8px rgba(0,0,0,.4) !important;}
+.cwpe-entry--update::before{border-radius:50% !important;background:transparent !important;}
+.cwpe-entry--update:hover::before{background:rgba(255,255,255,.16) !important;}
 .cwpe-head .cwpe-tbtn{width: 28px !important;height: 28px !important;border-radius: 7px !important;padding: 0 !important;border-color: transparent !important;background: transparent !important;color: #a9aab4 !important;font-size: 13px !important;}
 .cwpe-head .cwpe-tbtn:hover{background: rgba(255,255,255,.08) !important;color: #fff !important;}
 .cwpe-dot{width: 7px !important;height: 7px !important;border-radius: 50% !important;background: #c95454 !important;box-shadow: 0 0 0 3px rgba(201,84,84,.14) !important;}
@@ -2385,6 +2388,7 @@ ${composerCss}
       const r = btn.getBoundingClientRect();
       if (!r.width) return;
       const t = tipEl();
+      t.textContent = btn.dataset.tip || btn.getAttribute('aria-label') || '壁纸';
       t.style.visibility = 'hidden';
       t.dataset.on = '1';
       const tw = t.offsetWidth, th = t.offsetHeight;
@@ -2407,7 +2411,11 @@ ${composerCss}
   function bindEntryTip(b) {
     // 用属性绑定，后注入的那一代直接覆盖，避免旧一代的闭包抢走点击/悬停
     b.dataset.gen = String(GEN);
-    b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); const f = window.__CWPE_TOGGLE__; if (typeof f === 'function') f(); };
+    b.onclick = (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (updateReadyVersion) { installReadyUpdate(); return; }
+      const f = window.__CWPE_TOGGLE__; if (typeof f === 'function') f();
+    };
     b.onpointerenter = () => showTip(b);
     b.onpointerleave = hideTip;
     b.onpointerdown = hideTip;
@@ -2493,18 +2501,16 @@ ${composerCss}
     if (!p) {
       entryHidden = true;
       b.style.setProperty('visibility', 'hidden', 'important');
-      placeUpdateBadge();
       return;
     }
     if (entryHidden) { entryHidden = false; b.style.removeProperty('visibility'); }
     if (b.dataset.px === String(p.left) && b.dataset.py === String(p.top)) {
       const m = b.getBoundingClientRect();
       const dx = Math.round(p.left - m.left), dy = Math.round(p.top - m.top);
-      if (!dx && !dy) { placeUpdateBadge(); return; }
+      if (!dx && !dy) return;
       b.dataset.px = String(p.left + dx); b.dataset.py = String(p.top + dy);
       b.style.setProperty('left', (p.left + dx) + 'px', 'important');
       b.style.setProperty('top', (p.top + dy) + 'px', 'important');
-      placeUpdateBadge();
       return;
     }
     b.dataset.px = String(p.left); b.dataset.py = String(p.top);
@@ -2517,7 +2523,6 @@ ${composerCss}
       b.style.setProperty('left', (p.left + dx) + 'px', 'important');
       b.style.setProperty('top', (p.top + dy) + 'px', 'important');
     }
-    placeUpdateBadge();
   }
   function ensureNativeEntry() {
     if (state.native || !document.body) return;
@@ -2540,6 +2545,8 @@ ${composerCss}
     bindEntryTip(b);
     // 老版本插在侧栏头部的那颗（克隆原生按钮），留着就是第二个入口
     for (const d of document.querySelectorAll('[data-cwpe-entry]:not(.cwpe-entry)')) d.remove();
+    // 旧版的蓝色小角标已并入入口，清掉残留
+    for (const d of document.querySelectorAll('#cwpe-update-dl')) d.remove();
     // 挂进 #root，不要留在 body 上：Codex 自己的清理逻辑会扫 body（以及 nav 里）的外来节点，
     // 每秒两次把它挪走/摘掉，我们再补回来，观感就是一闪一闪。#root 里它不碰。
     const home = entryHome();
@@ -2547,26 +2554,31 @@ ${composerCss}
     b.classList.add('cwpe-entry--rail');
     placeEntry(b);
     nativeEntry = b;
-    placeUpdateBadge();
+    paintEntryUpdate();
     syncEntryState();
   }
   let checking, updateLabelTimer, updateBusy = false;
   let updateReadyVersion = '';
   let updateWatchSeq = 0;
 
-  function updateBadgeButton() {
-    return document.getElementById('cwpe-update-dl');
-  }
-
-  function placeUpdateBadge() {
-    const badge = updateBadgeButton();
-    if (!badge) return;
-    if (!nativeEntry || !nativeEntry.isConnected) { badge.hidden = true; return; }
-    const r = nativeEntry.getBoundingClientRect();
-    if (r.width < 1) { badge.hidden = true; return; }
-    badge.hidden = false;
-    badge.style.setProperty('left', Math.max(2, Math.round(r.right - 14)) + 'px', 'important');
-    badge.style.setProperty('top', Math.max(2, Math.round(r.top - 4)) + 'px', 'important');
+  function paintEntryUpdate() {
+    const b = nativeEntry || document.querySelector('.cwpe-entry');
+    if (!b) return;
+    const ready = !!updateReadyVersion;
+    if (ready) {
+      b.classList.add('cwpe-entry--update');
+      b.dataset.version = updateReadyVersion;
+      b.dataset.tip = `壁纸引擎 ${updateReadyVersion ? 'v' + updateReadyVersion + ' ' : ''}已下载，点击安装`;
+      b.innerHTML = ICON.dl;
+      b.setAttribute('aria-label', '安装更新');
+    } else {
+      b.classList.remove('cwpe-entry--update');
+      delete b.dataset.version;
+      delete b.dataset.tip;
+      b.innerHTML = ICON.entry;
+      b.setAttribute('aria-label', '壁纸');
+    }
+    bindEntryTip(b);
   }
 
   function setUpdateReady(ready, version) {
@@ -2577,23 +2589,7 @@ ${composerCss}
       head.hidden = !ready;
       head.title = ready && v ? `安装壁纸引擎 v${v}` : '安装更新';
     }
-    let badge = updateBadgeButton();
-    if (!ready) {
-      if (badge) badge.remove();
-      return;
-    }
-    if (!badge) {
-      badge = mk('button', 'cwpe-update-dl');
-      badge.id = 'cwpe-update-dl';
-      badge.type = 'button';
-      badge.setAttribute('aria-label', '安装更新');
-      badge.innerHTML = ICON.dl;
-      badge.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); installReadyUpdate(); });
-      entryHome().appendChild(badge);
-    }
-    badge.dataset.version = v;
-    badge.title = `壁纸引擎 ${v ? 'v' + v + ' ' : ''}已下载，点击安装`;
-    placeUpdateBadge();
+    paintEntryUpdate();
   }
 
   function scheduleUpdateLabelReset() {
@@ -2646,7 +2642,7 @@ ${composerCss}
     updateBusy = true;
     updateWatchSeq++;
     clearTimeout(updateLabelTimer);
-    setUpdateReady(false);
+    if (nativeEntry) nativeEntry.dataset.tip = '正在安装更新…';
     const btn = panel && panel.querySelector('.cwpe-check');
     if (btn) { btn.disabled = true; btn.textContent = '正在安装…'; }
     try {
@@ -2673,6 +2669,7 @@ ${composerCss}
       if (st && st.state === 'error') {
         updateBusy = false;
         if (btn) { btn.disabled = false; btn.textContent = '更新失败'; btn.title = st.message || ''; scheduleUpdateLabelReset(); }
+        try { await syncUpdateStatus(); } catch { /* ignore */ }
         return;
       }
       if (st && version && st.current === version) {
@@ -2684,6 +2681,7 @@ ${composerCss}
       if (Date.now() - began > 15 * 60 * 1000) {
         updateBusy = false;
         if (btn) { btn.disabled = false; btn.textContent = '更新超时，请重试'; scheduleUpdateLabelReset(); }
+        try { await syncUpdateStatus(); } catch { /* ignore */ }
         return;
       }
       if (st && (st.state === 'installing' || st.state === 'restarting' || st.state === 'ready')) {
@@ -3266,8 +3264,10 @@ ${composerCss}
     if (ui) { try { ui.cleanup(); } catch { /* ignore */ } }
     document.getElementById('cwpe-crop')?.remove();
   }
-  function openCropEditor() {
-    const w = state.current;
+  function openCropEditor(opts) {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const pending = !!o.pending;
+    const w = o.wallpaper || state.current;
     if (!w) { setWarn('先选一张壁纸再调整显示范围'); return; }
     if (!canCrop(w)) { setWarn('裁剪暂时只支持图片和视频壁纸'); return; }
     closeCropEditor();
@@ -3497,7 +3497,11 @@ ${composerCss}
       const act = b.dataset.crop;
       const crops = Object.assign({}, cropMap());
       if (act === 'cancel') { closeCropEditor(); return; }
-      if (act === 'clear') { delete crops[w.id]; saveCfg({ cwpeCrops: crops }); closeCropEditor(); applyCropLayer(); return; }
+      if (act === 'clear') {
+        delete crops[w.id]; saveCfg({ cwpeCrops: crops }); closeCropEditor();
+        if (pending) selectWallpaper(String(w.id)); else applyCropLayer();
+        return;
+      }
       if (act === 'ok') {
         if (!frameW) { info.textContent = '图片还没载入好，稍等…'; return; }
         const cr = cropNow();
@@ -3513,7 +3517,7 @@ ${composerCss}
         };
         saveCfg({ cwpeCrops: crops });
         closeCropEditor();
-        applyCropLayer();
+        if (pending) selectWallpaper(String(w.id)); else applyCropLayer();
       }
     });
     const onKey = (e) => {
@@ -3682,18 +3686,30 @@ ${composerCss}
         throw new Error(msg);
       }
       const entry = await res.json();
-      if (entry && entry.id) {
+      const entryId = entry && entry.id ? String(entry.id) : '';
+      if (entryId) {
         const list = uploadedList();
-        if (!list.includes(String(entry.id))) saveCfg({ cwpeUploaded: list.concat(String(entry.id)) });
+        if (!list.includes(entryId)) saveCfg({ cwpeUploaded: list.concat(entryId) });
         state.libFilter = 'up'; saveCfg({ cwpeLibTab: 'up' });
       }
       await refreshAll();
       toggleFilter(false);
-      if (entry && entry.id) {
-        selectWallpaper(String(entry.id));
-        // 上传完成后直接进入显示边框选择，用户不必再单独点「框选」。
-        if (state.current && String(state.current.id) === String(entry.id)) openCropEditor();
+      if (!entryId) return;
+      const pickFresh = () => {
+        const all = (state.inventory && state.inventory.wallpapers) || [];
+        return all.find(x => String(x.id) === entryId) || null;
+      };
+      let fresh = pickFresh();
+      // 上游清单有 3 秒缓存：刚传完的第一次刷新可能还看不到新条目。
+      // 以前这里静默找不到就结束，用户要再选一次文件才行；现在等清单出现再开框选。
+      for (let i = 0; !fresh && i < 16 && alive(); i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        await refreshAll();
+        fresh = pickFresh();
       }
+      if (!fresh) { showErr('上传完成，但壁纸列表还没刷新出来，请稍后重试'); return; }
+      // 先只打开框选，用户点「完成 / 恢复整张」才真正应用；取消则保持原来的壁纸。
+      openCropEditor({ wallpaper: fresh, pending: true });
     } catch (err) {
       showErr('上传失败：' + (err && err.message || err));
     }
