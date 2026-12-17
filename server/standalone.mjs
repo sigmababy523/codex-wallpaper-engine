@@ -27,7 +27,7 @@ import { existsSync, mkdirSync, copyFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkUpdate, startUpdate, updateStatus } from './updates.mjs';
+import { autoPrepareUpdate, checkUpdate, installUpdate, startUpdate, updateStatus } from './updates.mjs';
 import { updatePageHtml } from './update-page.mjs';
 import { readRegistryEnv, resolveSharedDataDir, sameDir, mergeUploadDirs, isInstallUploadDir } from './data-paths.mjs';
 const PORT_ROOT = dirname(fileURLToPath(import.meta.url));
@@ -568,23 +568,25 @@ async function main() {
     },
   });
   router.register({
+    kind: 'exact', method: 'POST', path: '/cwpe/update/prepare',
+    handler: async (req, res) => {
+      const out = await startUpdate(join(PORT_ROOT, '..'), { autoInstall: false });
+      sendJson(res, out, out && out.ok ? 200 : (out && out.error === 'no-update' ? 409 : 502));
+    },
+  });
+  router.register({
+    kind: 'exact', method: 'POST', path: '/cwpe/update/install',
+    handler: async (req, res) => {
+      const out = await installUpdate(join(PORT_ROOT, '..'));
+      sendJson(res, out, out && out.ok ? 200 : (out && out.error === 'no-update' ? 409 : 409));
+    },
+  });
+  router.register({
     kind: 'exact', method: 'POST', path: '/cwpe/update/apply',
     handler: async (req, res) => {
-      const out = await startUpdate(join(PORT_ROOT, '..'));
-      let opened = false;
-      try {
-        const u = new URL(req.url || '/', 'http://127.0.0.1');
-        if (out && out.ok && process.platform === 'win32' && u.searchParams.get('open') !== '0') {
-          const pageUrl = `http://127.0.0.1:${PORT}/cwpe/update/page`;
-          const c = spawn(process.env.ComSpec || 'cmd.exe', ['/c', 'start', '', pageUrl], {
-            detached: true, stdio: 'ignore', windowsHide: true,
-          });
-          c.on('error', () => { /* ignore */ });
-          c.unref();
-          opened = true;
-        }
-      } catch { /* ignore */ }
-      sendJson(res, Object.assign({}, out, { opened }), out && out.ok ? 200 : (out && out.error === 'no-update' ? 409 : 502));
+      // 兼容 1.0.33 及更旧客户端：它们点「立即更新」后会轮询 status，直到服务换成新版本。
+      const out = await startUpdate(join(PORT_ROOT, '..'), { autoInstall: true });
+      sendJson(res, out, out && out.ok ? 200 : (out && out.error === 'no-update' ? 409 : 502));
     },
   });
 
@@ -694,6 +696,11 @@ async function main() {
 
   server.listen(PORT, HOST, () => {
     console.log(`[cwpe] wallpaper host listening on http://${HOST}:${PORT}/wallpaper-engine`);
+    // 像普通桌面应用一样在后台准备更新：只下载到临时目录，不安装；
+    // 校验完成后客户端才显示下载图标，由用户点击安装。
+    if (process.env.CWPE_DISABLE_AUTO_UPDATE !== '1') {
+      setTimeout(() => { void autoPrepareUpdate(join(PORT_ROOT, '..')); }, 4000).unref();
+    }
   });
 
   const shutdown = () => {

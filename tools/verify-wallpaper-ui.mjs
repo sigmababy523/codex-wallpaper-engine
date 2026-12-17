@@ -38,15 +38,28 @@ try {
     }));
     window.updateResult = { current: '1.0.26', latest: '1.0.27', available: true,
       download: 'https://github.com/sigmababy523/codex-wallpaper-engine/releases/download/v1.0.27/cwpe-1.0.27-setup.exe' };
-    window.updateApply = { ok: true, state: 'downloading', version: '1.0.27', percent: 0 };
-    window.updateState = { state: 'downloading', version: '1.0.27', percent: 42, current: '1.0.26' };
+    window.updatePrepare = { ok: true, state: 'downloading', version: '1.0.27', percent: 0 };
+    window.updateInstall = { ok: true, state: 'installing', version: '1.0.27', percent: 100, current: '1.0.26' };
+    window.updateState = { state: 'idle', current: '1.0.26' };
+    window.updateCalls = [];
     window.fetch = async (url, opts) => {
       const u = String(url);
       if (u.endsWith('/cwpe/update')) {
         if (!window.updateResult) throw new Error('offline');
         return Response.json(window.updateResult);
       }
-      if (u.endsWith('/cwpe/update/apply')) return Response.json(window.updateApply);
+      if (u.endsWith('/cwpe/update/prepare')) {
+        window.updateCalls.push('prepare');
+        return Response.json(window.updatePrepare);
+      }
+      if (u.endsWith('/cwpe/update/install')) {
+        window.updateCalls.push('install');
+        return Response.json(window.updateInstall);
+      }
+      if (u.endsWith('/cwpe/update/apply')) {
+        window.updateCalls.push('apply');
+        return Response.json({ ok: true, state: 'downloading', version: '1.0.27', percent: 0 });
+      }
       if (u.endsWith('/cwpe/update/status')) return Response.json(window.updateState);
       return Response.json({ wallpapers, tutorialDone: true });
     };
@@ -83,27 +96,34 @@ try {
   }, Array.from(edge));
   console.log('caption bottom rows', brightness);
   assert.ok(brightness.every(v => v < 90), 'white thumbnail leaked below caption');
-  await page.waitForSelector('#cwpe-update .cwpe-upgo', { timeout: 4000 });
-  assert.ok((await page.$eval('#cwpe-update', el => el.textContent)).includes('立即更新'));
-  await page.click('#cwpe-update button');
+  // 打开 Codex 时只静默准备更新，不弹网页；下载完成前不显示下载图标。
   assert.equal(await page.$('#cwpe-update'), null);
+  await page.waitForFunction(() => window.updateCalls.includes('prepare'), { timeout: 5000 });
+  assert.equal(await page.$eval('#cwpe-panel .cwpe-dl', (el) => el.hidden), true);
+  assert.equal(await page.$('#cwpe-update-dl'), null);
+  await page.evaluate(() => { window.updateState = { state: 'downloading', version: '1.0.27', percent: 42, current: '1.0.26' }; });
+  await page.click('.cwpe-check');
+  await page.waitForFunction(() => document.querySelector('.cwpe-check').textContent.includes('下载中 42%'));
   await page.evaluate(() => { window.updateResult = null; });
   await page.click('.cwpe-check');
-  await page.waitForFunction(() => document.querySelector('.cwpe-check').textContent.includes('重试'));
+  await page.waitForFunction(() => document.querySelector('.cwpe-check').textContent.includes('检查失败'));
   await page.evaluate(() => { window.updateResult = { current: '1.0.26', latest: '1.0.23', available: false }; });
   await page.click('.cwpe-check');
   await page.waitForFunction(() => document.querySelector('.cwpe-check').textContent.includes('无需更新'));
-  assert.equal(await page.$('#cwpe-update'), null);
   await page.evaluate(() => {
     window.updateResult = { current: '1.0.26', latest: '1.0.27', available: true, download: 'x' };
+    window.updateState = { state: 'downloading', version: '1.0.27', percent: 42, current: '1.0.26' };
   });
   await page.click('.cwpe-check');
-  await page.waitForSelector('#cwpe-update .cwpe-upgo', { timeout: 4000 });
-  await page.click('#cwpe-update .cwpe-upgo');
-  await page.waitForFunction(() => document.querySelector('#cwpe-update strong')?.textContent.includes('42%'));
-  await page.evaluate(() => { window.updateState = { state: 'restarting', version: '1.0.27', current: '1.0.26' }; });
-  await page.waitForFunction(() => document.querySelector('#cwpe-update strong')?.textContent.includes('正在安装'));
-  await page.evaluate(() => { document.getElementById('cwpe-update')?.remove(); });
+  await page.waitForFunction(() => document.querySelector('.cwpe-check').textContent.includes('下载中 42%'));
+  await page.evaluate(() => { window.updateState = { state: 'ready', version: '1.0.27', percent: 100, current: '1.0.26', ready: true }; });
+  await page.waitForSelector('#cwpe-update-dl', { visible: true, timeout: 4000 });
+  assert.equal(await page.$eval('#cwpe-panel .cwpe-dl', (el) => el.hidden), false);
+  assert.equal(await page.$('#cwpe-update'), null);
+  await page.click('#cwpe-update-dl');
+  await page.waitForFunction(() => window.updateCalls.includes('install'));
+  assert.ok(!(await page.evaluate(() => window.updateCalls.includes('apply'))), 'new client must not open the update webpage');
+  await page.evaluate(() => { window.updateState = { state: 'installing', version: '1.0.27', current: '1.0.26' }; });
   await page.click('[data-tab="glass"]');
   await shot('glass');
   const panes = await page.$$eval('[data-pane]', (els) =>

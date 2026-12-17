@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync, mkdirSync, openSync, readSync, closeSync, readFileSync, statSync, unlinkSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, openSync, readSync, closeSync, readFileSync, statSync, unlinkSync, readdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -9,6 +9,8 @@ const versionFile = new URL('./version.json', import.meta.url);
 const RESULT_FILE = new URL('../data/update-result.json', import.meta.url);
 const MAX_SETUP_BYTES = 512 * 1024 * 1024;
 const UPDATE_MS = 15 * 60 * 1000;
+const UPDATE_DIR = join(tmpdir(), 'cwpe-update');
+const SETUP_FILE_RE = /^cwpe-[0-9][0-9A-Za-z._-]*-setup\.exe$/i;
 
 /** 更新辅助进程只带回原共享库，不能把安装目录自己的数据路径继续传下去。 */
 export function updateHelperEnv(env = process.env) {
@@ -78,6 +80,21 @@ export function checkUpdate() {
 
 let job = null;
 
+function installerPath(version) {
+  return join(UPDATE_DIR, `cwpe-${version}-setup.exe`);
+}
+
+function cleanupOldInstallers(keepPath) {
+  try {
+    for (const name of readdirSync(UPDATE_DIR)) {
+      if (!SETUP_FILE_RE.test(name)) continue;
+      const file = join(UPDATE_DIR, name);
+      if (file === keepPath) continue;
+      try { unlinkSync(file); } catch { /* ignore */ }
+    }
+  } catch { /* ignore */ }
+}
+
 export function updateStatus() {
   const current = localVersion();
   let status = job ? { ...job } : { state: 'idle' };
@@ -89,29 +106,7 @@ export function updateStatus() {
       }
     }
   } catch { /* ignore */ }
-  return { ...status, current };
-}
-
-export async function startUpdate(root) {
-  if (job && job.state !== 'error') return { ok: true, ...updateStatus() };
-  let info;
-  try {
-    info = await checkUpdate();
-  } catch {
-    return { ok: false, error: 'update-unavailable', message: '检查更新失败，请稍后再试', ...updateStatus() };
-  }
-  if (!info.available) return { ok: false, error: 'no-update', message: '已经是最新版本', ...updateStatus() };
-  const version = info.latest;
-  const exe = join(tmpdir(), 'cwpe-update', `cwpe-${version}-setup.exe`);
-  try {
-    mkdirSync(dirname(exe), { recursive: true });
-    if (existsSync(RESULT_FILE)) unlinkSync(RESULT_FILE);
-  } catch (err) {
-    return { ok: false, error: 'update-failed', message: '无法准备更新目录：' + String((err && err.message) || err).slice(0, 160), ...updateStatus() };
-  }
-  job = { state: 'downloading', version, received: 0, total: Number(info.size) || 0, percent: 0, message: '正在下载安装包' };
-  void runDownload(info, exe, version, root);
-  return { ok: true, ...updateStatus() };
+  return { ...status, current, ready: status.state === 'ready' };
 }
 
 async function hashFile(path) {
@@ -125,28 +120,187 @@ async function hashFile(path) {
   return hash.digest('hex');
 }
 
-async function runDownload(info, exe, version, root) {
+async function installerReady(path, info) {
+  try {
+    if (!existsSync(path)) return false;
+    const st = statSync(path);
+    if (!Number.isSafeInteger(st.size) || st.size < 2 || st.size > MAX_SETUP_BYTES) return false;
+    if (info.size && st.size !== info.size) return false;
+    const fd = openSync(path, 'r');
+    const head = Buffer.alloc(2);
+    try { readSync(fd, head, 0, 2, 0); } finally { closeSync(fd); }
+    if (head.toString('latin1') !== 'MZ') return false;
+    if (info.sha256) return await hashFile(path) === info.sha256;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function beginInstall(root, version) {
+  const exe = installerPath(version);
+  const helper = join(root, 'server', 'update-helper.mjs');
+  const fail = (message) => {
+    if (job && job.version === version) {
+      job = { ...job, state: 'error', percent: 0, message };
+    }
+    return { ok: false, error: 'update-failed', message, ...updateStatus() };
+  };
+  if (!existsSync(exe)) return fail('安装包还没下载好');
+  if (!existsSync(helper)) return fail('缺少更新辅助程序');
+  let size = 0;
+  try { size = statSync(exe).size; } catch { return fail('安装包不可用'); }
+  job = {
+    ...(job && job.version === version ? job : {}),
+    state: 'installing', version,
+    received: size, total: size, percent: 100,
+    message: '正在启动安装程序',
+  };
+  let child;
+  try {
+    child = spawn(process.execPath, [helper, exe, root, version, String(process.pid)], {
+      detached: true, stdio: 'ignore', windowsHide: true, cwd: dirname(helper),
+      env: updateHelperEnv(process.env),
+    });
+  } catch {
+    return fail('无法启动安装程序');
+  }
+  const myJob = job;
+  child.on('error', () => {
+    if (job === myJob) job = { ...myJob, state: 'error', percent: 0, message: '无法启动安装程序' };
+  });
+  child.unref();
+  job = { ...myJob, state: 'installing', message: '正在安装并重启壁纸服务' };
+  return { ok: true, ...updateStatus() };
+}
+
+/**
+ * 准备更新。默认只下载，不安装；/cwpe/update/apply 仍可用 autoInstall 保持旧客户端兼容。
+ * 下载过程在后台进行，调用方通过 updateStatus 轮询百分比和 ready 状态。
+ */
+export async function startUpdate(root, { autoInstall = false } = {}) {
+  if (job && (job.state === 'installing' || job.state === 'restarting')) {
+    return { ok: true, ...updateStatus() };
+  }
+  let info;
+  try {
+    info = await checkUpdate();
+  } catch {
+    return { ok: false, error: 'update-unavailable', message: '检查更新失败，请稍后再试', ...updateStatus() };
+  }
+  if (!info.available) return { ok: false, error: 'no-update', message: '已经是最新版本', ...updateStatus() };
+
+  const version = info.latest;
+  const exe = installerPath(version);
+
+  if (job && job.version === version) {
+    if (job.state === 'downloading') {
+      // 旧版客户端点「立即更新」时，后台可能已经在下载；把安装意图补到这个任务上。
+      if (autoInstall) job.autoInstall = true;
+      return { ok: true, ...updateStatus() };
+    }
+    if (job.state === 'ready') {
+      if (await installerReady(exe, info)) {
+        cleanupOldInstallers(exe);
+        job = { ...job, received: statSync(exe).size, total: Number(info.size) || statSync(exe).size, percent: 100, message: '安装包已下载' };
+        if (autoInstall) return beginInstall(root, version);
+        return { ok: true, ...updateStatus() };
+      }
+    }
+  }
+
+  let received = 0;
+  try {
+    mkdirSync(UPDATE_DIR, { recursive: true });
+    if (existsSync(RESULT_FILE)) unlinkSync(RESULT_FILE);
+    received = existsSync(exe) ? statSync(exe).size : 0;
+  } catch (err) {
+    return { ok: false, error: 'update-failed', message: '无法准备更新目录：' + String((err && err.message) || err).slice(0, 160), ...updateStatus() };
+  }
+
+  if (await installerReady(exe, info)) {
+    cleanupOldInstallers(exe);
+    const size = statSync(exe).size;
+    job = { state: 'ready', version, received: size, total: Number(info.size) || size, percent: 100, message: '安装包已下载' };
+    if (autoInstall) return beginInstall(root, version);
+    return { ok: true, ...updateStatus() };
+  }
+
+  const total = Number(info.size) || 0;
+  const myJob = {
+    state: 'downloading', version,
+    received, total: Math.max(total, received),
+    percent: total ? Math.min(99, Math.floor((received / total) * 100)) : 0,
+    message: '正在下载安装包',
+    autoInstall: !!autoInstall,
+  };
+  job = myJob;
+  void runDownload(info, exe, version, root, autoInstall, myJob);
+  return { ok: true, ...updateStatus() };
+}
+
+/** 后台自动准备：只下载并校验，完成后停在 ready 等待用户点击下载图标。 */
+export async function autoPrepareUpdate(root) {
+  try {
+    return await startUpdate(root, { autoInstall: false });
+  } catch {
+    return { ok: false, error: 'update-unavailable', ...updateStatus() };
+  }
+}
+
+/** 用户点击下载图标后调用：只安装已经准备好的安装包，不重新联网检查。 */
+export async function installUpdate(root) {
+  if (job && (job.state === 'installing' || job.state === 'restarting')) {
+    return { ok: true, ...updateStatus() };
+  }
+  if (job && job.state === 'downloading') {
+    return { ok: false, error: 'download-in-progress', message: '更新还在下载，请稍候', ...updateStatus() };
+  }
+  if (job && job.state === 'ready' && existsSync(installerPath(job.version))) {
+    return beginInstall(root, job.version);
+  }
+  let info;
+  try {
+    info = await checkUpdate();
+  } catch {
+    return { ok: false, error: 'update-unavailable', message: '检查更新失败，请稍后再试', ...updateStatus() };
+  }
+  if (!info.available) return { ok: false, error: 'no-update', message: '已经是最新版本', ...updateStatus() };
+  const exe = installerPath(info.latest);
+  if (!(await installerReady(exe, info))) {
+    return { ok: false, error: 'not-ready', message: '安装包还没下载好', ...updateStatus() };
+  }
+  cleanupOldInstallers(exe);
+  const size = statSync(exe).size;
+  job = { state: 'ready', version: info.latest, received: size, total: Number(info.size) || size, percent: 100, message: '安装包已下载' };
+  return beginInstall(root, info.latest);
+}
+
+async function runDownload(info, exe, version, root, autoInstall, myJob) {
   let ws = null;
+  const live = () => job === myJob;
   try {
     const started = Date.now();
     let received = existsSync(exe) ? statSync(exe).size : 0;
     let total = Number(info.size) || 0;
     let attempt = 0;
     for (;;) {
+      if (!live()) return;
       attempt++;
       if (attempt > 12) throw new Error('下载多次中断，请检查网络后重试');
       if (Date.now() - started > UPDATE_MS) throw new Error('下载超时，请重试');
       received = existsSync(exe) ? statSync(exe).size : 0;
-      job.state = 'downloading';
-      job.message = attempt > 1 ? `下载中断，正在续传（第 ${attempt} 次）` : '正在下载安装包';
-      job.received = received;
-      job.total = Math.max(total, received);
-      job.percent = job.total ? Math.min(99, Math.floor((received / job.total) * 100)) : 0;
+      myJob.state = 'downloading';
+      myJob.message = attempt > 1 ? `下载中断，正在续传（第 ${attempt} 次）` : '正在下载安装包';
+      myJob.received = received;
+      myJob.total = Math.max(total, received);
+      myJob.percent = myJob.total ? Math.min(99, Math.floor((received / myJob.total) * 100)) : 0;
       let progressed = false;
       try {
         const headers = { Accept: 'application/octet-stream', 'User-Agent': `CodexWallpaper/${info.current}` };
         if (received > 0) headers.Range = `bytes=${received}-`;
         const res = await fetch(info.download, { headers, signal: AbortSignal.timeout(10 * 60 * 1000) });
+        if (!live()) { try { await res.body?.cancel(); } catch { /* ignore */ } return; }
         if (res.status === 416 && total && received >= total) { try { await res.body?.cancel(); } catch { /* ignore */ } break; }
         if (res.status !== 200 && res.status !== 206) throw new Error(`下载安装包失败（HTTP ${res.status}）`);
         if (!res.body) throw new Error('下载安装包失败（空响应）');
@@ -158,10 +312,11 @@ async function runDownload(info, exe, version, root) {
         const len = Number(res.headers.get('content-length')) || 0;
         if (!total) total = received + len;
         if (total > MAX_SETUP_BYTES) throw new Error('安装包超过大小上限');
-        job.total = total;
+        myJob.total = total;
         ws = createWriteStream(exe, { flags: received > 0 ? 'a' : 'w' });
         let painted = 0;
         for await (const chunk of res.body) {
+          if (!live()) { try { ws.destroy(); } catch { /* ignore */ } try { await res.body.cancel(); } catch { /* ignore */ } return; }
           const buf = Buffer.from(chunk);
           received += buf.length;
           if (received > MAX_SETUP_BYTES) throw new Error('安装包超过大小上限');
@@ -170,13 +325,14 @@ async function runDownload(info, exe, version, root) {
           const now = Date.now();
           if (now - painted > 250) {
             painted = now;
-            job.received = received;
-            job.total = Math.max(total, received);
-            job.percent = job.total ? Math.min(99, Math.floor((received / job.total) * 100)) : 0;
+            myJob.received = received;
+            myJob.total = Math.max(total, received);
+            myJob.percent = myJob.total ? Math.min(99, Math.floor((received / myJob.total) * 100)) : 0;
           }
         }
         await new Promise((resolve, reject) => { ws.once('finish', resolve); ws.once('error', reject); ws.end(); });
         ws = null;
+        if (!live()) return;
         const have = existsSync(exe) ? statSync(exe).size : 0;
         if (total && have < total) throw new Error('下载未完成');
         if (total && have > total) throw new Error('安装包大小异常');
@@ -185,17 +341,20 @@ async function runDownload(info, exe, version, root) {
       } catch (err) {
         try { if (ws) ws.destroy(); } catch { /* ignore */ }
         ws = null;
+        if (!live()) return;
         if (!progressed) await new Promise((r) => setTimeout(r, 1500));
       }
     }
-    job.received = received;
-    job.percent = 100;
+    if (!live()) return;
+    myJob.received = received;
+    myJob.percent = 100;
     if (info.size && received !== info.size) {
       try { unlinkSync(exe); } catch { /* ignore */ }
       throw new Error('安装包大小校验失败');
     }
     if (info.sha256) {
       const got = await hashFile(exe);
+      if (!live()) return;
       if (got !== info.sha256) {
         try { unlinkSync(exe); } catch { /* ignore */ }
         throw new Error('安装包内容校验失败');
@@ -203,27 +362,28 @@ async function runDownload(info, exe, version, root) {
     }
     const fd = openSync(exe, 'r');
     const head = Buffer.alloc(2);
-    readSync(fd, head, 0, 2, 0);
-    closeSync(fd);
-    if (head.toString('latin1') !== 'MZ') throw new Error('下载的文件不是有效的安装程序');
-    const helper = join(root, 'server', 'update-helper.mjs');
-    if (!existsSync(helper)) throw new Error('缺少更新辅助程序');
-    job.state = 'installing';
-    job.message = '正在启动安装程序';
-    const child = spawn(process.execPath, [helper, exe, root, version, String(process.pid)], {
-      detached: true, stdio: 'ignore', windowsHide: true, cwd: dirname(helper),
-      env: updateHelperEnv(process.env),
-    });
-    child.on('error', () => { job.state = 'error'; job.message = '无法启动安装程序'; });
-    child.unref();
-    job.state = 'restarting';
-    job.message = '正在安装并重启壁纸服务';
+    try { readSync(fd, head, 0, 2, 0); } finally { closeSync(fd); }
+    if (head.toString('latin1') !== 'MZ') {
+      try { unlinkSync(exe); } catch { /* ignore */ }
+      throw new Error('下载的文件不是有效的安装程序');
+    }
+    if (!existsSync(join(root, 'server', 'update-helper.mjs'))) throw new Error('缺少更新辅助程序');
+    cleanupOldInstallers(exe);
+    myJob.state = 'ready';
+    myJob.received = received;
+    myJob.total = Math.max(total, received);
+    myJob.percent = 100;
+    myJob.message = '安装包已下载';
+    if (autoInstall || myJob.autoInstall) beginInstall(root, version);
   } catch (err) {
     try { if (ws) ws.destroy(); } catch { /* ignore */ }
-    if (job) {
-      job.state = 'error';
-      job.percent = 0;
-      job.message = String((err && err.message) || err).slice(0, 180);
+    if (live()) {
+      job = {
+        ...myJob,
+        state: 'error',
+        percent: 0,
+        message: String((err && err.message) || err).slice(0, 180),
+      };
     }
   }
 }

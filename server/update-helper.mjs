@@ -1,7 +1,7 @@
 // 自动更新的落尾步骤：静默运行安装包，装完重启壁纸服务栈。独立进程，不占着
 // standalone 的事件循环；standalone 会被一起换掉，所以这里不能依赖它活着。
 import { spawn } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -61,6 +61,8 @@ function startSupervisor() {
     writeResult({ state: 'error', message: (r.error || `安装程序退出码 ${r.code}`).slice(0, 200) });
     return;
   }
+  // 安装包已经落地到 Program Files；这次安装用的临时 setup 没用了，用户数据不在那里。
+  try { unlinkSync(installer); } catch { /* ignore */ }
   await wait(400);
   await stopStack();
   await wait(1500);

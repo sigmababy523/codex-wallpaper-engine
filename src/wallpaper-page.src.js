@@ -287,15 +287,15 @@ html.cwpe-glass ${PEEK_MOTION} > .contents > ${PEEK_ASIDE}{
 .cwpe-head .sp{flex: 1 !important;}
 .cwpe-check{font:500 12px/28px "Segoe UI","Microsoft YaHei UI",sans-serif;color:var(--cwpe-muted);background:transparent;border:0;padding:0 4px;cursor:pointer;}
 .cwpe-check:hover{color:var(--cwpe-text);}
-#cwpe-update{position:fixed;top:calc(var(--cwpe-chrome-h,36px) + 10px);right:12px;z-index:2147483010;
-  box-sizing:border-box;width:min(300px,calc(100vw - 24px));padding:16px;border:1px solid #ffffff24;border-radius:8px;
-  background:#242428;color:#fafafa;box-shadow:0 8px 30px #0004;font:14px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;-webkit-app-region:no-drag;}
-#cwpe-update div{display:flex;align-items:center;justify-content:flex-end;gap:12px;margin-top:12px;}
-#cwpe-update button{cursor:pointer;font-size:13px;padding:5px 10px;border:0;border-radius:6px;color:inherit;background:transparent;}
-#cwpe-update .cwpe-upgo{background:#0969da;color:#fff;}
-#cwpe-update button:hover{background:#ffffff16;}
-#cwpe-update .cwpe-upgo:hover{background:#1f7ae0;}
-#cwpe-update button:disabled{opacity:.7;cursor:default;}
+.cwpe-dl svg{width:15px !important;height:15px !important;display:block !important;}
+.cwpe-dl[hidden]{display:none !important;}
+.cwpe-update-dl{position:fixed !important;z-index:2147483002 !important;width:20px !important;height:20px !important;
+  padding:0 !important;border:0 !important;border-radius:50% !important;display:grid !important;place-items:center !important;
+  background:#0969da !important;color:#fff !important;box-shadow:0 2px 8px #0006 !important;cursor:pointer !important;
+  -webkit-app-region:no-drag !important;}
+.cwpe-update-dl:hover{background:#1f7ae0 !important;}
+.cwpe-update-dl[hidden]{display:none !important;}
+.cwpe-update-dl svg{width:12px !important;height:12px !important;display:block !important;}
 .cwpe-head .cwpe-tbtn{width: 28px !important;height: 28px !important;border-radius: 7px !important;padding: 0 !important;border-color: transparent !important;background: transparent !important;color: #a9aab4 !important;font-size: 13px !important;}
 .cwpe-head .cwpe-tbtn:hover{background: rgba(255,255,255,.08) !important;color: #fff !important;}
 .cwpe-dot{width: 7px !important;height: 7px !important;border-radius: 50% !important;background: #c95454 !important;box-shadow: 0 0 0 3px rgba(201,84,84,.14) !important;}
@@ -2114,6 +2114,7 @@ ${composerCss}
     star: '<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.7l1.86 3.9 4.14.6-3 3 .71 4.24L8 11.44l-3.71 1.99L5 9.19l-3-3 4.14-.6z"/></svg>',
     del: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.6 4.4h10.8"/><path d="M6.4 4.4V3.1h3.2v1.3"/><path d="M4.1 4.4l.7 8.4h6.4l.7-8.4"/><path d="M6.8 7v3.6M9.2 7v3.6"/></svg>',
     entry: '<svg class="Icon-X4VkKC" data-no-autosize="true" aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"><rect x="1.9" y="3.1" width="12.2" height="9.8" rx="1.7"/><circle cx="5.7" cy="6.5" r="1.1"/><path d="M2.6 11.7l3-3 2.5 2.5 2.3-2.3 3 3"/></svg>',
+    dl: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.6v7.2"/><path d="M4.8 7.1L8 10.3l3.2-3.2"/><path d="M3 13.2h10"/></svg>',
   };
   const wallPane = () => panel && panel.querySelector('.cwpe-pane[data-pane="wall"]');
 
@@ -2136,6 +2137,7 @@ ${composerCss}
     panel.innerHTML = `
       <div class="cwpe-head"><span class="cwpe-dot" id="cwpe-dot"></span><span id="cwpe-name">壁纸引擎</span><span class="sp"></span>
         <button class="cwpe-check" data-act="update" aria-live="polite">检查更新</button>
+        <button class="cwpe-tbtn cwpe-dl" data-act="install-update" aria-label="安装更新" title="安装更新" hidden>${ICON.dl}</button>
         <button class="cwpe-tbtn" data-act="close" aria-label="关闭壁纸面板" title="关闭">✕</button></div>
       <div class="cwpe-tabs" role="group" aria-label="壁纸设置">
         <button class="cwpe-tab" data-tab="wall">壁纸</button>
@@ -2189,6 +2191,7 @@ ${composerCss}
       </div>
       <div class="cwpe-warn" id="cwpe-warn" hidden></div>`;
     document.body.appendChild(panel);
+    if (updateReadyVersion) setUpdateReady(true, updateReadyVersion);
     dot = panel.querySelector('#cwpe-dot');
     grid = panel.querySelector('#cwpe-grid');
     buildWallBox(); buildAppearance(); buildGlassPane(); buildRadiusPane();
@@ -2241,7 +2244,7 @@ ${composerCss}
       const t = e.target;
       if (!pop.hidden && !pop.contains(t) && !filter.contains(t)) toggleFilter(false);
       if (!t || panel.contains(t) || (nativeEntry && nativeEntry.contains(t))) return;
-      if (t.closest && t.closest('#cwpe-tip, #cwpe-fpop, #cwpe-update')) return;
+      if (t.closest && t.closest('#cwpe-tip, #cwpe-fpop, #cwpe-update-dl')) return;
       closePanel();
     }, {capture:true, signal:panelEvents.signal});
     const scroller = wallPane();
@@ -2450,16 +2453,18 @@ ${composerCss}
     if (!p) {
       entryHidden = true;
       b.style.setProperty('visibility', 'hidden', 'important');
+      placeUpdateBadge();
       return;
     }
     if (entryHidden) { entryHidden = false; b.style.removeProperty('visibility'); }
     if (b.dataset.px === String(p.left) && b.dataset.py === String(p.top)) {
       const m = b.getBoundingClientRect();
       const dx = Math.round(p.left - m.left), dy = Math.round(p.top - m.top);
-      if (!dx && !dy) return;
+      if (!dx && !dy) { placeUpdateBadge(); return; }
       b.dataset.px = String(p.left + dx); b.dataset.py = String(p.top + dy);
       b.style.setProperty('left', (p.left + dx) + 'px', 'important');
       b.style.setProperty('top', (p.top + dy) + 'px', 'important');
+      placeUpdateBadge();
       return;
     }
     b.dataset.px = String(p.left); b.dataset.py = String(p.top);
@@ -2472,6 +2477,7 @@ ${composerCss}
       b.style.setProperty('left', (p.left + dx) + 'px', 'important');
       b.style.setProperty('top', (p.top + dy) + 'px', 'important');
     }
+    placeUpdateBadge();
   }
   function ensureNativeEntry() {
     if (state.native || !document.body) return;
@@ -2501,62 +2507,187 @@ ${composerCss}
     b.classList.add('cwpe-entry--rail');
     placeEntry(b);
     nativeEntry = b;
+    placeUpdateBadge();
     syncEntryState();
   }
-  let checking, updateLabelTimer, startupCheck, updateBusy = false;
-  async function runUpdate(version, btn, label) {
-    if (updateBusy) return;
-    updateBusy = true;
-    btn.disabled = true;
-    btn.textContent = '准备更新…';
-    const fail = (msg) => {
-      updateBusy = false;
-      btn.disabled = false;
-      btn.textContent = '重试更新';
-      if (label && label.isConnected) label.textContent = msg;
-    };
-    try {
-      const res = await fetch(API('/cwpe/update/apply'), { method: 'POST', signal: AbortSignal.timeout(20000) });
-      const out = await res.json().catch(() => ({}));
-      if (!res.ok || !out.ok) throw new Error(out.message || out.error || ('HTTP ' + res.status));
-    } catch (err) {
-      fail('更新启动失败：' + ((err && err.message) || err));
+  let checking, updateLabelTimer, updateBusy = false;
+  let updateReadyVersion = '';
+  let updateWatchSeq = 0;
+
+  function updateBadgeButton() {
+    return document.getElementById('cwpe-update-dl');
+  }
+
+  function placeUpdateBadge() {
+    const badge = updateBadgeButton();
+    if (!badge) return;
+    if (!nativeEntry || !nativeEntry.isConnected) { badge.hidden = true; return; }
+    const r = nativeEntry.getBoundingClientRect();
+    if (r.width < 1) { badge.hidden = true; return; }
+    badge.hidden = false;
+    badge.style.setProperty('left', Math.max(2, Math.round(r.right - 14)) + 'px', 'important');
+    badge.style.setProperty('top', Math.max(2, Math.round(r.top - 4)) + 'px', 'important');
+  }
+
+  function setUpdateReady(ready, version) {
+    const v = String(version || '');
+    updateReadyVersion = ready ? v : '';
+    const head = panel && panel.querySelector('.cwpe-dl');
+    if (head) {
+      head.hidden = !ready;
+      head.title = ready && v ? `安装壁纸引擎 v${v}` : '安装更新';
+    }
+    let badge = updateBadgeButton();
+    if (!ready) {
+      if (badge) badge.remove();
       return;
     }
+    if (!badge) {
+      badge = mk('button', 'cwpe-update-dl');
+      badge.id = 'cwpe-update-dl';
+      badge.type = 'button';
+      badge.setAttribute('aria-label', '安装更新');
+      badge.innerHTML = ICON.dl;
+      badge.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); installReadyUpdate(); });
+      entryHome().appendChild(badge);
+    }
+    badge.dataset.version = v;
+    badge.title = `壁纸引擎 ${v ? 'v' + v + ' ' : ''}已下载，点击安装`;
+    placeUpdateBadge();
+  }
+
+  function scheduleUpdateLabelReset() {
+    clearTimeout(updateLabelTimer);
+    updateLabelTimer = setTimeout(() => {
+      const b = panel && panel.querySelector('.cwpe-check');
+      if (b && b.isConnected && !updateBusy) {
+        b.disabled = false;
+        b.textContent = '检查更新';
+      }
+    }, 5000);
+  }
+
+  async function fetchUpdateStatus() {
+    try {
+      const res = await fetch(API('/cwpe/update/status'), { cache: 'no-store', signal: AbortSignal.timeout(4000) });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch { return null; }
+  }
+
+  async function syncUpdateStatus() {
+    if (updateBusy) return null;
+    const st = await fetchUpdateStatus();
+    if (!alive() || updateBusy) return null;
+    if (st && st.state === 'ready') setUpdateReady(true, st.version);
+    else setUpdateReady(false);
+    return st;
+  }
+
+  async function autoPrepareOnOpen() {
+    if (!alive() || updateBusy) return;
+    const st = await syncUpdateStatus();
+    if (!st || st.state === 'idle' || st.state === 'error') {
+      try { await fetch(API('/cwpe/update/prepare'), { method: 'POST', signal: AbortSignal.timeout(20000) }); } catch { /* 静默下载，失败不打扰 */ }
+    }
+  }
+
+  async function installReadyUpdate() {
+    if (updateBusy) return;
+    const target = updateReadyVersion;
+    updateBusy = true;
+    updateWatchSeq++;
+    clearTimeout(updateLabelTimer);
+    setUpdateReady(false);
+    const btn = panel && panel.querySelector('.cwpe-check');
+    if (btn) { btn.disabled = true; btn.textContent = '正在安装…'; }
+    try {
+      const res = await fetch(API('/cwpe/update/install'), { method: 'POST', signal: AbortSignal.timeout(20000) });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok || !out.ok) throw new Error(out.message || out.error || ('HTTP ' + res.status));
+      watchInstall(String(out.version || target || ''));
+    } catch (err) {
+      updateBusy = false;
+      const msg = '安装失败：' + ((err && err.message) || err);
+      if (btn) { btn.disabled = false; btn.textContent = '安装失败'; btn.title = msg; scheduleUpdateLabelReset(); }
+      try { await syncUpdateStatus(); } catch { /* ignore */ }
+    }
+  }
+
+  function watchInstall(version) {
+    const seq = ++updateWatchSeq;
     const began = Date.now();
     const tick = async () => {
-      if (!alive() || !btn.isConnected) return;
-      let st = null;
-      try {
-        const res = await fetch(API('/cwpe/update/status'), { cache: 'no-store', signal: AbortSignal.timeout(4000) });
-        if (res.ok) st = await res.json();
-      } catch { /* 服务重启那几秒会断线 */ }
-      if (st && st.state === 'error') { fail('更新失败：' + (st.message || '未知错误')); return; }
-      if (st && (st.state === 'done' || (st.state === 'idle' && st.current === version))) {
-        if (label && label.isConnected) label.textContent = '已更新到 v' + version + '，正在刷新页面…';
-        btn.textContent = '更新完成';
-        setTimeout(() => { if (alive()) location.reload(); }, 900);
+      if (seq !== updateWatchSeq || !alive()) return;
+      const st = await fetchUpdateStatus();
+      if (seq !== updateWatchSeq || !alive()) return;
+      const btn = panel && panel.querySelector('.cwpe-check');
+      if (st && st.state === 'error') {
+        updateBusy = false;
+        if (btn) { btn.disabled = false; btn.textContent = '更新失败'; btn.title = st.message || ''; scheduleUpdateLabelReset(); }
         return;
       }
-      if (Date.now() - began > 15 * 60 * 1000) { fail('更新超时，请重试'); return; }
-      if (st) {
-        if (st.state === 'downloading') label.textContent = '正在下载 v' + version + '… ' + Math.round(Number(st.percent) || 0) + '%';
-        else if (st.state === 'installing' || st.state === 'restarting') label.textContent = '正在安装 v' + version + '，马上重启服务…';
-        else label.textContent = '正在更新 v' + version + '…';
-      } else {
-        label.textContent = '正在重启服务，请稍候…';
+      if (st && version && st.current === version) {
+        if (btn) { btn.disabled = false; btn.textContent = `已更新到 v${version}，正在刷新…`; }
+        updateWatchSeq++;
+        setTimeout(() => { if (alive()) location.reload(); }, 800);
+        return;
+      }
+      if (Date.now() - began > 15 * 60 * 1000) {
+        updateBusy = false;
+        if (btn) { btn.disabled = false; btn.textContent = '更新超时，请重试'; scheduleUpdateLabelReset(); }
+        return;
+      }
+      if (st && (st.state === 'installing' || st.state === 'restarting' || st.state === 'ready')) {
+        if (btn) btn.textContent = `正在安装 v${version}…`;
       }
       setTimeout(tick, 1000);
     };
     tick();
   }
+
+  function watchPrepare(version) {
+    const seq = ++updateWatchSeq;
+    const tick = async () => {
+      if (seq !== updateWatchSeq || !alive()) return;
+      const st = await fetchUpdateStatus();
+      if (seq !== updateWatchSeq || !alive()) return;
+      const btn = panel && panel.querySelector('.cwpe-check');
+      if (!btn || !btn.isConnected) return;
+      if (st && st.state === 'ready' && String(st.version) === String(version)) {
+        setUpdateReady(true, version);
+        btn.textContent = '有新版本';
+        updateWatchSeq++;
+        scheduleUpdateLabelReset();
+        return;
+      }
+      if (st && st.state === 'error') {
+        setUpdateReady(false);
+        btn.disabled = false;
+        btn.textContent = '下载失败';
+        btn.title = st.message || '';
+        updateWatchSeq++;
+        scheduleUpdateLabelReset();
+        return;
+      }
+      if (st && st.state === 'downloading') {
+        btn.textContent = `下载中 ${Math.round(Number(st.percent) || 0)}%`;
+        setTimeout(tick, 800);
+        return;
+      }
+      setTimeout(tick, 1200);
+    };
+    tick();
+  }
+
   async function checkForUpdates(manual = false) {
     if (updateBusy) return;
-    const btn = panel?.querySelector('.cwpe-check');
+    const btn = panel && panel.querySelector('.cwpe-check');
     if (!btn || !alive()) return;
+    let startedWatch = false;
     if (manual) {
-      clearTimeout(startupCheck);
       clearTimeout(updateLabelTimer);
+      updateWatchSeq++;
       btn.disabled = true;
       btn.textContent = '正在检查…';
     }
@@ -2570,26 +2701,48 @@ ${composerCss}
       if (!alive() || !btn.isConnected) return;
       if (typeof info.available !== 'boolean') throw new Error('update');
       btn.title = `当前 v${info.current} · GitHub v${info.latest}`;
-      if (manual) btn.textContent = info.available ? '有新版本' : `无需更新 v${info.current}`;
-      document.getElementById('cwpe-update')?.remove();
-      if (!info.available) return;
-      const notice = mk('aside');
-      notice.id = 'cwpe-update';
-      notice.setAttribute('role', 'status');
-      const later = mk('button', '', '稍后');
-      const title = mk('strong', '', `壁纸引擎 v${info.latest} 可用`);
-      const go = mk('button', '', '立即更新');
-      go.className = 'cwpe-upgo';
-      later.onclick = () => notice.remove();
-      go.onclick = () => runUpdate(info.latest, go, title);
-      put(notice, title, put(mk('div'), later, go));
-      document.body.appendChild(notice);
+      if (!info.available) {
+        if (manual) btn.textContent = `无需更新 v${info.current}`;
+        await syncUpdateStatus();
+        return;
+      }
+      let st = await syncUpdateStatus();
+      const same = st && String(st.version) === String(info.latest);
+      if (st && st.state === 'ready' && same) {
+        setUpdateReady(true, info.latest);
+        if (manual) btn.textContent = '有新版本';
+        return;
+      }
+      if (st && st.state === 'downloading' && same) {
+        if (manual) {
+          btn.textContent = `下载中 ${Math.round(Number(st.percent) || 0)}%`;
+          startedWatch = true;
+          watchPrepare(info.latest);
+        }
+        return;
+      }
+      // 没有任务、任务失败或任务版本已过期：让服务端在后台准备最新版。
+      const res = await fetch(API('/cwpe/update/prepare'), { method: 'POST', signal: AbortSignal.timeout(20000) });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok || !out.ok) throw new Error(out.message || out.error || ('HTTP ' + res.status));
+      st = out;
+      if (st && st.state === 'ready') {
+        setUpdateReady(true, st.version || info.latest);
+        if (manual) btn.textContent = '有新版本';
+        return;
+      }
+      if (manual) {
+        setUpdateReady(false);
+        btn.textContent = `下载中 ${Math.round(Number(st && st.percent) || 0)}%`;
+        startedWatch = true;
+        watchPrepare(info.latest);
+      }
     } catch {
       if (manual) btn.textContent = '检查失败，重试';
     } finally {
       if (manual) {
         btn.disabled = false;
-        updateLabelTimer = setTimeout(() => { btn.textContent = '检查更新'; }, 5000);
+        if (!startedWatch) scheduleUpdateLabelReset();
       }
     }
   }
@@ -2607,6 +2760,7 @@ ${composerCss}
     const act = btn.getAttribute('data-act');
     if (act === 'close') { closePanel(); nativeEntry?.focus(); }
     else if (act === 'update') checkForUpdates(true);
+    else if (act === 'install-update') installReadyUpdate();
     else if (act === 'pick') selectWallpaper(btn.closest('[data-wid]').dataset.wid);
     else if (act === 'clear-filters') {
       state.filterType = state.filterRating = state.query = '';
@@ -3463,7 +3617,7 @@ ${composerCss}
     state.current = null; state.slides.images = []; restoreInlineOverrides(); purgeInlineGlass();
     document.documentElement.classList.remove('cwpe-glass', 'cwpe-on');
     panelEvents?.abort();
-    for (const sel of ['#' + LAYER_ID, '#cwpe-chat', '#cwpe-style', '.cwpe-panel', '.cwpe-fab', '#cwpe-fpop', '#cwpe-update']) {
+    for (const sel of ['#' + LAYER_ID, '#cwpe-chat', '#cwpe-style', '.cwpe-panel', '.cwpe-fab', '#cwpe-fpop', '#cwpe-update-dl']) {
       document.querySelectorAll(sel).forEach((n) => n.remove());
     }
     fab = null; panel = null; grid = null; dot = null; state.panelOpen = false;
@@ -3751,7 +3905,7 @@ ${composerCss}
     state.fpsTarget = fpsTargetFrom(cfg().cwpeWallpaperFps); ensureStyle(); buildUi(); refreshAll(); startParallax(); ensureNativeEntry();
     document.addEventListener('visibilitychange', onVisibility);
     window.__CWPE_BOOTED__ = true; startDomGuard(); startPanelObserver(); hookRouteChanges(); setTimeout(maybeShowTutorial, 1200);
-    startupCheck = setTimeout(() => checkForUpdates(), 2000);
+    setTimeout(() => { void autoPrepareOnOpen(); every(() => { void syncUpdateStatus(); }, 10000); }, 2000);
   }
 
   let guardStarted = false;
