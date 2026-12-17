@@ -15,6 +15,13 @@ const SETUP_FILE_RE = /^cwpe-[0-9][0-9A-Za-z._-]*-setup\.exe$/i;
 const PARALLEL_MIN_BYTES = 1024 * 1024;
 const PARALLEL_CHUNK_BYTES = 512 * 1024;
 const PARALLEL_CONNECTIONS = 4;
+const MIRROR_PREFIXES = [
+  'https://gh-proxy.com/',
+  'https://gh-proxy.org/',
+  'https://ghproxy.net/',
+];
+const ROUTE_PROBE_BYTES = 64 * 1024;
+const ROUTE_PROBE_TIMEOUT_MS = 4000;
 
 /** 更新辅助进程只带回原共享库，不能把安装目录自己的数据路径继续传下去。 */
 export function updateHelperEnv(env = process.env) {
@@ -286,6 +293,157 @@ export async function installUpdate(root) {
   return beginInstall(root, info.latest);
 }
 
+function mirrorPrefixes() {
+  if (process.env.CWPE_NO_MIRROR === '1') return [];
+  const custom = String(process.env.CWPE_MIRROR_PREFIX || '')
+    .split(',').map((item) => item.trim()).filter(Boolean);
+  return custom.length ? custom : MIRROR_PREFIXES;
+}
+
+/**
+ * 候选下载线路：GitHub 直连、若干公开镜像、系统代理。
+ * 镜像只对 GitHub release 地址生效；真正的安装包仍会校验大小、SHA-256 和 MZ。
+ */
+export function downloadRoutes(download, { proxy = '', mirrors = mirrorPrefixes(), connections = PARALLEL_CONNECTIONS } = {}) {
+  const url = String(download || '');
+  if (!url) return [];
+  const routes = [{ id: 'direct', label: '直连', url, proxy: '', connections }];
+  if (/^https:\/\/github\.com\//i.test(url)) {
+    const seen = new Set();
+    for (const value of mirrors) {
+      const prefix = String(value || '').trim().replace(/\/+$/, '');
+      if (!prefix) continue;
+      const mirrored = `${prefix}/${url}`;
+      if (seen.has(mirrored)) continue;
+      seen.add(mirrored);
+      routes.push({ id: `mirror-${routes.length - 1}`, label: '镜像', url: mirrored, proxy: '', connections });
+    }
+  }
+  if (proxy) routes.push({ id: 'proxy', label: '系统代理', url, proxy, connections: 1 });
+  return routes;
+}
+
+async function probeFetchRoute(route, timeoutMs, bytes) {
+  const started = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let got = 0;
+  let ranged = false;
+  try {
+    const res = await fetch(route.url, {
+      headers: {
+        Accept: 'application/octet-stream',
+        'User-Agent': 'CodexWallpaper/route-probe',
+        Range: `bytes=0-${bytes - 1}`,
+      },
+      signal: controller.signal,
+    });
+    ranged = res.status === 206;
+    if (!res.ok || !res.body) {
+      try { await res.body?.cancel(); } catch { /* ignore */ }
+      return { ok: false, bytes: 0, ms: Math.max(1, Date.now() - started), ranged, status: res.status };
+    }
+    const reader = res.body.getReader();
+    while (got < bytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      got += value.byteLength;
+    }
+    try { await reader.cancel(); } catch { /* ignore */ }
+    return { ok: got > 0, bytes: got, ms: Math.max(1, Date.now() - started), ranged, status: res.status };
+  } catch (err) {
+    return {
+      ok: got > 0, bytes: got, ms: Math.max(1, Date.now() - started), ranged,
+      error: String((err && err.message) || err),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function probeCurlRoute(route, timeoutMs, bytes) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const curl = process.platform === 'win32' ? 'curl.exe' : 'curl';
+    const seconds = Math.max(1, Math.ceil(timeoutMs / 1000));
+    const nullDevice = process.platform === 'win32' ? 'NUL' : '/dev/null';
+    const args = [
+      '-sS', '-L',
+      '--connect-timeout', String(seconds),
+      '--max-time', String(seconds),
+      '--proxy', route.proxy,
+      '--range', `0-${bytes - 1}`,
+      '-o', nullDevice,
+      '-w', '\n%{http_code} %{size_download}',
+      route.url,
+    ];
+    const child = spawn(curl, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    let output = '';
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch { /* ignore */ }
+      finish({ ok: false, bytes: 0, ms: Math.max(1, Date.now() - started), error: '探速超时' });
+    }, timeoutMs + 1500);
+    child.stdout.on('data', (chunk) => { output += String(chunk); });
+    child.once('error', (err) => finish({
+      ok: false, bytes: 0, ms: Math.max(1, Date.now() - started),
+      error: String((err && err.message) || err),
+    }));
+    child.once('close', () => {
+      const line = output.trim().split(/\r?\n/).pop() || '';
+      const match = /^(\d{3})\s+(\d+)$/.exec(line);
+      const status = match ? Number(match[1]) : 0;
+      const got = match ? Number(match[2]) : 0;
+      finish({
+        ok: got > 0 && (status === 200 || status === 206),
+        bytes: got,
+        ms: Math.max(1, Date.now() - started),
+        ranged: status === 206,
+        status,
+      });
+    });
+  });
+}
+
+async function probeDownloadRoute(route, { timeoutMs = ROUTE_PROBE_TIMEOUT_MS, bytes = ROUTE_PROBE_BYTES } = {}) {
+  return route.proxy ? probeCurlRoute(route, timeoutMs, bytes) : probeFetchRoute(route, timeoutMs, bytes);
+}
+
+/**
+ * 同时测量直连、镜像和系统代理，按「实测速度 × 并发连接数」选当前最快的线路。
+ * 直连/镜像走 4 路分段，系统代理走单路；镜像若忽略 Range 就不参与分段竞速。
+ */
+export async function chooseFastestDownloadRoute(download, {
+  proxy = '', mirrors = mirrorPrefixes(), probe = probeDownloadRoute,
+  timeoutMs = ROUTE_PROBE_TIMEOUT_MS, bytes = ROUTE_PROBE_BYTES,
+} = {}) {
+  const routes = downloadRoutes(download, { proxy, mirrors });
+  if (!routes.length) return { chosen: null, routes: [], results: [] };
+  const results = await Promise.all(routes.map(async (route) => {
+    let result;
+    try {
+      result = await probe(route, { timeoutMs, bytes });
+    } catch (err) {
+      result = { ok: false, bytes: 0, ms: timeoutMs, error: String((err && err.message) || err) };
+    }
+    const got = Math.max(0, Number(result && result.bytes) || 0);
+    const ms = Math.max(1, Number(result && result.ms) || 1);
+    const usable = result && result.ok === true && got > 0 && (route.proxy || result.ranged !== false);
+    return {
+      route, ...result,
+      score: usable ? (got / ms) * 1000 * Math.max(1, route.connections || 1) : 0,
+    };
+  }));
+  results.sort((a, b) => b.score - a.score);
+  return { chosen: results.find((item) => item.score > 0)?.route || null, routes, results };
+}
+
 function planUpdateChunks(total) {
   const chunks = [];
   for (let start = 0; start < total; start += PARALLEL_CHUNK_BYTES) {
@@ -311,7 +469,7 @@ function finishWriteStream(stream) {
  * 系统代理开启时用 curl 下载。Node fetch 不读 Windows 系统代理；代理也经常
  * 受不了 4 个并发 CONNECT，所以这里单路、断点续传，失败后再回退直连。
  */
-async function runCurlDownload(info, exe, myJob, live, proxy, total) {
+async function runCurlDownload(info, exe, myJob, live, proxy, total, url = info.download) {
   const curl = process.platform === 'win32' ? 'curl.exe' : 'curl';
   const started = Date.now();
   for (let attempt = 1; attempt <= 8; attempt++) {
@@ -321,7 +479,7 @@ async function runCurlDownload(info, exe, myJob, live, proxy, total) {
     myJob.message = attempt > 1 ? `代理下载中断，正在续传（第 ${attempt} 次）` : '正在通过系统代理下载安装包';
     const args = ['-sS', '-f', '-L', '--connect-timeout', '20', '--max-time', '600', '--proxy', proxy, '-o', exe];
     if (existsSync(exe) && statSync(exe).size > 0) args.push('-C', '-');
-    args.push(info.download);
+    args.push(url);
     const child = spawn(curl, args, { stdio: 'ignore', windowsHide: true });
     let exitCode = null;
     let spawnError = null;
@@ -369,7 +527,7 @@ async function runCurlDownload(info, exe, myJob, live, proxy, total) {
  * 4 个 Range 连接并行拉取安装包。分段落在 .parts 目录里，进程重启后按已有长度继续；
  * 全部完成后才合并成最终 exe，因此安装校验只会看到完整文件。
  */
-async function runParallelDownload(info, exe, myJob, live, total) {
+async function runParallelDownload(info, exe, myJob, live, total, url = info.download) {
   const partsDir = `${exe}.parts`;
   mkdirSync(partsDir, { recursive: true });
   const chunks = planUpdateChunks(total);
@@ -413,7 +571,7 @@ async function runParallelDownload(info, exe, myJob, live, total) {
         let progressed = false;
         try {
           const start = chunk.start + have;
-          const res = await fetch(info.download, {
+          const res = await fetch(url, {
             headers: {
               Accept: 'application/octet-stream',
               'User-Agent': `CodexWallpaper/${info.current}`,
@@ -515,10 +673,25 @@ async function runDownload(info, exe, version, root, autoInstall, myJob) {
     let parallel = false;
     let proxyDone = false;
     const proxy = /^https:\/\/github\.com\//i.test(String(info.download || '')) ? systemProxyUrl() : '';
-    if (proxy) {
+    let proxyTried = false;
+    let selected = null;
+    if (total >= PARALLEL_MIN_BYTES) {
+      try {
+        myJob.message = '正在测速选择最快线路';
+        const selection = await chooseFastestDownloadRoute(info.download, { proxy });
+        if (!live()) return;
+        selected = selection.chosen;
+      } catch {
+        selected = null;
+      }
+    }
+    if (selected && selected.proxy) {
+      proxyTried = true;
       try {
         try { rmSync(`${exe}.parts`, { recursive: true, force: true }); } catch { /* ignore */ }
-        proxyDone = await runCurlDownload(info, exe, myJob, live, proxy, total);
+        myJob.state = 'downloading';
+        myJob.message = '正在通过系统代理下载安装包';
+        proxyDone = await runCurlDownload(info, exe, myJob, live, selected.proxy, total, selected.url);
         if (!live()) return;
         if (proxyDone) received = existsSync(exe) ? statSync(exe).size : 0;
       } catch (err) {
@@ -528,13 +701,13 @@ async function runDownload(info, exe, version, root, autoInstall, myJob) {
         received = 0;
         myJob.message = '系统代理下载失败，正在直连';
       }
-    }
-    if (!proxyDone && total >= PARALLEL_MIN_BYTES) {
+    } else if (selected && selected.parallel) {
       try {
         if (existsSync(exe)) { try { unlinkSync(exe); } catch { /* ignore */ } }
+        try { rmSync(`${exe}.parts`, { recursive: true, force: true }); } catch { /* ignore */ }
         myJob.state = 'downloading';
-        myJob.message = '正在加速下载安装包';
-        parallel = await runParallelDownload(info, exe, myJob, live, total);
+        myJob.message = `正在通过${selected.label}加速下载安装包`;
+        parallel = await runParallelDownload(info, exe, myJob, live, total, selected.url);
         if (!live()) return;
         if (parallel) received = statSync(exe).size;
       } catch (err) {
@@ -542,7 +715,41 @@ async function runDownload(info, exe, version, root, autoInstall, myJob) {
         parallel = false;
         received = 0;
         try { rmSync(`${exe}.parts`, { recursive: true, force: true }); } catch { /* ignore */ }
-        myJob.message = '正在下载安装包';
+        myJob.message = '当前线路下载失败，正在切换线路';
+      }
+    }
+    if (!proxyDone && !parallel) {
+      if (proxy && !proxyTried) {
+        try {
+          try { rmSync(`${exe}.parts`, { recursive: true, force: true }); } catch { /* ignore */ }
+          myJob.state = 'downloading';
+          myJob.message = '正在通过系统代理下载安装包';
+          proxyDone = await runCurlDownload(info, exe, myJob, live, proxy, total);
+          if (!live()) return;
+          if (proxyDone) received = existsSync(exe) ? statSync(exe).size : 0;
+        } catch (err) {
+          if (!live()) return;
+          proxyDone = false;
+          try { if (existsSync(exe)) unlinkSync(exe); } catch { /* ignore */ }
+          received = 0;
+          myJob.message = '系统代理下载失败，正在直连';
+        }
+      }
+      if (!proxyDone && total >= PARALLEL_MIN_BYTES) {
+        try {
+          if (existsSync(exe)) { try { unlinkSync(exe); } catch { /* ignore */ } }
+          myJob.state = 'downloading';
+          myJob.message = '正在加速下载安装包';
+          parallel = await runParallelDownload(info, exe, myJob, live, total);
+          if (!live()) return;
+          if (parallel) received = statSync(exe).size;
+        } catch (err) {
+          if (!live()) return;
+          parallel = false;
+          received = 0;
+          try { rmSync(`${exe}.parts`, { recursive: true, force: true }); } catch { /* ignore */ }
+          myJob.message = '正在下载安装包';
+        }
       }
     }
     if (!proxyDone && !parallel) for (;;) {

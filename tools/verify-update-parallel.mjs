@@ -9,6 +9,7 @@ process.env.TEMP = temp;
 process.env.TMP = temp;
 process.env.TMPDIR = temp;
 process.env.CWPE_NO_SYSTEM_PROXY = '1';
+process.env.CWPE_NO_MIRROR = '1';
 if (tmpdir() !== temp) throw new Error('TEMP isolation failed');
 
 const root = join(temp, 'root');

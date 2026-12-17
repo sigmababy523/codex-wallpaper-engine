@@ -18,6 +18,7 @@ writeFileSync(join(root, 'server', 'update-helper.mjs'), '// test stub\n');
 process.env.TEMP = temp;
 process.env.TMP = temp;
 process.env.CWPE_NO_SYSTEM_PROXY = '1';
+process.env.CWPE_NO_MIRROR = '1';
 
 try {
   const payload = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(64 * 1024, 0x5a)]);
