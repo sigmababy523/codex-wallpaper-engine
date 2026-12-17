@@ -70,6 +70,40 @@ try {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await wait(250);
   const click = (sel) => page.$eval(sel, (b) => b.click());
+  const openCrop = async (label) => {
+    await page.click('.cwpe-tbtn[data-act="crop"]');
+    await page.waitForSelector('#cwpe-crop');
+    await page.waitForFunction(() => {
+      const img = document.querySelector('#cwpe-crop-stage img');
+      const wrap = document.querySelector('#cwpe-crop-wrap');
+      return img && img.complete && img.naturalWidth > 0 && wrap && wrap.offsetWidth > 0;
+    }, { timeout: 5000 });
+    const metrics = await page.evaluate(() => {
+      const box = document.querySelector('#cwpe-crop > div');
+      const foot = box.lastElementChild;
+      const stage = document.querySelector('#cwpe-crop-stage');
+      const side = stage.nextElementSibling;
+      const br = box.getBoundingClientRect();
+      const fr = foot.getBoundingClientRect();
+      const sr = stage.getBoundingClientRect();
+      return {
+        footTop: fr.top, footBottom: fr.bottom,
+        boxTop: br.top, boxBottom: br.bottom,
+        stageW: sr.width, stageH: sr.height,
+        side: getComputedStyle(side).display,
+        vw: innerWidth, vh: innerHeight,
+      };
+    });
+    assert.ok(metrics.footTop >= metrics.boxTop - 0.5, `${label}: crop footer above box ${JSON.stringify(metrics)}`);
+    assert.ok(metrics.footBottom <= metrics.boxBottom + 0.5, `${label}: crop footer clipped by box ${JSON.stringify(metrics)}`);
+    assert.ok(metrics.footBottom <= metrics.vh + 0.5, `${label}: crop footer off-screen ${JSON.stringify(metrics)}`);
+    assert.equal(metrics.side, 'flex', `${label}: crop preview column hidden`);
+    console.log('crop dialog', label, metrics);
+  };
+  const closeCrop = async () => {
+    await page.click('[data-crop="cancel"]');
+    await page.waitForFunction(() => !document.querySelector('#cwpe-crop'));
+  };
   await click('.cwpe-entry');
   await wait(250);
   await page.mouse.click(190, 65);
@@ -179,6 +213,8 @@ try {
   assert.equal(await page.$eval('#cwpe-alln', el => el.textContent), '241');
   await page.click('[data-wid="2"] .cwpe-pick');
   assert.equal(await page.$eval('.cwpe-item.cur', (el) => el.dataset.wid), '2');
+  await openCrop('950x800');
+  await closeCrop();
   await page.click('.cwpe-adjust summary');
   await page.click('[data-fps="pause"]');
   assert.equal(await page.$eval('[data-fps="pause"]', (b) => b.getAttribute('aria-pressed')), 'true');
@@ -284,6 +320,14 @@ try {
     await page.click(`[data-tab="${name}"]`);
     assert.equal(await page.$eval(`[data-pane="${name}"]`, (el) => el.scrollWidth - el.clientWidth), 0, name);
     await page.screenshot({ path: `data/${mode}-compact-${name}.png` });
+  }
+  for (const [width, height] of [[800, 600], [981, 920]]) {
+    await page.setViewport({ width, height });
+    await page.click('[data-tab="wall"]');
+    await page.$eval('[data-wid="2"] .cwpe-pick', (el) => el.click());
+    await openCrop(`${width}x${height}`);
+    await page.screenshot({ path: `data/${mode}-crop-${width}.png` });
+    await closeCrop();
   }
   assert.deepEqual(errors, []);
   console.log(

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync, mkdirSync, openSync, readSync, closeSync, readFileSync, statSync, unlinkSync, readdirSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, openSync, readSync, closeSync, readFileSync, statSync, unlinkSync, readdirSync, rmSync, renameSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -11,6 +11,9 @@ const MAX_SETUP_BYTES = 512 * 1024 * 1024;
 const UPDATE_MS = 15 * 60 * 1000;
 const UPDATE_DIR = join(tmpdir(), 'cwpe-update');
 const SETUP_FILE_RE = /^cwpe-[0-9][0-9A-Za-z._-]*-setup\.exe$/i;
+const PARALLEL_MIN_BYTES = 1024 * 1024;
+const PARALLEL_CHUNK_BYTES = 512 * 1024;
+const PARALLEL_CONNECTIONS = 4;
 
 /** 更新辅助进程只带回原共享库，不能把安装目录自己的数据路径继续传下去。 */
 export function updateHelperEnv(env = process.env) {
@@ -87,8 +90,14 @@ function installerPath(version) {
 function cleanupOldInstallers(keepPath) {
   try {
     for (const name of readdirSync(UPDATE_DIR)) {
-      if (!SETUP_FILE_RE.test(name)) continue;
       const file = join(UPDATE_DIR, name);
+      if (name.endsWith('.parts')) {
+        if (file !== `${keepPath}.parts`) {
+          try { rmSync(file, { recursive: true, force: true }); } catch { /* ignore */ }
+        }
+        continue;
+      }
+      if (!SETUP_FILE_RE.test(name)) continue;
       if (file === keepPath) continue;
       try { unlinkSync(file); } catch { /* ignore */ }
     }
@@ -276,6 +285,166 @@ export async function installUpdate(root) {
   return beginInstall(root, info.latest);
 }
 
+function planUpdateChunks(total) {
+  const chunks = [];
+  for (let start = 0; start < total; start += PARALLEL_CHUNK_BYTES) {
+    const size = Math.min(PARALLEL_CHUNK_BYTES, total - start);
+    chunks.push({ start, end: start + size - 1, size });
+  }
+  return chunks;
+}
+
+function writeStreamChunk(stream, buffer) {
+  return new Promise((resolve, reject) => stream.write(buffer, (err) => (err ? reject(err) : resolve())));
+}
+
+function finishWriteStream(stream) {
+  return new Promise((resolve, reject) => {
+    stream.once('finish', resolve);
+    stream.once('error', reject);
+    stream.end();
+  });
+}
+
+/**
+ * 4 个 Range 连接并行拉取安装包。分段落在 .parts 目录里，进程重启后按已有长度继续；
+ * 全部完成后才合并成最终 exe，因此安装校验只会看到完整文件。
+ */
+async function runParallelDownload(info, exe, myJob, live, total) {
+  const partsDir = `${exe}.parts`;
+  mkdirSync(partsDir, { recursive: true });
+  const chunks = planUpdateChunks(total);
+  const sizes = chunks.map((chunk, index) => {
+    try {
+      const path = join(partsDir, `${String(index).padStart(4, '0')}.part`);
+      const size = statSync(path).size;
+      if (size > chunk.size) { unlinkSync(path); return 0; }
+      return size;
+    } catch { return 0; }
+  });
+  let lastPaint = 0;
+  const paint = (force = false) => {
+    if (!force && Date.now() - lastPaint < 250) return;
+    lastPaint = Date.now();
+    const got = sizes.reduce((sum, size) => sum + size, 0);
+    myJob.received = Math.min(total, got);
+    myJob.total = total;
+    myJob.percent = Math.min(99, Math.floor((got / total) * 100));
+  };
+  paint(true);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5 * 60 * 1000);
+  let failure = null;
+  let next = 0;
+  const worker = async () => {
+    for (;;) {
+      if (failure) return;
+      const index = next++;
+      if (index >= chunks.length) return;
+      const chunk = chunks[index];
+      const part = join(partsDir, `${String(index).padStart(4, '0')}.part`);
+      let have = sizes[index];
+      let attempts = 0;
+      while (have < chunk.size) {
+        if (!live() || failure) return;
+        attempts++;
+        if (attempts > 6) throw new Error('下载分段多次中断');
+        let ws = null;
+        let progressed = false;
+        try {
+          const start = chunk.start + have;
+          const res = await fetch(info.download, {
+            headers: {
+              Accept: 'application/octet-stream',
+              'User-Agent': `CodexWallpaper/${info.current}`,
+              Range: `bytes=${start}-${chunk.end}`,
+            },
+            signal: controller.signal,
+          });
+          if (!live()) { try { await res.body?.cancel(); } catch { /* ignore */ } return; }
+          if (res.status !== 206) {
+            try { await res.body?.cancel(); } catch { /* ignore */ }
+            throw Object.assign(new Error(`分段下载失败（HTTP ${res.status}）`), { permanent: true });
+          }
+          const range = /^bytes\s+(\d+)-(\d+)\/(\d+)$/.exec(res.headers.get('content-range') || '');
+          if (!range || Number(range[1]) !== start || Number(range[2]) !== chunk.end || Number(range[3]) !== total) {
+            try { await res.body?.cancel(); } catch { /* ignore */ }
+            throw Object.assign(new Error('分段范围不匹配'), { permanent: true });
+          }
+          if (!res.body) throw Object.assign(new Error('分段下载空响应'), { permanent: true });
+          ws = createWriteStream(part, { flags: have > 0 ? 'a' : 'w' });
+          for await (const piece of res.body) {
+            if (!live() || failure) {
+              try { ws.destroy(); } catch { /* ignore */ }
+              try { await res.body.cancel(); } catch { /* ignore */ }
+              return;
+            }
+            const buf = Buffer.from(piece);
+            if (have + buf.length > chunk.size) throw Object.assign(new Error('分段大小异常'), { permanent: true });
+            await writeStreamChunk(ws, buf);
+            have += buf.length;
+            sizes[index] = have;
+            paint();
+            progressed = true;
+          }
+          await finishWriteStream(ws);
+          ws = null;
+        } catch (err) {
+          try { ws?.destroy(); } catch { /* ignore */ }
+          if (!live() || failure) return;
+          if (err && err.permanent) throw err;
+          if (!progressed) await new Promise((resolve) => setTimeout(resolve, 800));
+          if (have >= chunk.size) break;
+        }
+      }
+      sizes[index] = chunk.size;
+      paint();
+    }
+  };
+
+  try {
+    await Promise.all(Array.from({ length: Math.min(PARALLEL_CONNECTIONS, chunks.length) }, () =>
+      worker().catch((err) => {
+        if (!failure) { failure = err; controller.abort(); }
+      })));
+    if (!live()) return false;
+    if (failure) throw failure;
+    if (sizes.some((size, index) => size !== chunks[index].size)) throw new Error('下载分段不完整');
+
+    const assembling = `${exe}.assembling`;
+    let out = null;
+    try {
+      out = createWriteStream(assembling, { flags: 'w' });
+      for (let index = 0; index < chunks.length; index++) {
+        if (!live()) { out.destroy(); return false; }
+        const rs = createReadStream(join(partsDir, `${String(index).padStart(4, '0')}.part`));
+        for await (const piece of rs) await writeStreamChunk(out, piece);
+      }
+      await finishWriteStream(out);
+      out = null;
+    } catch (err) {
+      try { out?.destroy(); } catch { /* ignore */ }
+      try { if (existsSync(assembling)) unlinkSync(assembling); } catch { /* ignore */ }
+      throw err;
+    }
+    if (!live()) { try { unlinkSync(assembling); } catch { /* ignore */ } return false; }
+    if (statSync(assembling).size !== total) {
+      try { unlinkSync(assembling); } catch { /* ignore */ }
+      throw new Error('分段合并大小异常');
+    }
+    try { if (existsSync(exe)) unlinkSync(exe); } catch { /* ignore */ }
+    renameSync(assembling, exe);
+    try { rmSync(partsDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    return true;
+  } catch (err) {
+    if (live()) throw err;
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function runDownload(info, exe, version, root, autoInstall, myJob) {
   let ws = null;
   const live = () => job === myJob;
@@ -284,7 +453,24 @@ async function runDownload(info, exe, version, root, autoInstall, myJob) {
     let received = existsSync(exe) ? statSync(exe).size : 0;
     let total = Number(info.size) || 0;
     let attempt = 0;
-    for (;;) {
+    let parallel = false;
+    if (total >= PARALLEL_MIN_BYTES) {
+      try {
+        if (existsSync(exe)) { try { unlinkSync(exe); } catch { /* ignore */ } }
+        myJob.state = 'downloading';
+        myJob.message = '正在加速下载安装包';
+        parallel = await runParallelDownload(info, exe, myJob, live, total);
+        if (!live()) return;
+        if (parallel) received = statSync(exe).size;
+      } catch (err) {
+        if (!live()) return;
+        parallel = false;
+        received = 0;
+        try { rmSync(`${exe}.parts`, { recursive: true, force: true }); } catch { /* ignore */ }
+        myJob.message = '正在下载安装包';
+      }
+    }
+    if (!parallel) for (;;) {
       if (!live()) return;
       attempt++;
       if (attempt > 12) throw new Error('下载多次中断，请检查网络后重试');

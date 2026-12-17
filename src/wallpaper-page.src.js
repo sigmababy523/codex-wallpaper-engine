@@ -2157,7 +2157,7 @@ ${composerCss}
           <div class="cwpe-actions">
             <button class="cwpe-tbtn" data-act="refresh">刷新</button>
             <button class="cwpe-tbtn" data-act="connlib">连接库</button>
-            <button class="cwpe-tbtn" data-act="crop" title="选择壁纸显示边框（图片 / 视频）">边框</button>
+            <button class="cwpe-tbtn" data-act="crop" title="选择壁纸显示范围（图片 / 视频）">裁剪</button>
           </div>
         </div>
         </div>
@@ -2244,7 +2244,7 @@ ${composerCss}
       const t = e.target;
       if (!pop.hidden && !pop.contains(t) && !filter.contains(t)) toggleFilter(false);
       if (!t || panel.contains(t) || (nativeEntry && nativeEntry.contains(t))) return;
-      if (t.closest && t.closest('#cwpe-tip, #cwpe-fpop, #cwpe-update-dl')) return;
+      if (t.closest && t.closest('#cwpe-tip, #cwpe-fpop, #cwpe-update-dl, #cwpe-crop')) return;
       closePanel();
     }, {capture:true, signal:panelEvents.signal});
     const scroller = wallPane();
@@ -3100,29 +3100,34 @@ ${composerCss}
   }
   function openCropEditor() {
     const w = state.current;
-    if (!w) { setWarn('先选一张壁纸再选边框'); return; }
-    if (!canCrop(w)) { setWarn('边框暂时只支持图片和视频壁纸'); return; }
+    if (!w) { setWarn('先选一张壁纸再调整显示范围'); return; }
+    if (!canCrop(w)) { setWarn('裁剪暂时只支持图片和视频壁纸'); return; }
     closeCropEditor();
     const docW = Math.max(320, window.innerWidth || 1280), docH = Math.max(240, window.innerHeight || 720);
+    const boxW = Math.round(Math.min(docW * 0.94, 1360));
+    const innerW = Math.max(220, boxW - 38);
+    const sideW = 200, sideGap = 12;
+    const showSide = innerW >= 320 + sideGap + sideW;
+    const stageW = Math.round(Math.min(1100, showSide ? innerW - sideW - sideGap : innerW));
+    const maxRowH = Math.max(100, Math.round(docH * 0.94) - 140);
+    const stageH = Math.round(Math.max(100, Math.min(docH * 0.62, 660, maxRowH)));
     const src = BASE + ((w.type === 'video' && w.media) ? w.media : (w.media || w.preview));
     const root = document.createElement('div');
     root.id = 'cwpe-crop';
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-modal', 'true');
-    root.setAttribute('aria-label', '选择壁纸显示边框');
+    root.setAttribute('aria-label', '选择壁纸显示范围');
     root.style.cssText = 'position:fixed;inset:0;z-index:2147483020;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;color:#f3f4f6;';
     const box = document.createElement('div');
-    box.style.cssText = 'display:flex;flex-direction:column;gap:10px;max-width:94vw;max-height:94vh;padding:16px 18px;border-radius:12px;background:#17171c;border:1px solid rgba(255,255,255,.14);box-shadow:0 18px 60px rgba(0,0,0,.55);';
+    box.style.cssText = 'display:flex;flex-direction:column;gap:10px;width:' + boxW + 'px;max-width:94vw;max-height:94vh;min-height:0;padding:16px 18px;border-radius:12px;background:#17171c;border:1px solid rgba(255,255,255,.14);box-shadow:0 18px 60px rgba(0,0,0,.55);overflow:hidden;box-sizing:border-box;';
     const head = document.createElement('div');
     head.style.cssText = 'display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;';
-    head.innerHTML = '<b style="font-size:14px;">选择显示边框</b><span style="font-size:11.5px;color:#9ca3af;">在图上拖出显示区域；拖四角或四边改大小，拖框内移动</span>';
+    head.innerHTML = '<b style="font-size:14px;">选择显示范围</b><span style="font-size:11.5px;color:#9ca3af;">在图上拖出显示区域；拖四角或四边改大小，拖框内移动</span>';
     const rowEl = document.createElement('div');
-    rowEl.style.cssText = 'display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;';
+    rowEl.style.cssText = 'display:flex;align-items:flex-start;gap:' + sideGap + 'px;flex-wrap:nowrap;min-height:0;flex:0 1 auto;';
     const stage = document.createElement('div');
     stage.id = 'cwpe-crop-stage';
-    const stageW = Math.round(Math.min(docW * 0.9, 1100));
-    const stageH = Math.round(Math.max(200, Math.min(docH * 0.62, 660)));
-    stage.style.cssText = 'position:relative;display:flex;align-items:center;justify-content:center;width:' + stageW + 'px;height:' + stageH + 'px;max-width:90vw;background:#0a0a0d;border-radius:8px;overflow:hidden;user-select:none;touch-action:none;flex:none;';
+    stage.style.cssText = 'position:relative;display:flex;align-items:center;justify-content:center;width:' + stageW + 'px;height:' + stageH + 'px;background:#0a0a0d;border-radius:8px;overflow:hidden;user-select:none;touch-action:none;flex:none;';
     const wrap = document.createElement('div');
     wrap.id = 'cwpe-crop-wrap';
     wrap.style.cssText = 'position:relative;flex:none;overflow:hidden;';
@@ -3158,7 +3163,7 @@ ${composerCss}
     wrap.append(media, sel);
     stage.append(wrap);
     const side = document.createElement('div');
-    side.style.cssText = 'display:flex;flex-direction:column;gap:6px;flex:none;';
+    side.style.cssText = 'display:' + (showSide ? 'flex' : 'none') + ';flex-direction:column;gap:6px;width:' + sideW + 'px;flex:none;';
     const pvLabel = document.createElement('div');
     pvLabel.style.cssText = 'font-size:11.5px;color:#9ca3af;';
     pvLabel.textContent = '铺满窗口效果 ' + docW + '×' + docH;
@@ -3183,10 +3188,10 @@ ${composerCss}
     side.append(pvLabel, pvBox, pvNote);
     rowEl.append(stage, side);
     const foot = document.createElement('div');
-    foot.style.cssText = 'display:flex;align-items:center;gap:8px;';
+    foot.style.cssText = 'display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;min-height:0;flex:0 0 auto;';
     const info = document.createElement('span');
     info.id = 'cwpe-crop-info';
-    info.style.cssText = 'flex:1 1 auto;min-width:0;font-size:11.5px;color:#9ca3af;';
+    info.style.cssText = 'flex:1 1 160px;min-width:0;font-size:11.5px;color:#9ca3af;';
     info.textContent = '载入图片中…';
     const mkBtn = (label, act) => {
       const b = document.createElement('button');
