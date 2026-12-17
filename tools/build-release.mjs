@@ -145,6 +145,7 @@ const mb = (n) => (n / 1024 / 1024).toFixed(1) + ' MB';
 // ── 安装包（Inno Setup）────────────────────────────────────────────────────
 // 先编译 setup.exe：它的 [Files] 指向 OUT（纯便携载荷），所以必须在往 OUT 里塞 setup 之前跑。
 const ISCC_CANDIDATES = [
+  process.env.ISCC || '',
   join(process.env.LOCALAPPDATA || '', 'Programs', 'Inno Setup 6', 'ISCC.exe'),
   'C:\\Program Files (x86)\\Inno Setup 6\\ISCC.exe',
   'C:\\Program Files\\Inno Setup 6\\ISCC.exe',
