@@ -3,6 +3,7 @@ import { createReadStream, createWriteStream, existsSync, mkdirSync, openSync, r
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { systemProxyUrl } from './system-proxy.mjs';
 
 const repo = 'sigmababy523/codex-wallpaper-engine';
 const versionFile = new URL('./version.json', import.meta.url);
@@ -307,6 +308,64 @@ function finishWriteStream(stream) {
 }
 
 /**
+ * 系统代理开启时用 curl 下载。Node fetch 不读 Windows 系统代理；代理也经常
+ * 受不了 4 个并发 CONNECT，所以这里单路、断点续传，失败后再回退直连。
+ */
+async function runCurlDownload(info, exe, myJob, live, proxy, total) {
+  const curl = process.platform === 'win32' ? 'curl.exe' : 'curl';
+  const started = Date.now();
+  for (let attempt = 1; attempt <= 8; attempt++) {
+    if (!live()) return false;
+    if (Date.now() - started > UPDATE_MS) throw new Error('下载超时，请重试');
+    myJob.state = 'downloading';
+    myJob.message = attempt > 1 ? `代理下载中断，正在续传（第 ${attempt} 次）` : '正在通过系统代理下载安装包';
+    const args = ['-sS', '-f', '-L', '--connect-timeout', '20', '--max-time', '600', '--proxy', proxy, '-o', exe];
+    if (existsSync(exe) && statSync(exe).size > 0) args.push('-C', '-');
+    args.push(info.download);
+    const child = spawn(curl, args, { stdio: 'ignore', windowsHide: true });
+    let exitCode = null;
+    let spawnError = null;
+    let settled = false;
+    const done = new Promise((resolve) => {
+      const finish = (err, code) => {
+        if (err) spawnError = err;
+        if (code !== undefined) exitCode = code;
+        settled = true;
+        resolve();
+      };
+      child.once('error', (err) => finish(err));
+      child.once('close', (code) => finish(null, code));
+    });
+    while (!settled) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      if (!live()) {
+        try { child.kill(); } catch { /* ignore */ }
+        return false;
+      }
+      const received = existsSync(exe) ? statSync(exe).size : 0;
+      myJob.received = total ? Math.min(total, received) : received;
+      myJob.total = Math.max(total || 0, received);
+      myJob.percent = total ? Math.min(99, Math.floor((received / total) * 100)) : 0;
+      if (Date.now() - started > UPDATE_MS) {
+        try { child.kill(); } catch { /* ignore */ }
+        throw new Error('下载超时，请重试');
+      }
+    }
+    await done;
+    if (!live()) return false;
+    if (spawnError) throw spawnError;
+    const received = existsSync(exe) ? statSync(exe).size : 0;
+    if (exitCode === 0 && (!total || received === total)) return true;
+    if (exitCode === 33 || (total && received > total)) {
+      try { if (existsSync(exe)) unlinkSync(exe); } catch { /* ignore */ }
+    }
+    myJob.message = '代理下载中断，正在重试';
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+  throw new Error('代理下载多次中断，请检查网络后重试');
+}
+
+/**
  * 4 个 Range 连接并行拉取安装包。分段落在 .parts 目录里，进程重启后按已有长度继续；
  * 全部完成后才合并成最终 exe，因此安装校验只会看到完整文件。
  */
@@ -454,7 +513,23 @@ async function runDownload(info, exe, version, root, autoInstall, myJob) {
     let total = Number(info.size) || 0;
     let attempt = 0;
     let parallel = false;
-    if (total >= PARALLEL_MIN_BYTES) {
+    let proxyDone = false;
+    const proxy = /^https:\/\/github\.com\//i.test(String(info.download || '')) ? systemProxyUrl() : '';
+    if (proxy) {
+      try {
+        try { rmSync(`${exe}.parts`, { recursive: true, force: true }); } catch { /* ignore */ }
+        proxyDone = await runCurlDownload(info, exe, myJob, live, proxy, total);
+        if (!live()) return;
+        if (proxyDone) received = existsSync(exe) ? statSync(exe).size : 0;
+      } catch (err) {
+        if (!live()) return;
+        proxyDone = false;
+        try { if (existsSync(exe)) unlinkSync(exe); } catch { /* ignore */ }
+        received = 0;
+        myJob.message = '系统代理下载失败，正在直连';
+      }
+    }
+    if (!proxyDone && total >= PARALLEL_MIN_BYTES) {
       try {
         if (existsSync(exe)) { try { unlinkSync(exe); } catch { /* ignore */ } }
         myJob.state = 'downloading';
@@ -470,7 +545,7 @@ async function runDownload(info, exe, version, root, autoInstall, myJob) {
         myJob.message = '正在下载安装包';
       }
     }
-    if (!parallel) for (;;) {
+    if (!proxyDone && !parallel) for (;;) {
       if (!live()) return;
       attempt++;
       if (attempt > 12) throw new Error('下载多次中断，请检查网络后重试');
