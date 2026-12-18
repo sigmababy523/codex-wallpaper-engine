@@ -1,12 +1,12 @@
 // 自动更新的落尾步骤：静默运行安装包，装完重启壁纸服务栈。独立进程，不占着
 // standalone 的事件循环；standalone 会被一起换掉，所以这里不能依赖它活着。
 import { spawn } from 'node:child_process';
-import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const [installer, rootArg, version] = process.argv.slice(2);
+const [installer, rootArg, version, oldPid] = process.argv.slice(2);
 const root = rootArg || join(HERE, '..');
 const resultFile = join(root, 'data', 'update-result.json');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -63,6 +63,15 @@ function startSupervisor() {
   }
   // 安装包已经落地到 Program Files；这次安装用的临时 setup 没用了，用户数据不在那里。
   try { unlinkSync(installer); } catch { /* ignore */ }
+  // 新版 setup 已完成原位切换；旧安装包没有 hostPid，仍走原来的兜底流程。
+  try {
+    const info = JSON.parse(readFileSync(join(root, 'data', 'install.json'), 'utf8').replace(/^\uFEFF/, ''));
+    if (info.version === version && info.hostPid > 0 && info.hostPid !== Number(oldPid)) {
+      process.kill(info.hostPid, 0);
+      const res = await fetch('http://127.0.0.1:9327/cwpe/update/status', { signal: AbortSignal.timeout(3000) });
+      if (res.ok && (await res.json()).current === version) return;
+    }
+  } catch { /* 服务异常时兜底重启 */ }
   await wait(400);
   await stopStack();
   await wait(1500);

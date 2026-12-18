@@ -1,6 +1,6 @@
 {
   "name": "codexpp-wallpaper-engine",
-  "version": "1.0.45",
+  "version": "1.0.49",
   "private": true,
   "description": "Codex++ 壁纸引擎：给 Codex 桌面端加上可调的壁纸 / 毛玻璃 / 圆角，壁纸库来自你自己的 Steam Wallpaper Engine",
   "license": "MIT",
@@ -10,7 +10,7 @@
   },
   "scripts": {
     "start": "node server/standalone.mjs",
-    "test:ui": "node tools/verify-lifecycle.mjs bundle && node tools/verify-wallpaper-switch.mjs bundle && node tools/verify-wallpaper-perf.mjs bundle && node tools/verify-wallpaper-ui.mjs bundle",
+    "test:ui": "node tools/verify-lifecycle.mjs bundle && node tools/verify-parallax.mjs bundle && node tools/verify-wallpaper-switch.mjs bundle && node tools/verify-wallpaper-perf.mjs bundle && node tools/verify-wallpaper-ui.mjs bundle",
     "test": "node tools/verify-inject-payload.mjs && node tools/verify-transcode.mjs && node tools/verify-updates.mjs && node tools/verify-data-paths.mjs && node tools/verify-update-prepare.mjs && node tools/verify-update-parallel.mjs && node tools/verify-update-parallel.mjs --fallback && node tools/verify-system-proxy.mjs && node tools/verify-update-routes.mjs && node tools/verify-upload-meta.mjs",
     "build": "node tools/build-wallpaper.mjs && node tools/build-release.mjs"
   },

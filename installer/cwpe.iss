@@ -195,7 +195,28 @@ begin
 end;
 
 function PowerShell(): String;
+var
+  Apps, Candidate: String;
+  Found: TFindRec;
 begin
+  Result := ExpandConstant('{commonpf64}\PowerShell\7\pwsh.exe');
+  if FileExists(Result) then Exit;
+  Apps := ExpandConstant('{commonpf64}\WindowsApps\');
+  if FindFirst(Apps + 'Microsoft.PowerShell_7.*_x64__8wekyb3d8bbwe', Found) then
+  begin
+    try
+      repeat
+        Candidate := Apps + Found.Name + '\pwsh.exe';
+        if FileExists(Candidate) then
+        begin
+          Result := Candidate;
+          Exit;
+        end;
+      until not FindNext(Found);
+    finally
+      FindClose(Found);
+    end;
+  end;
   Result := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
 end;
 

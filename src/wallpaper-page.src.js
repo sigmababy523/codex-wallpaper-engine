@@ -596,9 +596,12 @@ ${composerCss}
     ].join('\n');
     return [
       msgs,
-      '#' + LAYER_ID + ' > * { transform: translate3d(var(--cwpe-px, 0px), var(--cwpe-py, 0px), 0) !important; will-change: transform !important; }',
+      '#' + LAYER_ID + ' > :not(#cwpe-plate) { transform: translate3d(var(--cwpe-px, 0px), var(--cwpe-py, 0px), 0) !important; will-change: transform !important; }',
+      '@media (prefers-reduced-motion: no-preference) {',
+      '#' + LAYER_ID + '[data-follow] > :not(#cwpe-plate) { transition: transform var(--cwpe-follow) !important; }',
+      '#' + LAYER_ID + '[data-follow] > .cwpe-slide:not(#cwpe-plate) { transition: opacity 900ms ease, transform var(--cwpe-follow) !important; }',
+      '}',
       glassSurfacesCss(), radiusCss(), panelCss(),
-      '#' + LAYER_ID + '.cwpe-return > * { transition: transform var(--cwpe-return-ms, 320ms) cubic-bezier(.22,.61,.36,1) !important; }',
     ].join('\n');
   }
 
@@ -617,7 +620,7 @@ ${composerCss}
   // ── 视差：状态挂在 window 上 + 缓动收敛 + 真离开才回正 ─────────────────────
   const PAR = window.__CWPE_PAR__ || (window.__CWPE_PAR__ = { x: 0, y: 0, tx: 0, ty: 0, ease: 0.1 });
   const easeOf = (smooth) => Math.max(0.02, Math.min(0.5, (100 - clampNum(smooth, 0, 98, 90)) / 100));
-  const EPS = 0.05;
+  const EPS = 0.001;
   let easeRaf = 0, lastEaseAt = null, nextEaseAt = 0;
 
   function platesWanted() {
@@ -735,12 +738,21 @@ ${composerCss}
   const parallaxHost = () => document.getElementById(LAYER_ID);
   const parallaxEnabled = () => cfg().cwpeParallax !== false;
   function writeOffset(host) {
-    host.style.setProperty('--cwpe-px', PAR.x.toFixed(2) + 'px');
-    host.style.setProperty('--cwpe-py', PAR.y.toFixed(2) + 'px');
+    host.style.setProperty('--cwpe-px', PAR.x.toFixed(4) + 'px');
+    host.style.setProperty('--cwpe-py', PAR.y.toFixed(4) + 'px');
+  }
+  function syncFollow(host) {
+    // 匹配旧缓动的初始速度，后续中间帧由浏览器合成，避免主线程卡住后一步跳到终点。
+    const ms = Math.round(-4000 / (120 * Math.log1p(-PAR.ease)));
+    host.style.setProperty('--cwpe-follow', ms + 'ms cubic-bezier(.16,.64,.37,1)');
   }
   function reapplyParallax() {
     const host = parallaxHost();
-    if (host && parallaxEnabled()) writeOffset(host);
+    if (!host) return;
+    if (!parallaxEnabled()) PAR.tx = PAR.ty = PAR.x = PAR.y = 0;
+    host.removeAttribute('data-follow');
+    syncFollow(host);
+    writeOffset(host);
   }
   function easeStep(ease) {
     const host = parallaxHost();
@@ -754,12 +766,32 @@ ${composerCss}
   function stopEase() {
     if (easeRaf) { cancelAnimationFrame(easeRaf); easeRaf = 0; }
   }
-  // 用时间积分保持缓动手感；限帧时保留余数，避免 144Hz 上的 60 档降成 48。
+  function stopFollow(host) {
+    if (!host.hasAttribute('data-follow')) return;
+    // 切换帧率或缩小余量时，从画面当前的位置接手，而不是直接跳到鼠标目标。
+    const media = host.querySelector(':scope > :not(#cwpe-plate)');
+    if (media) {
+      const matrix = new DOMMatrixReadOnly(getComputedStyle(media).transform);
+      PAR.x = matrix.m41;
+      PAR.y = matrix.m42;
+    }
+    host.removeAttribute('data-follow');
+    writeOffset(host);
+  }
+  // 仅限帧档由脚本步进，保留余数，避免 144Hz 上的 60 档降成 48。
   function easeTick(ts) {
     easeRaf = 0;
     if (!alive()) return;
-    const gap = state.fpsTarget ? 1000 / state.fpsTarget : 0;
-    if (!gap || ts + 0.5 >= nextEaseAt) {
+    if (!state.fpsTarget) {
+      const host = parallaxHost();
+      if (!host || (PAR.x === PAR.tx && PAR.y === PAR.ty)) return;
+      if (!host.hasAttribute('data-follow')) host.setAttribute('data-follow', '');
+      PAR.x = PAR.tx; PAR.y = PAR.ty;
+      writeOffset(host);
+      return;
+    }
+    const gap = 1000 / state.fpsTarget;
+    if (ts + 0.5 >= nextEaseAt) {
       const dt = lastEaseAt === null ? 1000 / 120 : Math.min(100, ts - lastEaseAt);
       lastEaseAt = ts;
       nextEaseAt = (nextEaseAt && ts - nextEaseAt < gap ? nextEaseAt : ts) + gap;
@@ -768,20 +800,23 @@ ${composerCss}
     easeRaf = requestAnimationFrame(easeTick);
   }
   function easeKick() {
-    if (!easeRaf) { lastEaseAt = null; easeRaf = requestAnimationFrame(easeTick); }
+    if (!easeRaf) {
+      lastEaseAt = null;
+      easeRaf = requestAnimationFrame(easeTick);
+    }
   }
+  let lastPX = null, lastPY = null;
+  function resetPointer() { lastPX = lastPY = null; }
   function startParallax() {
     PAR.ease = easeOf(cfg().cwpeParallaxSmooth);
     reapplyParallax();   // 重注入后先把上次的位移补进 DOM，避免交接时闪一下
-    let lastPX = null, lastPY = null;
-    const detach = () => { lastPX = null; lastPY = null; };
     document.addEventListener('pointermove', (e) => {
       const c = cfgSnapshot || cfg();
-      if (c.cwpeParallax === false || !state.current || !parallaxHost()) { detach(); return; }
+      const host = parallaxHost();
+      if (c.cwpeParallax === false || !state.current || !host) { resetPointer(); return; }
       if (lastPX === null) { lastPX = e.clientX; lastPY = e.clientY; return; }
       const dx = e.clientX - lastPX, dy = e.clientY - lastPY;
-      // 相对上一次有效移动累计，避免高回报率鼠标的每一步都被当作抖动。
-      if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+      if (!dx && !dy) return;
       lastPX = e.clientX; lastPY = e.clientY;
       const depth = clampNum(c.cwpeParallaxDepth, 0, 120, 60);
       if (!depth) return;
@@ -790,8 +825,8 @@ ${composerCss}
       PAR.ty = clampNum(PAR.ty - dy * depth / h, -depth, depth);
       if (PAR.x !== PAR.tx || PAR.y !== PAR.ty) easeKick();
     }, { passive: true, signal: life });
-    for (const type of ['pointerleave', 'mouseleave']) document.addEventListener(type, detach, { signal: life });
-    window.addEventListener('blur', detach, { signal: life });
+    for (const type of ['pointerleave', 'mouseleave']) document.addEventListener(type, resetPointer, { signal: life });
+    window.addEventListener('blur', resetPointer, { signal: life });
   }
 
   // ── 面板行：滑杆/开关的数据表 + 建块与同步 ────────────────────────────────
@@ -1068,6 +1103,14 @@ ${composerCss}
     const prevTarget = Number(state.fpsTarget) || 0;
     saveCfg({ cwpeWallpaperFps: v }); state.fpsTarget = fpsTargetFrom(v);
     nextEaseAt = 0;
+    if (state.fpsTarget !== prevTarget) {
+      stopEase();
+      const host = parallaxHost();
+      if (host) {
+        stopFollow(host);
+        if (PAR.x !== PAR.tx || PAR.y !== PAR.ty) easeKick();
+      }
+    }
     if (v === 'pause') { PAR.tx = PAR.x; PAR.ty = PAR.y; setPlaying(false); return; }
     const n = v === 'max' ? 0 : Number(v);
     persist({ fpsCap: n, sceneLiveFps: n || 60 }); setPlaying(true);
@@ -1377,16 +1420,19 @@ ${composerCss}
       sect(host, '视差');
       const par = card(host);
       addToggleRow(par, 'cwpeParallax', '跟随指针', (key, on) => {
+        resetPointer();
         if (!on) {
           stopEase();
           PAR.tx = 0; PAR.ty = 0; PAR.x = 0; PAR.y = 0;
-          const l = document.getElementById(LAYER_ID);
-          if (l) { l.style.setProperty('--cwpe-px', '0px'); l.style.setProperty('--cwpe-py', '0px'); }
         }
         resizeLayerMedia();
       });
       addRangeRows(par, WALL_ROWS, (k, v) => {
-        if (k === 'cwpeParallaxSmooth') PAR.ease = easeOf(v);
+        if (k === 'cwpeParallaxSmooth') {
+          PAR.ease = easeOf(v);
+          const host = parallaxHost();
+          if (host) syncFollow(host);
+        }
         if (k === 'cwpeParallaxDepth') resizeLayerMedia();
       });
     });
@@ -1903,7 +1949,7 @@ ${composerCss}
     if (!el) return;
     for (const child of Array.from(el.children)) {
       if (child.id === 'cwpe-plate') continue;
-      releaseMedia(child);
+      releaseMedia(child.firstElementChild?.tagName === 'VIDEO' ? child.firstElementChild : child);
       child.remove();
     }
   }
@@ -1934,13 +1980,12 @@ ${composerCss}
 
   /** 视差开关/幅度变了：只改在场节点的尺寸，不重建（重建会打断视频播放位置）。 */
   function resizeLayerMedia() {
-    const d = layerHeadroom();
-    PAR.x = clampNum(PAR.x, -Math.max(d, 0), Math.max(d, 0));
-    PAR.y = clampNum(PAR.y, -Math.max(d, 0), Math.max(d, 0));
-    PAR.tx = clampNum(PAR.tx, -Math.max(d, 0), Math.max(d, 0));
-    PAR.ty = clampNum(PAR.ty, -Math.max(d, 0), Math.max(d, 0));
-    const el = document.getElementById(LAYER_ID);
+    const el = parallaxHost();
     if (!el) return;
+    stopFollow(el);
+    const d = layerHeadroom();
+    for (const key of ['x', 'y', 'tx', 'ty']) PAR[key] = clampNum(PAR[key], -d, d);
+    if (!state.fpsTarget) { PAR.tx = PAR.x; PAR.ty = PAR.y; }
     for (const node of el.children) mediaEl(node);
     reapplyParallax();
     applyCropLayer();
@@ -2025,7 +2070,8 @@ ${composerCss}
       v.src = ready || (BASE + w.media);
       v.autoplay = false;   // 开着的话一挂上去就自己播，暂停档等于没生效
       v.loop = true; v.playsInline = true; v.preload = 'auto'; v.muted = cfg().volume === 0;
-      v.volume = Math.min(1, (Number(cfg().volume) || 0) / 100); v.style.objectFit = fitCss(); el.appendChild(v);
+      v.volume = Math.min(1, (Number(cfg().volume) || 0) / 100);
+      el.appendChild(v);
       v.addEventListener('loadedmetadata', () => { try { applyCropLayer(); } catch { /* ignore */ } }, { signal });
       const kick = () => {
         if (!alive() || !v.isConnected || signal.aborted) return;
@@ -3249,7 +3295,6 @@ ${composerCss}
     const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
     const vh = window.innerHeight || document.documentElement.clientHeight || 720;
     for (const node of el.children) {
-      if (node.id === 'cwpe-plate') continue;
       const tag = node.tagName;
       if (tag !== 'IMG' && tag !== 'VIDEO' && tag !== 'CANVAS') continue;
       const isCanvas = tag === 'CANVAS';

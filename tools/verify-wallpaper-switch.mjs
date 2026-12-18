@@ -1,5 +1,6 @@
 // Exercise the real client in a disposable browser, without touching the live library.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 const puppeteer = createRequire(new URL('../data/_min/package.json', import.meta.url))('puppeteer-core');
 const mode = process.argv[2] || 'source';
@@ -26,13 +27,18 @@ try {
     const ctx = c.getContext('2d');
     const stream = c.captureStream(30);
     const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8' });
-    const result = new Promise(resolve => { recorder.ondataavailable = e => resolve(e.data); });
+    const chunks = [];
+    recorder.ondataavailable = e => chunks.push(e.data);
+    const result = new Promise(resolve => { recorder.onstop = () => resolve(new Blob(chunks)); });
     recorder.start();
     for (let i = 0; i < 12; ++i) {
-      ctx.fillRect(i, 0, 10, 10);
+      ctx.fillStyle = i % 2 ? '#123' : '#abc';
+      ctx.fillRect(0, 0, c.width, c.height);
+      stream.getVideoTracks()[0].requestFrame();
       await new Promise(r => setTimeout(r, 40));
     }
     recorder.stop();
+    const clip = await result;
     stream.getTracks().forEach(track => track.stop());
     localStorage.setItem('cwpe-config-v1', JSON.stringify({ cwpeTutorialDone: true, cwpeWallpaperFps: '30' }));
     const wallpapers = [
@@ -60,9 +66,17 @@ try {
       }
       return Response.json({ wallpapers });
     };
-    return { movie: Array.from(new Uint8Array(await (await result).arrayBuffer())), pixelData: c.toDataURL() };
+    return { movie: Array.from(new Uint8Array(await clip.arrayBuffer())), pixelData: c.toDataURL() };
   });
   video = Buffer.from(movie);
+  // Some headless sessions emit only a WebM header. Keep testing actual playback.
+  if (video.length <= 110 && process.env.CWPE_TEST_FFMPEG) {
+    video = execFileSync(process.env.CWPE_TEST_FFMPEG, [
+      '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=30',
+      '-t', '1', '-c:v', 'libvpx', '-f', 'webm', 'pipe:1',
+    ], { windowsHide: true });
+  }
+  assert.ok(video.length > 110, `empty WebM fixture (${video.length} bytes); set CWPE_TEST_FFMPEG`);
   const pixel = Buffer.from(pixelData.split(',')[1], 'base64');
   await page.addScriptTag({ path: mode === 'bundle' ? 'server/wallpaper-page.js' : 'src/wallpaper-page.src.js' });
   await page.waitForFunction(() => document.querySelector('#cwpe-layer video')?.currentTime > 0, { timeout: 6000 });
