@@ -123,7 +123,12 @@ try {
     await page.click('[data-crop="cancel"]');
     await page.waitForFunction(() => !document.querySelector('#cwpe-crop'));
   };
+  assert.equal(await page.$('.cwpe-item'), null, 'hidden library built tiles at startup');
   await click('.cwpe-entry');
+  const firstTile = await page.waitForSelector('[data-wid="0"]');
+  await click('.cwpe-entry');
+  await click('.cwpe-entry');
+  assert.equal(await firstTile.evaluate(el => el.isConnected), true, 'unchanged library rebuilt on reopen');
   await wait(250);
   await page.mouse.click(190, 65);
   const shot = async (name) =>
@@ -171,13 +176,19 @@ try {
   await page.click('.cwpe-check');
   await page.waitForFunction(() => document.querySelector('.cwpe-check').textContent.includes('下载中 42%'));
   await page.evaluate(() => { window.updateState = { state: 'ready', version: '1.0.27', percent: 100, current: '1.0.26', ready: true }; });
-  await page.waitForSelector('#cwpe-update-dl', { visible: true, timeout: 4000 });
+  await page.waitForSelector('.cwpe-entry--update[data-version="1.0.27"]', { visible: true, timeout: 8000 });
+  assert.equal(await page.$('#cwpe-update-dl'), null);
+  assert.equal(await page.$eval('.cwpe-entry', el => el.getAttribute('aria-label')), '安装更新');
   assert.equal(await page.$eval('#cwpe-panel .cwpe-dl', (el) => el.hidden), false);
   assert.equal(await page.$('#cwpe-update'), null);
-  await page.click('#cwpe-update-dl');
+  await page.click('.cwpe-entry--update');
   await page.waitForFunction(() => window.updateCalls.includes('install'));
   assert.ok(!(await page.evaluate(() => window.updateCalls.includes('apply'))), 'new client must not open the update webpage');
   await page.evaluate(() => { window.updateState = { state: 'installing', version: '1.0.27', current: '1.0.26' }; });
+  await page.waitForFunction(() => document.querySelector('.cwpe-check').textContent.includes('正在安装'));
+  await page.evaluate(() => { window.updateState = { state: 'error', current: '1.0.26' }; });
+  await page.waitForSelector('.cwpe-entry[aria-label="壁纸"]:not(.cwpe-entry--update)', { timeout: 4000 });
+  assert.equal(await page.$eval('#cwpe-panel .cwpe-dl', el => el.hidden), true);
   await page.click('[data-tab="glass"]');
   await shot('glass');
   const panes = await page.$$eval('[data-pane]', (els) =>

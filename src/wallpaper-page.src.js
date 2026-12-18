@@ -678,8 +678,8 @@ ${composerCss}
   const PAR = window.__CWPE_PAR__ || (window.__CWPE_PAR__ = { x: 0, y: 0, tx: 0, ty: 0, ease: 0.1 });
   const easeOf = (smooth) => Math.max(0.02, Math.min(0.5, (100 - clampNum(smooth, 0, 98, 90)) / 100));
   const EPS = 0.05;
-  let easeRaf = 0, easeTimer = 0, lastEaseAt = 0;
-  let pointerActive = false;
+  let easeRaf = 0, lastEaseAt = 0;
+  let parallaxStarted = false;
 
   function platesWanted() {
     const c = cfg();
@@ -804,10 +804,10 @@ ${composerCss}
     const host = parallaxHost();
     if (host && parallaxEnabled()) writeOffset(host);
   }
-  function easeStep() {
+  function easeStep(ease) {
     const host = parallaxHost();
     if (!host) { PAR.x = PAR.tx; PAR.y = PAR.ty; return false; }
-    PAR.x += (PAR.tx - PAR.x) * PAR.ease; PAR.y += (PAR.ty - PAR.y) * PAR.ease;
+    PAR.x += (PAR.tx - PAR.x) * ease; PAR.y += (PAR.ty - PAR.y) * ease;
     if (Math.abs(PAR.tx - PAR.x) < EPS) PAR.x = PAR.tx;
     if (Math.abs(PAR.ty - PAR.y) < EPS) PAR.y = PAR.ty;
     writeOffset(host);
@@ -815,7 +815,6 @@ ${composerCss}
   }
   function stopEase() {
     if (easeRaf) { cancelAnimationFrame(easeRaf); easeRaf = 0; }
-    if (easeTimer) { clearInterval(easeTimer); easeTimer = 0; }
   }
   /** 缓动循环的步进间隔：按帧率档位算，0 = 跟显示器（16ms 一帧）。 */
   const easeIntervalMs = () => (Number(state.fpsTarget) || 0) > 0 ? Math.max(16, Math.round(1000 / state.fpsTarget)) : 16;
@@ -825,31 +824,34 @@ ${composerCss}
     const now = ts || 0;
     if (now && lastEaseAt && now - lastEaseAt < gap - 1) { easeRaf = requestAnimationFrame(easeTick); return; }
     lastEaseAt = now; easeRaf = 0;
-    if (!easeStep()) { if (!easeTimer) stopEase(); return; }
+    // 旧版每个间隔由定时器和 rAF 各推进一次。合并步长，只提交一次位移。
+    if (!alive() || !easeStep(1 - (1 - PAR.ease) ** 2)) return;
     easeRaf = requestAnimationFrame(easeTick);
   }
   function easeKick() {
     if (!easeRaf) { lastEaseAt = 0; easeRaf = requestAnimationFrame(easeTick); }
-    if (!easeTimer) easeTimer = setInterval(() => { if (!easeStep()) stopEase(); }, easeIntervalMs());
   }
   function startParallax() {
     PAR.ease = easeOf(cfg().cwpeParallaxSmooth);
     reapplyParallax();   // 重注入后先把上次的位移补进 DOM，避免交接时闪一下
+    if (parallaxStarted) return;
+    parallaxStarted = true;
     let lastPX = null, lastPY = null;
+    const detach = () => { lastPX = null; lastPY = null; };
     document.addEventListener('pointermove', (e) => {
-      if (!parallaxEnabled()) return;
-      pointerActive = true;
-      const depth = clampNum(cfg().cwpeParallaxDepth, 0, 120, 60);
-      const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
+      if (!state.current || !parallaxHost()) { detach(); return; }
       if (lastPX === null) { lastPX = e.clientX; lastPY = e.clientY; return; }
       const dx = e.clientX - lastPX, dy = e.clientY - lastPY;
       lastPX = e.clientX; lastPY = e.clientY;
       if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;   // 死区：原地小幅抖动不推位移
+      const c = cfg();
+      if (c.cwpeParallax === false) return;
+      const depth = clampNum(c.cwpeParallaxDepth, 0, 120, 60);
+      const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
       PAR.tx = clampNum(PAR.tx - dx * depth / w, -depth, depth);
       PAR.ty = clampNum(PAR.ty - dy * depth / h, -depth, depth);
       easeKick();
     }, { passive: true });
-    const detach = () => { pointerActive = false; lastPX = null; lastPY = null; };
     document.addEventListener('pointerleave', detach, { passive: true });
     document.addEventListener('mouseleave', detach, { passive: true });
     window.addEventListener('blur', detach, { passive: true });
@@ -924,13 +926,15 @@ ${composerCss}
     d.appendChild(head); host.appendChild(d);
     return d;
   }
-  let appearanceFrame = 0;
-  function applyAll() {
+  let appearanceFrame = 0, appearanceScan = false;
+  function applyAll(key) {
+    if (key === 'glass' || key === 'cwpeGlassSidebar') appearanceScan = true;
     if (appearanceFrame) return;
     appearanceFrame = requestAnimationFrame(() => {
       appearanceFrame = 0;
       if (!alive() || state.native) return;
-      ensureStyle();
+      ensureStyle(appearanceScan);
+      appearanceScan = false;
       syncBox(state.pane);
       syncBadges();
     });
@@ -946,7 +950,7 @@ ${composerCss}
           glass: true, cwpeWallpaper: true, cwpeRadius: true, cwpeGlassPanels: true,
           cwpeGlassMsgs: true, cwpeGlassSidebar: true, cwpeGlassTitlebar: true, cwpeGlassComposer: true,
         });
-        ensureStyle(); ensureChat(); refreshAll();
+        ensureStyle(); refreshAll();
       }
       try { ensurePlates(); glassSyncLater(120); } catch { /* ignore */ }
     } else {
@@ -1446,6 +1450,7 @@ ${composerCss}
       const par = card(host);
       addToggleRow(par, 'cwpeParallax', '跟随指针', (key, on) => {
         if (!on) {
+          stopEase();
           PAR.tx = 0; PAR.ty = 0; PAR.x = 0; PAR.y = 0;
           const l = document.getElementById(LAYER_ID);
           if (l) { l.style.setProperty('--cwpe-px', '0px'); l.style.setProperty('--cwpe-py', '0px'); }
@@ -1495,7 +1500,7 @@ ${composerCss}
   function applyWallDim() {
     document.documentElement.style.setProperty('--cwpe-wall-dim', (clampNum(cfg().wallDim, 0, 100, 0) / 100).toFixed(3));
   }
-  function ensureStyle() {
+  function ensureStyle(scanContent = true) {
     let el = document.getElementById(STYLE_ID);
     if (!el) {
       el = mk('style'); el.id = STYLE_ID;
@@ -1509,7 +1514,7 @@ ${composerCss}
     document.documentElement.classList.toggle('cwpe-glasspanels', !!c.glass && c.cwpeGlassPanels !== false);
     document.documentElement.classList.toggle('cwpe-radius', c.cwpeRadius !== false);
     document.documentElement.classList.toggle('cwpe-on', !!state.current);
-    enforceGlass(); glassifyPanels(); enforceRadius();
+    enforceGlass(scanContent); glassifyPanels();
   }
 
   // ── 圆角的 inline 强制 ───────────────────────────────────────────────────
@@ -1694,12 +1699,20 @@ ${composerCss}
   /** 面板是点开才有的，用 MutationObserver 在绘制前补上，避免「先实色后玻璃」的闪。 */
   let panelObserver = null;
   /** 路由切换窗口：给根节点挂 0.5 秒的 cwpe-switching，并立刻补一次 inline 玻璃。 */
-  let switchTimer = 0;
+  let switchTimer = 0, switchFrame = 0;
   function markSwitch() {
+    if (switchFrame) return;
     const rootEl = document.documentElement;
     panelsDirty = true; rootEl.classList.add('cwpe-switching'); clearTimeout(switchTimer);
-    switchTimer = setTimeout(() => { try { rootEl.classList.remove('cwpe-switching'); } catch { /* ignore */ } glassSyncLater(540); }, 520);
-    requestAnimationFrame(() => { try { enforceGlass(); } catch { /* ignore */ } try { enforceRadius(); } catch { /* ignore */ } });
+    switchTimer = setTimeout(() => {
+      rootEl.classList.remove('cwpe-switching');
+      glassSyncLater(540, true);
+    }, 520);
+    switchFrame = requestAnimationFrame(() => {
+      switchFrame = 0;
+      try { enforceGlass(); } catch { /* ignore */ }
+      try { enforceRadius(); } catch { /* ignore */ }
+    });
   }
   function hookRouteChanges() {
     if (window.__CWPE_ROUTE_HOOKED__) return;
@@ -1719,10 +1732,11 @@ ${composerCss}
   function startPanelObserver() {
     if (!document.body) return;
     try { window.__CWPE_PANEL_OBSERVER__?.disconnect(); } catch { /* ignore */ }
-    let queued = false, composerQueued = false, entryQueued = false, markSwitchTimer = 0;
+    let queued = false, entryQueued = false;
     const has = (n, sel) => n.nodeType === 1 && ((n.matches && n.matches(sel)) || (n.querySelector && n.querySelector(sel)));
     panelObserver = new MutationObserver((muts) => {
       if (!alive()) { try { panelObserver.disconnect(); } catch { /* ignore */ } return; }
+      if (muts.every(m => panel?.contains(m.target) || nativeEntry?.contains(m.target))) return;
       if (!entryQueued && muts.some(m => m.type === 'childList' &&
           (m.target.closest?.('header.shell-header-controls,[data-app-shell-titlebar="true"]') ||
            [...m.addedNodes].some(n => has(n, 'header.shell-header-controls,[data-app-shell-titlebar="true"]'))))) {
@@ -1738,17 +1752,8 @@ ${composerCss}
           (!sideObsEl && muts.some(m => m.type === 'childList' &&
             [...m.addedNodes].some(n => has(n, 'aside.app-shell-left-panel'))))) observeSide();
       if (chromeMoving) { panelsDirty = true; return; }
-      if (!composerQueued && muts.some((m) => m.type === 'childList' && [...m.addedNodes].some((n) => has(n, '[class*="ComposerLayoutBody"]')))) {
-        composerQueued = true;
-        requestAnimationFrame(() => {
-          composerQueued = false;
-          const rootEl = document.documentElement;
-          panelsDirty = true; rootEl.classList.add('cwpe-switching'); clearTimeout(markSwitchTimer);
-          markSwitchTimer = setTimeout(() => { try { rootEl.classList.remove('cwpe-switching'); } catch { /* ignore */ } glassSyncLater(560); }, 520);
-          try { enforceGlass(); } catch { /* ignore */ }
-          try { enforceRadius(); } catch { /* ignore */ }
-        });
-      }
+      if (!switchFrame && muts.some(m => m.type === 'childList' &&
+          [...m.addedNodes].some(n => has(n, '[class*="ComposerLayoutBody"]')))) markSwitch();
       if (queued) return;
       const hit = muts.some((m) => (m.type === 'childList'
         ? [...m.addedNodes].some((n) => has(n, PANEL_SELECTOR))
@@ -1773,7 +1778,7 @@ ${composerCss}
   ];
   const FADE_SELECTOR = '[class*="MainContentTopFade"], [class*="MainContentBottomFade"], [class*="ContentTopFade"], [class*="ContentBottomFade"]';
   const GLASS_SELECTORS = GLASS_TARGETS.map((t) => t[0]).concat(FADE_SELECTOR.split(', '), '[class*="background-uNUrfY"]');
-  const titleTouched = new Set();
+  const titleTouched = new WeakSet();
   function clearTitlebar(el, on) {
     if (on) {
       if (!titleTouched.has(el)) {
@@ -1796,8 +1801,12 @@ ${composerCss}
     }
     titleTouched.delete(el); el.__cwpeTitlePrev = null;
   }
-  function enforceGlass() {
+  function enforceGlass(scanContent = true) {
     if (state.native) return;   // 一键原生期间别再往页面写任何 inline 覆盖
+    // 不让旧路由卸载的输入框、正文等节点一直被还原记录引用。
+    for (const el of glassTouched.keys()) {
+      if (!el.isConnected) restoreGlass(el);
+    }
     const c = cfg();
     const glassOn = !!c.glass && !!document.getElementById(LAYER_ID);
     const sideOn = glassOn && c.cwpeGlassSidebar !== false;
@@ -1843,7 +1852,7 @@ ${composerCss}
         el.style.removeProperty('background'); el.style.removeProperty('background-image');
       }
     }
-    if (sideOn) {
+    if (sideOn && scanContent) {
       const opaque = [];
       for (const el of document.querySelectorAll('main *, [class*="ComposerLayoutRoot"] *')) {
         const g = getComputedStyle(el).backgroundColor;
@@ -1864,15 +1873,18 @@ ${composerCss}
     }
   }
   // 玻璃自愈改成事件驱动：只在开合/切页/路由/改配置后跑一次，避免每隔几秒全量扫 DOM。
-  let glassTimer = 0;
+  let glassTimer = 0, contentScanPending = false;
   let panelsDirty = true;   // 只有结构真的变了才全量扫面板
-  function glassSyncLater(ms) {
+  function glassSyncLater(ms, scanContent = false) {
     if (state.native) return;
+    // 缩放窗口无需遍历聊天正文，但不能取消路由切换后对异步内容的补扫。
+    contentScanPending ||= scanContent;
     clearTimeout(glassTimer);
     glassTimer = setTimeout(function () {
       glassTimer = 0;
       if (chromeMoving) return;
-      try { enforceGlass(); } catch { /* ignore */ }
+      try { enforceGlass(contentScanPending); } catch { /* ignore */ }
+      contentScanPending = false;
       if (panelsDirty) { panelsDirty = false; try { glassifyPanels(); } catch { /* ignore */ } }
     }, ms == null ? 260 : ms);
   }
@@ -1966,7 +1978,7 @@ ${composerCss}
    * 会漏出 1px 亮线（有的壁纸能看到十字线）。canvas 的位图尺寸 = 盒子 CSS 尺寸 × dpr，
    * 屏幕上 1:1 贴像素，之后只做平移（视差），不在合成器里缩放，接缝就不会出现。
    */
-  function paintStill(canvas, fit) {
+  function paintStill(canvas, fit, crop) {
     const img = canvas.__cwpeImg;
     const iw = img && img.naturalWidth, ih = img && img.naturalHeight;
     if (!iw || !ih) return;
@@ -1974,6 +1986,8 @@ ${composerCss}
     if (cw < 1 || ch < 1) return;
     const dpr = Math.max(1, window.devicePixelRatio || 1);
     const W = Math.max(1, Math.round(cw * dpr)), H = Math.max(1, Math.round(ch * dpr));
+    const key = [W, H, fit, crop?.x, crop?.y, crop?.w, crop?.h].join('|');
+    if (canvas.__cwpePaint === key) return;
     if (canvas.width !== W) canvas.width = W;
     if (canvas.height !== H) canvas.height = H;
     const ctx = canvas.getContext('2d');
@@ -1982,11 +1996,13 @@ ${composerCss}
     ctx.clearRect(0, 0, W, H);
     ctx.imageSmoothingEnabled = true;
     try { ctx.imageSmoothingQuality = 'high'; } catch { /* ignore */ }
-    const f = fit === 'fill' ? 'fill' : fit === 'contain' ? 'contain' : 'cover';
-    if (f === 'fill') { ctx.drawImage(img, 0, 0, iw, ih, 0, 0, W, H); return; }
-    const s = f === 'contain' ? Math.min(W / iw, H / ih) : Math.max(W / iw, H / ih);
-    const dw = iw * s, dh = ih * s;
-    ctx.drawImage(img, 0, 0, iw, ih, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    // 裁剪只改变取样范围，画布始终是视口加视差余量，避免按缩放倍率平方分配显存。
+    const sx = crop ? crop.x * iw : 0, sy = crop ? crop.y * ih : 0;
+    const sw = crop ? crop.w * iw : iw, sh = crop ? crop.h * ih : ih;
+    const s = fit === 'contain' ? Math.min(W / sw, H / sh) : Math.max(W / sw, H / sh);
+    const dw = fit === 'fill' ? W : sw * s, dh = fit === 'fill' ? H : sh * s;
+    ctx.drawImage(img, sx, sy, sw, sh, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    canvas.__cwpePaint = key;
   }
 
   function stillEl(src, cls) {
@@ -1996,8 +2012,13 @@ ${composerCss}
     img.decoding = 'async';
     img.addEventListener('load', () => {
       if (!canvas.isConnected) return;
+      canvas.__cwpePaint = null;
       try { applyCropLayer(); } catch { /* ignore */ }
-    }, { once: true });
+    });
+    canvas.addEventListener('contextrestored', () => {
+      canvas.__cwpePaint = null;
+      if (canvas.isConnected) applyCropLayer();
+    });
     if (src) img.src = BASE + src;
     canvas.__cwpeImg = img;
     return canvas;
@@ -2313,7 +2334,7 @@ ${composerCss}
     if (toTop) toTop.dataset.on = name === 'wall' && wallPane().scrollTop > 320 ? '1' : '0';
   }
   function syncPane(name) {
-    if (name === 'wall') { syncWallBox(); refreshGrid(); updateHero(); }
+    if (name === 'wall') { syncWallBox(); if (gridDirty) refreshGrid(); updateHero(); }
     else if (name === 'look') { syncBox('look'); syncBadges(); syncModeSeg(); }
     else { syncBox(name); }
   }
@@ -2528,6 +2549,11 @@ ${composerCss}
     if (state.native || !document.body) return;
     observeSide();
     if (chromeMoving && nativeEntry?.isConnected) return;
+    if (nativeEntry?.isConnected && nativeEntry.parentElement === entryHome() &&
+        nativeEntry.classList.contains('cwpe-entry') && nativeEntry.firstElementChild) {
+      placeEntry(nativeEntry);
+      return;
+    }
     let b = document.querySelector('.cwpe-entry');
     // 采纳现有节点，不按自己的 KEY 判「谁的不该留」：同一份源码可能活在另一个执行世界里，
     // 它也会盯着这颗按钮 —— 两边轮流删自己那份就成了 450ms 一闪。谁先建的谁留着，
@@ -2542,7 +2568,6 @@ ${composerCss}
       b.innerHTML = ICON.entry;
       entryHome().appendChild(b);
     }
-    bindEntryTip(b);
     // 老版本插在侧栏头部的那颗（克隆原生按钮），留着就是第二个入口
     for (const d of document.querySelectorAll('[data-cwpe-entry]:not(.cwpe-entry)')) d.remove();
     // 旧版的蓝色小角标已并入入口，清掉残留
@@ -2554,6 +2579,7 @@ ${composerCss}
     b.classList.add('cwpe-entry--rail');
     placeEntry(b);
     nativeEntry = b;
+    bindEntryTip(b);
     paintEntryUpdate();
     syncEntryState();
   }
@@ -2565,6 +2591,8 @@ ${composerCss}
     const b = nativeEntry || document.querySelector('.cwpe-entry');
     if (!b) return;
     const ready = !!updateReadyVersion;
+    if (b.firstElementChild && b.classList.contains('cwpe-entry--update') === ready &&
+        (b.dataset.version || '') === updateReadyVersion && b.dataset.tip !== '正在安装更新…') return;
     if (ready) {
       b.classList.add('cwpe-entry--update');
       b.dataset.version = updateReadyVersion;
@@ -2578,7 +2606,6 @@ ${composerCss}
       b.innerHTML = ICON.entry;
       b.setAttribute('aria-label', '壁纸');
     }
-    bindEntryTip(b);
   }
 
   function setUpdateReady(ready, version) {
@@ -2615,7 +2642,7 @@ ${composerCss}
     const el = panel && panel.querySelector('#cwpe-ver');
     if (!el) return;
     const v = String(current || '').replace(/^v/i, '').trim();
-    if (v) el.textContent = 'v' + v;
+    if (v && el.textContent !== 'v' + v) el.textContent = 'v' + v;
   }
 
   async function syncUpdateStatus() {
@@ -3241,21 +3268,21 @@ ${composerCss}
       const tag = node.tagName;
       if (tag !== 'IMG' && tag !== 'VIDEO' && tag !== 'CANVAS') continue;
       const isCanvas = tag === 'CANVAS';
-      if (!crop) {
+      if (isCanvas || !crop) {
+        const fit = crop ? 'cover' : fitCss();
         node.style.removeProperty('transform');
         node.style.removeProperty('transform-origin');
         mediaEl(node);
-        node.style.setProperty('object-fit', fitCss(), 'important');
-        if (isCanvas) paintStill(node, fitCss());
+        node.style.setProperty('object-fit', fit, 'important');
+        if (isCanvas) paintStill(node, fit, crop);
         continue;
       }
-      const iw = isCanvas ? (node.__cwpeImg && node.__cwpeImg.naturalWidth) || 0 : tag === 'IMG' ? node.naturalWidth : node.videoWidth;
-      const ih = isCanvas ? (node.__cwpeImg && node.__cwpeImg.naturalHeight) || 0 : tag === 'IMG' ? node.naturalHeight : node.videoHeight;
+      const iw = tag === 'IMG' ? node.naturalWidth : node.videoWidth;
+      const ih = tag === 'IMG' ? node.naturalHeight : node.videoHeight;
       if (!iw || !ih) continue;
       const ew = vw + d * 2, eh = vh + d * 2;
       if (ew < 2 || eh < 2) continue;
       placeCroppedMedia(node, iw, ih, crop, ew, eh, -d, -d);
-      if (isCanvas) paintStill(node, 'cover');
     }
   }
   function closeCropEditor() {
@@ -3529,9 +3556,13 @@ ${composerCss}
     cropUi = { cleanup: () => { window.removeEventListener('keydown', onKey, true); try { media.pause?.(); } catch { /* ignore */ } try { pvMedia.pause?.(); } catch { /* ignore */ } } };
   }
 
+  let gridDirty = true;
   function refreshGrid() {
     if (!grid) return;
     if (dot) dot.className = 'cwpe-dot' + (state.inventory ? ' ok' : '');
+    // 清单可在后台更新，缩略图等到壁纸页可见再建，重开面板时复用。
+    gridDirty = panel.hidden || state.pane !== 'wall';
+    if (gridDirty) return;
     const favorites = new Set(favList());
     const list = filteredList(favorites);
     const filtering = state.filterType || state.filterRating || state.query;
@@ -3906,7 +3937,7 @@ ${composerCss}
     const layerEl = document.getElementById(LAYER_ID);   // refreshAll 是异步的，等它会有 1-2 秒延迟感
     if (layerEl) layerEl.remove();
     document.documentElement.classList.remove('cwpe-on');
-    ensureStyle(); ensureChat(); refreshAll(); syncAllPanes();
+    ensureStyle(); refreshAll(); syncAllPanes();
     try { syncChrome(); } catch { /* ignore */ }
     return 'native';
   }
@@ -4096,7 +4127,7 @@ ${composerCss}
     window.__CWPE_APPLY_CONFIG__ = () => {
       const c = cfg();
       window.__CWPE_NATIVE__ = c.cwpeWallpaper === false && c.glass === false && c.cwpeRadius === false;
-      ensureStyle(); ensureChat(); refreshAll();
+      ensureStyle(); refreshAll();
       return 'applied';
     };
     if (nativeWanted()) setNativeFlag(false);   // 旧版「硬撤」的标记：现在原生只是三个开关全关
@@ -4127,7 +4158,10 @@ ${composerCss}
       ensureNativeEntry();
       if (state.current && !document.getElementById(LAYER_ID)) render();
     }, 3000);
-    every(() => { ensureNativeEntry(); ownerStamp(); }, 900);
+    every(() => {
+      ownerStamp();
+      if (!nativeEntry?.isConnected || entryHidden) ensureNativeEntry();
+    }, 900);
   }
 
   if (document.readyState === 'complete') {
