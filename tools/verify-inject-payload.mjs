@@ -114,7 +114,7 @@ let realErr = '';
 try { new vm.Script(realCode); } catch (e) { realOk = false; realErr = e.message; }
 ok(`真客户端 (${clientSrc.length}B) 包起来可编译`, realOk, realErr);
 ok('载荷不含 eval / new Function（页面 CSP 禁）', !/\beval\s*\(|new\s+Function\s*\(/.test(realCode));
-ok('外壳占位已全部替换', !realCode.includes('${source}') && realCode.includes('window.__CWPE_ASSET_KEY__ = "real"'));
+ok('外壳占位已全部替换', !realCode.includes('${source}') && realCode.includes(clientSrc) && realCode.includes('const key = "real"'));
 
 // ── 8. 兜底加载器也要能编译（只在读不到源码时才会用到） ─────────────────────
 const legacy = buildLegacyLoader('http://127.0.0.1:9327');

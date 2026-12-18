@@ -29,6 +29,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { autoPrepareUpdate, checkUpdate, installUpdate, startUpdate, updateStatus } from './updates.mjs';
 import { updatePageHtml } from './update-page.mjs';
+import { clientFile, readClient } from './inject-payload.mjs';
 import { readRegistryEnv, resolveSharedDataDir, sameDir, mergeUploadDirs, isInstallUploadDir } from './data-paths.mjs';
 import { renameUploadMeta } from './upload-meta.mjs';
 const PORT_ROOT = dirname(fileURLToPath(import.meta.url));
@@ -540,6 +541,11 @@ async function main() {
     },
   });
 
+  router.register({
+    kind: 'exact', path: '/cwpe/health', method: 'GET',
+    handler: (_req, res) => { res.writeHead(204, { 'Cache-Control': 'no-store' }); res.end(); },
+  });
+
   // ── 视频壁纸的抽帧副本 ───────────────────────────────────────────────────
   // 上游引擎的 /media-info + /transcoded 管线没在我们的宿主里注册（实测 404），
   // 而我们自己 new <video>，所以这里补一条自己的：按目标帧率重编码一份，缓存起来复用。
@@ -554,7 +560,12 @@ async function main() {
       if (!media || !(fps > 0)) { sendJson(res, { ok: false, error: 'bad-args' }, 400); return; }
       if (!/^\/wallpaper-engine\//.test(media)) { sendJson(res, { ok: false, error: 'bad-url' }, 400); return; }
       const abs = 'http://' + HOST + ':' + PORT + media;
-      const st = await transcode.ensure(abs, fps, maxw > 0 ? maxw : 0);
+      const lease = u.searchParams.get('lease') || '';
+      if (req.method === 'POST' && lease && u.searchParams.has('release')) {
+        transcode.release(abs, fps, maxw > 0 ? maxw : 0, lease);
+        res.writeHead(204); res.end(); return;
+      }
+      const st = await transcode.ensure(abs, fps, maxw > 0 ? maxw : 0, lease);
       sendJson(res, Object.assign({ ok: true, media }, st));
     },
   });
@@ -570,6 +581,12 @@ async function main() {
       res.setHeader('Content-Type', 'video/mp4');
       res.setHeader('Accept-Ranges', 'bytes');
       res.setHeader('Cache-Control', 'no-store');
+      const stream = (options) => {
+        const fileStream = createReadStream(file, options);
+        res.once('close', () => fileStream.destroy());
+        fileStream.on('error', err => res.destroy(err));
+        fileStream.pipe(res);
+      };
       if (range) {
         const m = /bytes=(\d*)-(\d*)/.exec(String(range));
         const start = m && m[1] ? Number(m[1]) : 0;
@@ -577,11 +594,11 @@ async function main() {
         res.statusCode = 206;
         res.setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`);
         res.setHeader('Content-Length', String(end - start + 1));
-        createReadStream(file, { start, end }).pipe(res);
+        stream({ start, end });
         return;
       }
       res.setHeader('Content-Length', String(stat.size));
-      createReadStream(file).pipe(res);
+      stream();
     },
   });
 
@@ -631,15 +648,13 @@ async function main() {
   await loadPluginStack(ctx);
   console.log(`[cwpe] ${router.count()} routes registered`);
 
-  // 客户端脚本按需下发：注入器只发一小段 fetch+eval，避免把 30 KB 源码塞进
-  // CDP Runtime.evaluate（实测超长表达式会静默不执行）。
-  const CLIENT_JS = join(PORT_ROOT, 'wallpaper-page.js');
+  const CLIENT_JS = clientFile(PORT_ROOT);
   router.register({
     kind: 'exact',
     path: '/wallpaper-engine/client.js',
     handler: (req, res) => {
       try {
-        const body = readFileSync(CLIENT_JS);
+        const body = readClient(CLIENT_JS);
         res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
         res.setHeader('Cache-Control', 'no-store');
         res.end(body);
@@ -682,7 +697,9 @@ async function main() {
   const server = http.createServer((req, res) => {
     const t0 = Date.now();
     const origin = String(req.headers.origin || '-');
-    reqLog(`REQ ${req.method} ${req.url} origin=${origin} ua=${String(req.headers['user-agent'] || '-').slice(0, 40)}`);
+    if (process.env.DSH_WE_LOG_LEVEL === 'debug') {
+      reqLog(`REQ ${req.method} ${req.url.split('?')[0]} origin=${origin}`);
+    }
     // CORS for tauri.localhost and any other local UI origin.
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS, HEAD');
@@ -742,6 +759,7 @@ async function main() {
 
   const shutdown = () => {
     console.log('[cwpe] shutting down');
+    transcode.stopAll();
     try { ctx.teardown(); } catch (err) { console.error('[cwpe] teardown error:', err && err.message); }
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 1500).unref();

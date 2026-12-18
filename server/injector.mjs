@@ -23,11 +23,11 @@ import { spawn } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { buildPayload, buildLegacyLoader } from './inject-payload.mjs';
+import { buildPayload, buildLegacyLoader, clientFile, readClient } from './inject-payload.mjs';
 import { rankCodexPages } from './lib/pages.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const CLIENT_FILE = join(HERE, 'wallpaper-page.js');
+const CLIENT_FILE = clientFile(HERE);
 const LOG = join(HERE, '..', 'injector.log');
 const APP_BASE = 'http://127.0.0.1:' + (process.env.CODEXP_WE_PORT || 9327);
 
@@ -79,7 +79,7 @@ function clientPayload() {
   const key = `${st.size}:${Math.round(st.mtimeMs)}`;
   if (payloadCache.key === key) return payloadCache;
   try {
-    const src = readFileSync(CLIENT_FILE, 'utf8');
+    const src = readClient(CLIENT_FILE);
     const code = buildPayload(src, { assetKey: key });
     new vm.Script(code);   // 语法自检：带语法错的载荷会整个静默失效
     payloadCache = { key, code, mode: 'inline', size: src.length };
@@ -92,26 +92,27 @@ function clientPayload() {
 }
 
 // ── 页面状态 ─────────────────────────────────────────────────────────────────
-const STATE_EXPR = `JSON.stringify({
-  booted: !!window.__CWPE_BOOTED__ || (!!document.getElementById('cwpe-style') && !!document.querySelector('.cwpe-entry')),
+const STATE_EXPR = `(() => {
+  const booted = !!window.__CWPE_BOOTED__ || (!!document.getElementById('cwpe-style') && !!document.querySelector('.cwpe-entry'));
+  const healthy = booted && !window.__CWPE_CSP_BLOCKED__;
+  const text = healthy ? '' : document.body?.innerText || '';
+  return JSON.stringify({
+  booted,
   bridge: typeof window.__cwpeHost,
-  key: window.__CWPE_ASSET_KEY__ || document.documentElement.getAttribute('data-cwpe-client') || '',
+  key: window.__CWPE_ASSET_KEY__ || document.documentElement?.getAttribute('data-cwpe-client') || '',
   blocked: window.__CWPE_CSP_BLOCKED__ === true,
   chip: !!document.querySelector('.cwpe-csp-chip'),
   error: window.__CWPE_INJECT_ERROR__ || '',
   ready: document.readyState,
   ageMs: Math.max(0, Math.round(Date.now() - (performance.timeOrigin || Date.now()))),
   docBornAt: Math.round(performance.timeOrigin || Date.now()),
-  shell: !!document.querySelector('nav, aside, [role="navigation"], [contenteditable="true"], textarea'),
-  bodyLen: ((document.body && document.body.innerText) || '').replace(/\\s+/g, '').length,
   // 应用级错误页（「ChatGPT 遇到了问题 / 未能加载账户信息」）：账号模式不匹配、登录态半死时出现。
   // 这种页重载一百次也没用，别耗自动修复次数，只挂胶囊等用户处理账号。
-  errPage: /(遇到了问题|未能加载|无法加载|Something went wrong|failed to load)/i.test((document.body && document.body.innerText) || ''),
+  errPage: /(遇到了问题|未能加载|无法加载|Something went wrong|failed to load)/i.test(text),
   // 冷文档 = 还没渲染出内容。别只看 #root：Codex 各版本/各模式的挂载节点不一定是 #root，
   // 一旦取不到就一直算“冷”，自动修复会在 4 次后彻底放弃，表现就是某些模式下永远只有胶囊。
-  cold: (document.readyState !== 'complete') || ((document.body && document.body.innerText) || '').replace(/\\s+/g, '').length < 20,
-  typing: !!(document.activeElement && (document.activeElement.isContentEditable || /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName))),
-  draftLen: (() => {
+  cold: !healthy && (document.readyState !== 'complete' || text.replace(/\\s+/g, '').length < 20),
+  draftLen: healthy ? 0 : (() => {
     const a = document.activeElement;
     if (!a) return 0;
     if (a.isContentEditable) return String(a.innerText || '').trim().length;
@@ -119,7 +120,8 @@ const STATE_EXPR = `JSON.stringify({
     return 0;
   })(),
   title: document.title || ''
-})`;
+  });
+})()`;
 
 const FETCH_PROBE_EXPR = `(async () => {
   try {
@@ -552,7 +554,7 @@ let hostDownSince = 0;
 async function checkHost() {
   let healthy = false;
   try {
-    const res = await fetch(`${APP_BASE}/wallpaper-engine/inventory`, { cache: 'no-store' });
+    const res = await fetch(`${APP_BASE}/cwpe/health`, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
     healthy = res.ok;
   } catch { healthy = false; }
   hostOk = healthy;

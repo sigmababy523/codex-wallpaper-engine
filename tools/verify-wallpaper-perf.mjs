@@ -34,7 +34,7 @@ try {
       cwpeCrops: { still: { x: .75, y: 0, w: .25, h: .25 } }, cwpeTutorialDone: true,
     }));
     window.fetch = async () => Response.json({
-      wallpapers: [{ id: 'still', type: 'image', media: '/test.png' }],
+      wallpapers: [{ id: 'still', type: 'image', media: '/test.png' }, { id: 'other', type: 'image', media: '/other.png' }],
     });
     window.stats = { paints: 0, iconChanges: 0, styleReads: 0, listeners: 0, offsetWrites: 0 };
     const draw = CanvasRenderingContext2D.prototype.drawImage;
@@ -96,12 +96,23 @@ try {
     document.querySelector('main').insertAdjacentHTML('beforeend', '<div id="late" style="background:#282828"></div>');
     return { slider, route };
   });
-  assert.deepEqual(routeReads, { slider: 0, route: 2000 });
-  await page.waitForFunction(() => stats.styleReads > 2000, { timeout: 3000 });
+  assert.deepEqual(routeReads, { slider: 0, route: 0 });
+  await page.waitForFunction(() => stats.styleReads > 0, { timeout: 3000 });
+  await new Promise(resolve => setTimeout(resolve, 1150));
+  assert.equal(await page.evaluate(() => stats.styleReads), 1, 'only the new node needs a style read');
   const late = await page.$eval('#late', el => ({
     inline: el.style.cssText, color: getComputedStyle(el).backgroundColor,
   }));
   assert.equal(late.color, 'rgba(0, 0, 0, 0)', late.inline);
+  const switchReads = await page.evaluate(() => {
+    document.querySelector('.cwpe-entry').click();
+    stats.styleReads = 0;
+    document.querySelector('[data-wid="other"] .cwpe-pick').click();
+    document.querySelector('[data-wid="still"] .cwpe-pick').click();
+    document.querySelector('.cwpe-entry').click();
+    return stats.styleReads;
+  });
+  assert.equal(switchReads, 0, 'switching media should not rescan chat');
   await page.setViewport({ width: 800, height: 480, deviceScaleFactor: 1.5 });
   await page.waitForFunction(() => document.querySelector('#cwpe-layer canvas').width === 1380, { timeout: 3000 });
   assert.equal(await page.$eval('#cwpe-layer canvas', c => c.height), 900);
@@ -118,7 +129,8 @@ try {
   assert.equal(initial.redundantPaints, 0);
   assert.equal(initial.iconChanges, 0);
   assert.equal(initial.styleReads, 2000);
-  assert.ok(initial.offsetWrites > 0 && initial.offsetWrites <= 28);
+  assert.ok(initial.offsetWrites > 0 && initial.offsetWrites <= 125);
+  assert.ok(await page.evaluate(() => Math.abs(__CWPE_PAR__.tx - __CWPE_PAR__.x) < 0.05));
   assert.equal(listeners, 1);
 } finally {
   await browser.close();

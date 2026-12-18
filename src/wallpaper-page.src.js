@@ -3,51 +3,22 @@
   'use strict';
   if (window.__CWPE_ACTIVE__) return;
   window.__CWPE_ACTIVE__ = true;
-  // 这一份源码的身份（size:mtime）。同一份在别的执行世界里可能也有一份，
-  // 所以「谁该管这个入口」按源码身份判，不按各自窗口里的代数判 —— 否则会互摘。
   const KEY = String(window.__CWPE_ASSET_KEY__ || '');
-  // 同一份源码可能被注进多个执行世界（各世界的 window 互不可见），谁都不该以为自己是唯一。
-  // 用文档上的心跳定主：2 秒内有活的同版实例，这一次就直接退出，免得两个实例互摘入口。
-  // 文档起点执行时 documentElement 还没建，只能靠 sessionStorage 判重（同标签页跨世界共享）。
-  const OWNER_SLOT = 'cwpe:owner';
-  const ownerStamp = () => {
-    const stamp = KEY + '#' + Date.now();
-    try { sessionStorage.setItem(OWNER_SLOT, stamp); } catch {}
-    const el = document.documentElement;
-    if (el) el.setAttribute('data-cwpe-owner', stamp);
-  };
-  {
-    let prev = '';
-    try { prev = sessionStorage.getItem(OWNER_SLOT) || ''; } catch {
-      const el = document.documentElement;
-      prev = (el && el.getAttribute('data-cwpe-owner')) || '';
-    }
-    const ts = Number(prev.slice(prev.lastIndexOf('#') + 1)) || 0;
-    // 「有心跳」不等于「UI 还在」：外壳注下一份前会先删样式和面板，留下空文档。
-    // 这种时候必须自己接管，否则两边都不装，页面就一直裸着。
-    const installed = !!(document.getElementById('cwpe-style') && document.querySelector('.cwpe-entry'));
-    if (KEY && installed && prev.startsWith(KEY + '#') && Date.now() - ts < 2000) return;
-    ownerStamp();
-  }
+  const lifetime = new AbortController();
+  const life = lifetime.signal;
   const GEN = (window.__CWPE_GEN__ || 0) + 1;
   window.__CWPE_GEN__ = GEN;
-  const alive = () => window.__CWPE_GEN__ === GEN;
-  // 同一份文档只允许一份客户端：叠两份就是两套 ResizeObserver、两套定时器、
-  // 每帧两次布局读取，用起来只会越来越卡。换版本由注入器整页重载，这里不抢。
-  // 用同步哨兵而不是查 DOM —— 两次执行常常在同一个任务里背靠背跑，DOM 还没建好。
-  if (window.__CWPE_CLIENT_LIVE__) {
-    window.__CWPE_GEN__ = GEN - 1;
-    throw new Error('cwpe client: already running in this document');
-  }
+  const alive = () => !life.aborted && window.__CWPE_GEN__ === GEN;
   window.__CWPE_CLIENT_LIVE__ = true;
+  const timers = new Set();
   const every = (fn, ms) => {
     const id = setInterval(() => { if (!alive()) { clearInterval(id); return; } fn(); }, ms);
+    timers.add(id);
     return id;
   };
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => root.querySelectorAll(sel);
   const mk = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text != null) el.textContent = text; return el; };
-  const put = (host, ...kids) => { host.append(...kids); return host; };
   const imp = (el, map) => { for (const k in map) el.style.setProperty(k, map[k], 'important'); return el; };
   const PORT = 9327;
   const BASE = 'http://127.0.0.1:' + PORT;
@@ -56,7 +27,6 @@
   const STYLE_ID = 'cwpe-style';
   const CHAT_STYLE_ID = 'cwpe-chat';
   const SPEC = 'html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass ';
-  const SPEC5 = 'html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass ';
 
   const state = {
     inventory: null, settings: {}, current: null, playing: true, visible: true,
@@ -116,7 +86,12 @@
   }
   function saveCfg(patch) {
     const next = Object.assign(cfg(), patch);
-    try { localStorage.setItem(CFG_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+    try {
+      const raw = JSON.stringify(next);
+      localStorage.setItem(CFG_KEY, raw);
+      cfgRaw = raw;
+      cfgSnapshot = next;
+    } catch { /* ignore */ }
     return next;
   }
 
@@ -150,7 +125,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="ComposerLayoutBody"]{b
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="ComposerLayoutBody"]::after{content: "" !important;position: absolute !important;inset: 0 !important;border-radius: inherit !important;pointer-events: none !important;z-index: -1 !important;background: radial-gradient(130% 74% at 50% -28%, rgba(255, 255, 255, .22), rgba(255, 255, 255, 0) 62%), linear-gradient(180deg, rgba(255, 255, 255, .07), rgba(255, 255, 255, 0) 20%) !important;box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08) !important;}
 html.cwpe-switching.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="ComposerLayoutBody"]{box-shadow: inset 0 1px 0 rgba(255, 255, 255, .50), inset 0 -1px 0 rgba(255, 255, 255, .08), inset 1px 0 0 rgba(255, 255, 255, .14), inset -1px 0 0 rgba(255, 255, 255, .14) !important;}
 `;
-    return `#${LAYER_ID}{position:fixed !important;inset:0 !important;width:100vw !important;height:100vh !important;z-index:-1 !important;overflow:hidden !important;pointer-events:none !important;background:transparent !important}#${LAYER_ID}[hidden]{display:none !important}#${LAYER_ID}>video,#${LAYER_ID}>img,#${LAYER_ID}>canvas,#${LAYER_ID}>iframe,#${LAYER_ID}>.cwpe-slide{position:absolute !important;inset:0 !important;width:100% !important;height:100% !important;border:0 !important;margin:0 !important;padding:0 !important}#${LAYER_ID}>.cwpe-slide{transition:opacity 900ms ease !important;opacity:0 !important}#${LAYER_ID}>.cwpe-slide.cwpe-on{opacity:1 !important}#${LAYER_ID}::after{content:"" !important;position:absolute !important;inset:0 !important;z-index:2 !important;pointer-events:none !important;background:rgba(0,0,0,var(--cwpe-wall-dim,0)) !important}html.cwpe-on,html.cwpe-on body{background:transparent !important}#${LAYER_ID}>#cwpe-plate{transform:none !important}#cwpe-plate{transition:opacity 160ms ease !important;position:absolute !important;left:0 !important;top:0 !important;width:100% !important;height:100% !important;z-index:3 !important;pointer-events:none !important;background:var(--cwpe-plate-bg,rgba(255,255,255,.14)) !important;backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important;-webkit-backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important;transition:opacity .18s linear !important}#cwpe-plate-band{position:absolute !important;left:0 !important;top:0 !important;width:100% !important;z-index:3 !important;pointer-events:none !important;background:var(--cwpe-plate-bg,rgba(255,255,255,.14)) !important;backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important;-webkit-backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important}#cwpe-plate-fillet{position:absolute !important;z-index:3 !important;pointer-events:none !important;background:var(--cwpe-plate-bg,rgba(255,255,255,.14)) !important;backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important;-webkit-backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important}html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass:is([data-app-shell-titlebar="true"],[class*="ApplicationMenuTopBar"],[class*="h-toolbar-sm"],[class*="ActionBar"]){background:transparent !important;background-image:none !important;backdrop-filter:none !important;-webkit-backdrop-filter:none !important;box-shadow:none !important;border-color:transparent !important}${c.cwpeGlassSidebar === false ? '':`html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass aside.app-shell-left-panel{background:transparent !important;backdrop-filter:none !important;-webkit-backdrop-filter:none !important;border-radius:0 0 var(--cwpe-side-r,18px) 0 !important}`}
+    return `#${LAYER_ID}{position:fixed !important;inset:0 !important;width:100vw !important;height:100vh !important;z-index:-1 !important;overflow:hidden !important;pointer-events:none !important;background:transparent !important}#${LAYER_ID}[hidden]{display:none !important}#${LAYER_ID}>video,#${LAYER_ID}>img,#${LAYER_ID}>canvas,#${LAYER_ID}>iframe,#${LAYER_ID}>.cwpe-slide{position:absolute !important;inset:0 !important;width:100% !important;height:100% !important;border:0 !important;margin:0 !important;padding:0 !important}#${LAYER_ID}>.cwpe-slide{transition:opacity 900ms ease !important;opacity:0 !important}#${LAYER_ID}>.cwpe-slide.cwpe-on{opacity:1 !important}#${LAYER_ID}::after{content:"" !important;position:absolute !important;inset:0 !important;z-index:2 !important;pointer-events:none !important;background:rgba(0,0,0,var(--cwpe-wall-dim,0)) !important}html.cwpe-on,html.cwpe-on body{background:transparent !important}#${LAYER_ID}>#cwpe-plate{transform:none !important}#cwpe-plate{transition:opacity 160ms ease !important;position:absolute !important;left:0 !important;top:0 !important;width:100% !important;height:100% !important;z-index:3 !important;pointer-events:none !important;background:var(--cwpe-plate-bg,rgba(255,255,255,.14)) !important;backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important;-webkit-backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important;transition:opacity .18s linear !important}html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass:is([data-app-shell-titlebar="true"],[class*="ApplicationMenuTopBar"],[class*="h-toolbar-sm"],[class*="ActionBar"]){background:transparent !important;background-image:none !important;backdrop-filter:none !important;-webkit-backdrop-filter:none !important;box-shadow:none !important;border-color:transparent !important}${c.cwpeGlassSidebar === false ? '':`html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass aside.app-shell-left-panel{background:transparent !important;backdrop-filter:none !important;-webkit-backdrop-filter:none !important;border-radius:0 0 var(--cwpe-side-r,18px) 0 !important}`}
 html.cwpe-glass body{background: transparent !important;}
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is( [class*="ApplicationMenuTopBar"], [class*="ActionBar"] ){background: transparent !important;backdrop-filter: none !important;-webkit-backdrop-filter: none !important;}
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is([class*="MainContentTopFade"], [class*="MainContentBottomFade"], [class*="ContentTopFade"], [class*="ContentBottomFade"]){background: transparent !important;background-image: none !important;backdrop-filter: none !important;-webkit-backdrop-filter: none !important;}
@@ -175,7 +150,7 @@ html.cwpe-glass ${PEEK_GLASS}{
 html.cwpe-glass ${PEEK_MOTION} > .contents > ${PEEK_ASIDE}{
   background:transparent !important;backdrop-filter:none !important;
 }`}
-.cwpe-fab, .cwpe-panel, .cwpe-tbtn, .cwpe-item{box-sizing: border-box !important;}
+.cwpe-panel, .cwpe-tbtn, .cwpe-item{box-sizing: border-box !important;}
 .cwpe-panel{
   --cwpe-bg: #17171b; --cwpe-card: #1e1e24; --cwpe-line: rgba(255,255,255,.07);
   --cwpe-text: #f5f5f7; --cwpe-muted: #c0c1c9; --cwpe-accent: #3085ed;
@@ -210,22 +185,9 @@ html.cwpe-glass ${PEEK_MOTION} > .contents > ${PEEK_ASIDE}{
 .cwpe-fpop .opt[data-on="1"]{color: #fff !important;}
 .cwpe-fpop .opt[data-on="1"]::after{content: "✓" !important;font-size: 10px !important;opacity: .9 !important;}
 .cwpe-group{border: 1px solid rgba(255,255,255,.075) !important;border-radius: 14px !important;background: rgba(12,12,16,.42) !important;overflow: hidden !important;}
-.cwpe-group > summary{list-style: none !important;cursor: pointer !important;height: 44px !important;display: flex !important;align-items: center !important;gap: 8px !important;padding: 0 12px !important;font-size: 12.5px !important;font-weight: 600 !important;color: var(--cwpe-text) !important;}
-.cwpe-group > summary::-webkit-details-marker{display: none !important;}
-.cwpe-group > summary .badge{margin-left: auto !important;font-size: 11px !important;color: var(--cwpe-muted) !important;font-weight: 500 !important;}
-.cwpe-group > summary .caret{width: 10px !important;height: 10px !important;color: var(--cwpe-muted) !important;transition: transform 160ms ease !important;flex: none !important;}
-.cwpe-group[open] > summary .caret{transform: rotate(90deg) !important;}
-.cwpe-opt{display: block !important;border-top: 1px solid rgba(255,255,255,.05) !important;}
-.cwpe-opt > summary{list-style: none !important;cursor: pointer !important;height: 40px !important;display: flex !important;align-items: center !important;gap: 8px !important;padding: 0 12px !important;font-size: 12.5px !important;color: var(--cwpe-text) !important;}
-.cwpe-opt > summary::-webkit-details-marker{display: none !important;}
-.cwpe-opt > summary .st{margin-left: auto !important;font-size: 11px !important;color: var(--cwpe-muted) !important;}
-.cwpe-opt > summary .caret{width: 9px !important;height: 9px !important;color: var(--cwpe-muted) !important;transition: transform 160ms ease !important;flex: none !important;}
-.cwpe-opt[open] > summary .caret{transform: rotate(90deg) !important;}
-.cwpe-opt .body{display: flex !important;flex-direction: column !important;}
 .cwpe-group .cwpe-crow, .cwpe-group .cwpe-crow-toggle{padding-left: 14px !important;padding-right: 14px !important;}
 .cwpe-ghead{display: flex !important;align-items: center !important;gap: 8px !important;height: 44px !important;padding: 0 16px !important;font-size: 12.5px !important;font-weight: 600 !important;color: var(--cwpe-text) !important;background: rgba(255,255,255,.022) !important;}
 .cwpe-ghead .badge{margin-left: auto !important;font-size: 11px !important;color: var(--cwpe-muted) !important;font-weight: 500 !important;}
-.cwpe-opthead{display: flex !important;align-items: center !important;gap: 8px !important;height: 40px !important;padding: 0 16px !important;font-size: 12.5px !important;color: var(--cwpe-text) !important;}
 .cwpe-nowrow{display: flex !important;align-items: center !important;gap: 10px !important;margin: 10px 0 0 !important;padding: 0 14px !important;}
 .cwpe-nowrow .cwpe-actions .cwpe-tbtn{padding: 6px 9px !important;white-space: nowrap !important;}
 .cwpe-nowrow .cwpe-icon{width: 30px !important;height: 30px !important;}
@@ -253,7 +215,7 @@ html.cwpe-glass ${PEEK_MOTION} > .contents > ${PEEK_ASIDE}{
 @keyframes cwpe-panel-in{from{opacity: .3;transform: translateX(-18px);}to{opacity: 1;transform: translateX(0);}}
 .cwpe-panel[hidden]{display: none !important;}
 
-.cwpe-panel, .cwpe-panel *, .cwpe-fab, .cwpe-tut-wrap{-webkit-app-region: no-drag !important;}
+.cwpe-panel, .cwpe-panel *, .cwpe-tut-wrap{-webkit-app-region: no-drag !important;}
 
 /* 入口按钮的悬停提示：参数对齐原生 Tooltip（#1f1f1f 底、16px 圆角、5/12 内边距、14/18 字、430 字重）。 */
 #cwpe-tip{position: fixed !important;left: var(--cwpe-tip-x, 0px) !important;top: var(--cwpe-tip-y, 0px) !important;z-index: 2147483000 !important;pointer-events: none !important;
@@ -263,12 +225,6 @@ html.cwpe-glass ${PEEK_MOTION} > .contents > ${PEEK_ASIDE}{
   transition: opacity 120ms ease, transform 120ms ease !important;}
 #cwpe-tip[data-on="1"]{opacity: 1 !important;transform: none !important;}
 
-.cwpe-fab{position: fixed !important;left: 16px !important;bottom: 96px !important;z-index: 2147483000 !important;width: 38px !important;height: 38px !important;
-  display: none !important;align-items: center !important;justify-content: center !important;border-radius: 50% !important;cursor: pointer !important;
-  border: 1px solid rgba(255,255,255,.12) !important;background: rgba(30,30,36,.86) !important;color: #e6e6ec !important;
-  backdrop-filter: blur(14px) !important;-webkit-backdrop-filter: blur(14px) !important;box-shadow: 0 6px 20px rgba(0,0,0,.45) !important;
-  opacity: .9 !important;font-size: 16px !important;line-height: 1 !important;user-select: none !important;transition: opacity 140ms ease, transform 140ms ease, background 140ms ease !important;}
-.cwpe-fab:hover{opacity: 1 !important;transform: scale(1.05) !important;background: rgba(40,40,48,.92) !important;}
 
 /* 左下角入口：钉在侧栏最底部那颗按钮上方，36×36，与侧栏图标同尺寸 */
 .cwpe-entry{position: fixed !important;z-index: 2147483000 !important;width: 36px !important;height: 36px !important;margin: 0 !important;padding: 0 !important;border: 0 !important;border-radius: 8px !important;display: grid !important;place-items: center !important;background: transparent !important;color: inherit !important;cursor: pointer !important;outline: none !important;isolation: isolate !important;-webkit-app-region: no-drag !important;}
@@ -293,13 +249,6 @@ html.cwpe-glass ${PEEK_MOTION} > .contents > ${PEEK_ASIDE}{
 .cwpe-ver{font:500 11px/28px "Segoe UI","Microsoft YaHei UI",sans-serif;color:var(--cwpe-muted);font-variant-numeric:tabular-nums;white-space:nowrap;flex:0 0 auto;}
 .cwpe-dl svg{width:15px !important;height:15px !important;display:block !important;}
 .cwpe-dl[hidden]{display:none !important;}
-.cwpe-update-dl{position:fixed !important;z-index:2147483002 !important;width:20px !important;height:20px !important;
-  padding:0 !important;border:0 !important;border-radius:50% !important;display:grid !important;place-items:center !important;
-  background:#0969da !important;color:#fff !important;box-shadow:0 2px 8px #0006 !important;cursor:pointer !important;
-  -webkit-app-region:no-drag !important;}
-.cwpe-update-dl:hover{background:#1f7ae0 !important;}
-.cwpe-update-dl[hidden]{display:none !important;}
-.cwpe-update-dl svg{width:12px !important;height:12px !important;display:block !important;}
 .cwpe-entry--update{background:#0969da !important;border-radius:50% !important;color:#fff !important;box-shadow:0 2px 8px rgba(0,0,0,.4) !important;}
 .cwpe-entry--update::before{border-radius:50% !important;background:transparent !important;}
 .cwpe-entry--update:hover::before{background:rgba(255,255,255,.16) !important;}
@@ -342,14 +291,11 @@ html.cwpe-glass ${PEEK_MOTION} > .contents > ${PEEK_ASIDE}{
 .cwpe-tbtn:hover{background: rgba(255,255,255,.1) !important;color: #fff !important;}
 .cwpe-actions{margin-left: auto !important;display: flex !important;align-items: center !important;gap: 5px !important;flex-wrap: nowrap !important;justify-content: flex-end !important;flex: 0 0 auto !important;}
 
-.cwpe-bar{display: flex !important;gap: 6px !important;padding: 0 !important;flex-wrap: wrap !important;background: transparent !important;}
 
-.cwpe-sec, .cwpe-sect{margin: 16px 0 8px !important;padding: 0 !important;border: 0 !important;font-size: 11px !important;font-weight: 600 !important;
+.cwpe-sec{margin: 16px 0 8px !important;padding: 0 !important;border: 0 !important;font-size: 11px !important;font-weight: 600 !important;
   letter-spacing: .07em !important;color: #7d8290 !important;background: transparent !important;}
-.cwpe-card + .cwpe-card{margin-top: 8px !important;}
-.cwpe-pane > .cwpe-sec:first-child, .cwpe-pane > .cwpe-sect:first-child{margin-top: 10px !important;}
-.cwpe-sec:first-child, .cwpe-sect:first-child{margin-top: 6px !important;}
-.cwpe-pane > .cwpe-sect:first-child{margin-top: 2px !important;}
+.cwpe-pane > .cwpe-sec:first-child{margin-top: 10px !important;}
+.cwpe-sec:first-child{margin-top: 6px !important;}
 
 .cwpe-card{display: flex !important;flex-direction: column !important;margin: 0 !important;padding: 10px 16px !important;
   background: var(--cwpe-card) !important;border: 1px solid var(--cwpe-line) !important;border-radius: 12px !important;}
@@ -403,7 +349,6 @@ html.cwpe-glass ${PEEK_MOTION} > .contents > ${PEEK_ASIDE}{
 
 .cwpe-fps{display: flex !important;gap: 6px !important;flex-wrap: wrap !important;align-items: center !important;padding: 8px 0 !important;}
 .cwpe-fps > span{font-size: 12px !important;color: #9a9ba5 !important;}
-.cwpe-fps-q{font-size: 12px !important;color: #9a9ba5 !important;margin-left: 4px !important;}
 .cwpe-chip{min-height: 28px !important;padding: 5px 10px !important;border-radius: 7px !important;border: 1px solid transparent !important;background: rgba(255,255,255,.06) !important;
   color: #b7b8c2 !important;font-size: 11.5px !important;line-height: 16px !important;cursor: pointer !important;font-family: inherit !important;transition: background 120ms ease, color 120ms ease !important;}
 .cwpe-chip:hover{background: rgba(255,255,255,.11) !important;color: #fff !important;}
@@ -448,9 +393,7 @@ html.cwpe-glass ${PEEK_MOTION} > .contents > ${PEEK_ASIDE}{
 .cwpe-totop:hover{background: rgba(44,44,52,.9) !important;}
 .cwpe-totop:active{transform: scale(.92) !important;}
 .cwpe-lib-head{align-items:stretch !important;}
-.cwpe-lib-title{font-size: 11px !important;font-weight: 600 !important;letter-spacing: .07em !important;text-transform: uppercase !important;color: #c2c3ce !important;}
 @media (prefers-reduced-motion: reduce){.cwpe-panel *, .cwpe-entry, .cwpe-tip, #cwpe-layer *{transition-duration: 1ms !important;animation-duration: 1ms !important;}}
-.cwpe-libtabs{display: inline-flex !important;gap: 2px !important;padding: 2px !important;border-radius: 8px !important;background: rgba(255,255,255,.05) !important;}
 .cwpe-libt{min-height: 24px !important;display: inline-flex !important;align-items: center !important;justify-content: center !important;gap: 3px !important;white-space: nowrap !important;height: 22px !important;padding: 0 8px !important;border: 0 !important;border-radius: 6px !important;background: transparent !important;color: #9797a2 !important;font-size: 11.5px !important;font-weight: 500 !important;cursor: pointer !important;}
 .cwpe-libt:hover{color: #e9e9ee !important;}
 .cwpe-libt[data-on="1"]{background: rgba(255,255,255,.14) !important;color: #fff !important;box-shadow: 0 1px 2px rgba(0,0,0,.35) !important;}
@@ -482,9 +425,8 @@ html.cwpe-glass ${PEEK_MOTION} > .contents > ${PEEK_ASIDE}{
 .cwpe-empty{grid-column: 1 / -1 !important;padding: 28px 16px !important;text-align: center !important;font-size: 12px !important;color: #8b8c96 !important;
   border: 1px dashed rgba(255,255,255,.12) !important;border-radius: 12px !important;}
 
-.cwpe-glassbox, .cwpe-radiusbox, .cwpe-chatbox, .cwpe-lookbox{display: flex !important;flex-direction: column !important;gap: 0 !important;margin: 0 !important;padding: 0 !important;}
+.cwpe-glassbox, .cwpe-radiusbox, .cwpe-lookbox{display: flex !important;flex-direction: column !important;gap: 0 !important;margin: 0 !important;padding: 0 !important;}
 .cwpe-wallbox{display: block !important;padding: 0 14px !important;}
-.cwpe-hint{font-size: 11.5px !important;color: #84858f !important;padding: 8px 2px 2px !important;line-height: 1.5 !important;}
 .cwpe-wallbox{display: block !important;padding: 0 !important;}
 .cwpe-swatches{display: flex !important;gap: 10px !important;align-items: center !important;justify-content: center !important;flex-wrap: wrap !important;padding: 12px 6px 14px !important;}
 .cwpe-swatch{width: 26px !important;height: 26px !important;border-radius: 50% !important;cursor: pointer !important;padding: 0 !important;border: 0 !important;
@@ -507,7 +449,6 @@ html.cwpe-glass ${PEEK_MOTION} > .contents > ${PEEK_ASIDE}{
 .cwpe-seg + .cwpe-seg{margin-top: 6px !important;}
 .cwpe-glassbox input[type="text"], .cwpe-radiusbox input[type="text"]{font: 12px/1.3 inherit !important;padding: 6px 8px !important;border-radius: 8px !important;
   border: 1px solid var(--cwpe-line) !important;background: rgba(0,0,0,.28) !important;color: #e9e9ee !important;width: 100% !important;box-sizing: border-box !important;}
-.cwpe-ext{display: flex !important;font-size: 11px !important;color: #d8a24a !important;border-top: 1px solid var(--cwpe-line) !important;background: #1f1f26 !important;}
 .cwpe-warn{padding: 10px 14px !important;font-size: 11.5px !important;color: #ffb4a8 !important;background: rgba(200,60,40,.12) !important;
   border-top: 1px solid rgba(255,120,100,.2) !important;}
 .cwpe-warn[hidden]{display: none !important;}
@@ -527,7 +468,7 @@ html.cwpe-glasspanels .cwpe-panel{background: linear-gradient(180deg, rgba(255,2
 .cwpe-panel .cwpe-libt,.cwpe-panel .cwpe-reset{color:var(--cwpe-muted) !important;min-height:28px !important;}
 .cwpe-panel .cwpe-libn{opacity:.9 !important;}
 .cwpe-panel .cwpe-libt[data-on="1"]{color:white !important;}
-.cwpe-panel .cwpe-sec,.cwpe-panel .cwpe-sect{letter-spacing:0 !important;font-size:13px !important;}
+.cwpe-panel .cwpe-sec{letter-spacing:0 !important;font-size:13px !important;}
 .cwpe-adjust{border-block:1px solid var(--cwpe-line) !important;padding:4px 0 !important;}
 .cwpe-adjust summary{cursor:pointer !important;font-size:13px !important;padding:8px 2px !important;}
 .cwpe-adjust[open]{padding-bottom:12px !important;}
@@ -548,17 +489,16 @@ html.cwpe-glasspanels .cwpe-panel{background: linear-gradient(180deg, rgba(255,2
 }
 .cwpe-card, .cwpe-props-wrap{background: rgba(8,8,12,.42) !important;border-color: rgba(255,255,255,.12) !important;box-shadow: 0 1px 0 rgba(255,255,255,.06) inset !important;}
 .cwpe-card:hover{border-color: rgba(255,255,255,.14) !important;}
-.cwpe-sec, .cwpe-sect{color: #c2c3ce !important;}
-.cwpe-hint{color: #a8a9b4 !important;}
+.cwpe-sec{color: #c2c3ce !important;}
 .cwpe-tbtn{background: rgba(255,255,255,.08) !important;border-color: rgba(255,255,255,.12) !important;}
 .cwpe-tbtn:hover{background: rgba(255,255,255,.14) !important;}
 
 .cwpe-pane{padding: 2px var(--cwpe-gutter) 16px !important;}
-.cwpe-lookbox, .cwpe-glassbox, .cwpe-radiusbox, .cwpe-chatbox{margin: 0 !important;padding: 0 !important;border: 0 !important;background: none !important;}
+.cwpe-lookbox, .cwpe-glassbox, .cwpe-radiusbox{margin: 0 !important;padding: 0 !important;border: 0 !important;background: none !important;}
 .cwpe-card{margin: 0 !important;padding: 10px 16px !important;}
 .cwpe-wallbox{padding: 0 !important;}
 #cwpe-grid{padding: 0 !important;}
-.cwpe-sec, .cwpe-sect{margin-left: 4px !important;margin-right: 4px !important;}
+.cwpe-sec{margin-left: 4px !important;margin-right: 4px !important;}
 
 #cwpe-tut-wrap{position: fixed !important;inset: 0 !important;z-index: 2147483000 !important;font-family: inherit !important;}
 .cwpe-tut-mask{position: absolute !important;inset: 0 !important;background: rgba(0,0,0,.58) !important;backdrop-filter: blur(3px) !important;}
@@ -678,8 +618,7 @@ ${composerCss}
   const PAR = window.__CWPE_PAR__ || (window.__CWPE_PAR__ = { x: 0, y: 0, tx: 0, ty: 0, ease: 0.1 });
   const easeOf = (smooth) => Math.max(0.02, Math.min(0.5, (100 - clampNum(smooth, 0, 98, 90)) / 100));
   const EPS = 0.05;
-  let easeRaf = 0, lastEaseAt = 0;
-  let parallaxStarted = false;
+  let easeRaf = 0, lastEaseAt = null, nextEaseAt = 0;
 
   function platesWanted() {
     const c = cfg();
@@ -706,7 +645,6 @@ ${composerCss}
     syncChrome();
   }
 
-  for (const t of [300, 1000, 2500, 5000]) setTimeout(function () { try { syncChrome(); } catch { /* ignore */ } }, t);
   function sideW(el) {
     if (!el || !el.isConnected) return 0;
     const rect = el.getBoundingClientRect();
@@ -789,9 +727,9 @@ ${composerCss}
     paintChrome(sw);
   }
   function syncChrome() {
-    if (chromeQueued) return;
+    if (chromeQueued || !alive()) return;
     chromeQueued = true;
-    requestAnimationFrame(function () { chromeQueued = false; try { applyChrome(); } catch { /* ignore */ } });
+    requestAnimationFrame(() => { chromeQueued = false; if (alive()) applyChrome(); });
   }
 
   const parallaxHost = () => document.getElementById(LAYER_ID);
@@ -816,45 +754,44 @@ ${composerCss}
   function stopEase() {
     if (easeRaf) { cancelAnimationFrame(easeRaf); easeRaf = 0; }
   }
-  /** 缓动循环的步进间隔：按帧率档位算，0 = 跟显示器（16ms 一帧）。 */
-  const easeIntervalMs = () => (Number(state.fpsTarget) || 0) > 0 ? Math.max(16, Math.round(1000 / state.fpsTarget)) : 16;
-  /** 帧率节流：rAF 每帧都来，这里按档位把多余的帧直接跳过（不写 CSS 变量 = 不触发合成）。 */
+  // 用时间积分保持缓动手感；限帧时保留余数，避免 144Hz 上的 60 档降成 48。
   function easeTick(ts) {
-    const gap = easeIntervalMs();
-    const now = ts || 0;
-    if (now && lastEaseAt && now - lastEaseAt < gap - 1) { easeRaf = requestAnimationFrame(easeTick); return; }
-    lastEaseAt = now; easeRaf = 0;
-    // 旧版每个间隔由定时器和 rAF 各推进一次。合并步长，只提交一次位移。
-    if (!alive() || !easeStep(1 - (1 - PAR.ease) ** 2)) return;
+    easeRaf = 0;
+    if (!alive()) return;
+    const gap = state.fpsTarget ? 1000 / state.fpsTarget : 0;
+    if (!gap || ts + 0.5 >= nextEaseAt) {
+      const dt = lastEaseAt === null ? 1000 / 120 : Math.min(100, ts - lastEaseAt);
+      lastEaseAt = ts;
+      nextEaseAt = (nextEaseAt && ts - nextEaseAt < gap ? nextEaseAt : ts) + gap;
+      if (!easeStep(1 - (1 - PAR.ease) ** (dt * 0.12))) return;
+    }
     easeRaf = requestAnimationFrame(easeTick);
   }
   function easeKick() {
-    if (!easeRaf) { lastEaseAt = 0; easeRaf = requestAnimationFrame(easeTick); }
+    if (!easeRaf) { lastEaseAt = null; easeRaf = requestAnimationFrame(easeTick); }
   }
   function startParallax() {
     PAR.ease = easeOf(cfg().cwpeParallaxSmooth);
     reapplyParallax();   // 重注入后先把上次的位移补进 DOM，避免交接时闪一下
-    if (parallaxStarted) return;
-    parallaxStarted = true;
     let lastPX = null, lastPY = null;
     const detach = () => { lastPX = null; lastPY = null; };
     document.addEventListener('pointermove', (e) => {
-      if (!state.current || !parallaxHost()) { detach(); return; }
+      const c = cfgSnapshot || cfg();
+      if (c.cwpeParallax === false || !state.current || !parallaxHost()) { detach(); return; }
       if (lastPX === null) { lastPX = e.clientX; lastPY = e.clientY; return; }
       const dx = e.clientX - lastPX, dy = e.clientY - lastPY;
+      // 相对上一次有效移动累计，避免高回报率鼠标的每一步都被当作抖动。
+      if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
       lastPX = e.clientX; lastPY = e.clientY;
-      if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;   // 死区：原地小幅抖动不推位移
-      const c = cfg();
-      if (c.cwpeParallax === false) return;
       const depth = clampNum(c.cwpeParallaxDepth, 0, 120, 60);
+      if (!depth) return;
       const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
       PAR.tx = clampNum(PAR.tx - dx * depth / w, -depth, depth);
       PAR.ty = clampNum(PAR.ty - dy * depth / h, -depth, depth);
-      easeKick();
-    }, { passive: true });
-    document.addEventListener('pointerleave', detach, { passive: true });
-    document.addEventListener('mouseleave', detach, { passive: true });
-    window.addEventListener('blur', detach, { passive: true });
+      if (PAR.x !== PAR.tx || PAR.y !== PAR.ty) easeKick();
+    }, { passive: true, signal: life });
+    for (const type of ['pointerleave', 'mouseleave']) document.addEventListener(type, detach, { signal: life });
+    window.addEventListener('blur', detach, { signal: life });
   }
 
   // ── 面板行：滑杆/开关的数据表 + 建块与同步 ────────────────────────────────
@@ -900,12 +837,10 @@ ${composerCss}
     syncSegs(host);
     return host;
   }
-  const syncChatBox = () => syncBox('look');
 
   // ── 外观页：全局 / 对话 / 面板，三组折叠，逐项向下展开 ────────────────────────
   const MODE_OPTIONS = [['native', '原生'], ['glass', '液态玻璃']];
   const GLASS_SWATCHES = ['#ffffff', '#d9e6f5', '#a8d8ff', '#ffd6e7', '#ffe0b2', '#c8f7d4', '#d8c8ff'];
-  const CARET = '<svg class="caret" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.6 1.9 6.8 5l-3.2 3.1"/></svg>';
   const GLOBAL_ROWS = [['glassAlpha', '玻璃透明度', 0, 100, '%'], ['glassBlur', '雾化', 0, 40, 'px'], ['cwpeGlassFidelity', '保真度', 0, 100, '%']];
   const COMPOSER_ROWS = [['cwpeComposerAlpha', '输入框透明度', 0, 100, '%'], ['cwpeComposerBlur', '输入框雾化', 0, 60, 'px']];
   const RADIUS_ROWS = [['cwpeRadiusSidebar', '侧栏圆角', 0, 60, 'px'], ['cwpeRadiusComposer', '输入框圆角', 0, 60, 'px'], ['cwpeMsgRadius', '消息圆角', 0, 40, 'px']];
@@ -915,14 +850,6 @@ ${composerCss}
     d.id = 'cwpe-g-' + key;
     const head = mk('div', 'cwpe-ghead');
     head.innerHTML = '<span>' + title + '</span><span class="badge" data-gbadge="' + key + '"></span>';
-    d.appendChild(head); host.appendChild(d);
-    return d;
-  }
-  function opt(host, key, title) {
-    const d = mk('section', 'cwpe-opt');
-    d.id = 'cwpe-opt-' + key;
-    const head = mk('div', 'cwpe-opthead');
-    head.innerHTML = '<span>' + title + '</span>';
     d.appendChild(head); host.appendChild(d);
     return d;
   }
@@ -957,12 +884,13 @@ ${composerCss}
       saveCfg({ cwpeMode: 'native' });
       enterNative();
     }
-    ensureStyle(); syncModeSeg(); syncBadges();
+    syncModeSeg(); syncBadges();
   }
   /** 分段控件的亮块改成一颗会滑动的滑块：换值、换页、窗口缩放都重算位置。 */
   function syncSegThumb(seg) {
     if (!seg || !seg.isConnected) return;
     for (const b of seg.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.on === '1'));
+    if (seg.closest('[hidden], details:not([open])')) return;
     const on = seg.querySelector('button[data-on="1"]');
     const first = seg.querySelector('button');
     const wrapTop = first ? first.offsetTop : 0;
@@ -1062,7 +990,6 @@ ${composerCss}
     });
   }
 
-  const s = () => { ensureChat(); syncBox('look'); syncBadges(); };
 
   /** 我自己的推荐值：每一项「↺」回到这里，不是回 0、也不是回出厂值。 */
   const BEST = {
@@ -1134,12 +1061,13 @@ ${composerCss}
     const v = layerEl && layerEl.querySelector('video');
     const w = state.current;
     if (v) { if (state.playing) v.play().catch(() => {}); else { try { v.pause(); } catch { /* ignore */ } } }
-    if ((w && (w.type === 'scene' || w.type === 'web')) || (!v && w)) render();
+    if (w && (w.type === 'scene' || w.type === 'web' || (!v && w.type === 'video'))) render();
     syncPlayBtn(); syncFpsRow();
   }
   function applyWallpaperFps(v) {
     const prevTarget = Number(state.fpsTarget) || 0;
     saveCfg({ cwpeWallpaperFps: v }); state.fpsTarget = fpsTargetFrom(v);
+    nextEaseAt = 0;
     if (v === 'pause') { PAR.tx = PAR.x; PAR.ty = PAR.y; setPlaying(false); return; }
     const n = v === 'max' ? 0 : Number(v);
     persist({ fpsCap: n, sceneLiveFps: n || 60 }); setPlaying(true);
@@ -1478,17 +1406,11 @@ ${composerCss}
         if (!('cwpeGlassMsgs' in raw)) raw.cwpeGlassMsgs = cards && bubbles;
         delete raw.cwpeGlassCards; delete raw.cwpeGlassBubbles; dirty = true;
       }
-      if ('cwpeBubbleBlur' in raw) {
-        if (!('cwpeMsgBlur' in raw)) raw.cwpeMsgBlur = raw.cwpeBubbleBlur;
-        delete raw.cwpeBubbleBlur; dirty = true;
-      }
-      if ('cwpeBubbleAlpha' in raw) {
-        if (!('cwpeMsgAlpha' in raw)) raw.cwpeMsgAlpha = raw.cwpeBubbleAlpha;
-        delete raw.cwpeBubbleAlpha; dirty = true;
-      }
-      if ('cwpeBubbleRadius' in raw) {
-        if (!('cwpeMsgRadius' in raw)) raw.cwpeMsgRadius = raw.cwpeBubbleRadius;
-        delete raw.cwpeBubbleRadius; dirty = true;
+      for (const suffix of ['Blur', 'Alpha', 'Radius']) {
+        const old = 'cwpeBubble' + suffix, key = 'cwpeMsg' + suffix;
+        if (!(old in raw)) continue;
+        if (!(key in raw)) raw[key] = raw[old];
+        delete raw[old]; dirty = true;
       }
       for (const key of ['cwpeThinkingMode', 'cwpeGlassExtraSelectors']) {
         if (key in raw) { delete raw[key]; dirty = true; }
@@ -1633,7 +1555,6 @@ ${composerCss}
       return { bg, blur: 'blur(' + blurPx + 'px) saturate(' + glassSat() + ')', border: '1px solid rgba(255, 255, 255, .12)', sig: bg + '|blur(' + blurPx + ')' };
     };
     const fillPanel = mkFill(c.cwpePanelAlpha), fillRight = mkFill(c.cwpeRightPanelAlpha);
-    const rightContainers = Array.from(document.querySelectorAll(RIGHT_PANEL_SELECTOR));
     /** 给一个元素上玻璃（含内部清底、换边线）；不满足面积/底色条件就跳过。 */
     const glaze = (el, fill, skipWhenSame) => {
       if (el.dataset.cwpeGlassPanel === '1' && el.dataset.cwpeGlassSig === fill.sig) {
@@ -1657,10 +1578,10 @@ ${composerCss}
       if (el.dataset.cwpeGlassPanel === '1' && !el.__cwpePanelPrev) {
         el.__cwpePanelPrev = { bg: '', bgi: '', bdf: '', border: '', borderColor: '' };
       }
-      const inRight = rightContainers.some((rc) => rc === el || rc.contains(el));
+      const inRight = el.closest(RIGHT_PANEL_SELECTOR);
       glaze(el, inRight ? fillRight : fillPanel, false);
     }
-    for (const rc of rightContainers) {
+    for (const rc of document.querySelectorAll(RIGHT_PANEL_SELECTOR)) {
       if (rc.closest(PANEL_SKIP)) continue;
       for (const el of rc.querySelectorAll('*')) {
         if (el.closest(PANEL_SKIP)) continue;
@@ -1701,20 +1622,22 @@ ${composerCss}
   /** 路由切换窗口：给根节点挂 0.5 秒的 cwpe-switching，并立刻补一次 inline 玻璃。 */
   let switchTimer = 0, switchFrame = 0;
   function markSwitch() {
-    if (switchFrame) return;
+    if (switchFrame || !alive() || state.native) return;
     const rootEl = document.documentElement;
     panelsDirty = true; rootEl.classList.add('cwpe-switching'); clearTimeout(switchTimer);
     switchTimer = setTimeout(() => {
       rootEl.classList.remove('cwpe-switching');
-      glassSyncLater(540, true);
+      glassSyncLater(540);
     }, 520);
     switchFrame = requestAnimationFrame(() => {
       switchFrame = 0;
-      try { enforceGlass(); } catch { /* ignore */ }
+      try { enforceGlass(false); } catch { /* ignore */ }
       try { enforceRadius(); } catch { /* ignore */ }
     });
   }
   function hookRouteChanges() {
+    window.__CWPE_ROUTE_SYNC__ = markSwitch;
+    window.addEventListener('popstate', markSwitch, { signal: life });
     if (window.__CWPE_ROUTE_HOOKED__) return;
     window.__CWPE_ROUTE_HOOKED__ = true;
     const wrap = (name) => {
@@ -1722,12 +1645,37 @@ ${composerCss}
       if (typeof orig !== 'function') return;
       history[name] = function patched(...args) {
         const out = orig.apply(this, args);
-        try { markSwitch(); } catch { /* ignore */ }
+        try { window.__CWPE_ROUTE_SYNC__?.(); } catch { /* ignore */ }
         return out;
       };
     };
     wrap('pushState'); wrap('replaceState');
-    window.addEventListener('popstate', () => { try { markSwitch(); } catch { /* ignore */ } });
+  }
+  const CONTENT = 'main, [class*="ComposerLayoutRoot"]';
+  const CONTENT_CHILDREN = 'main *, [class*="ComposerLayoutRoot"] *';
+  const changedContent = new Set(), changedClasses = new Set();
+  let contentFrame = 0;
+  function clearOpaque(elements) {
+    const opaque = [];
+    for (const el of elements) {
+      const g = getComputedStyle(el).backgroundColor;
+      if (g === 'rgb(40, 40, 40)' || g === 'rgb(24, 24, 24)') opaque.push(el);
+    }
+    for (const el of opaque) el.style.setProperty('background', 'transparent', 'important');
+  }
+  function flushContent() {
+    contentFrame = 0;
+    const elements = new Set([...changedClasses].filter(el => el.isConnected));
+    changedClasses.clear();
+    for (const node of changedContent) {
+      if (!node.isConnected) continue;
+      const inside = node.parentElement?.closest(CONTENT);
+      if (inside) elements.add(node);
+      for (const child of node.querySelectorAll(inside ? '*' : CONTENT_CHILDREN)) elements.add(child);
+    }
+    changedContent.clear();
+    if (alive() && !state.native && document.documentElement.classList.contains('cwpe-glass') &&
+        cfg().cwpeGlassSidebar !== false && parallaxHost()) clearOpaque(elements);
   }
   function startPanelObserver() {
     if (!document.body) return;
@@ -1736,31 +1684,45 @@ ${composerCss}
     const has = (n, sel) => n.nodeType === 1 && ((n.matches && n.matches(sel)) || (n.querySelector && n.querySelector(sel)));
     panelObserver = new MutationObserver((muts) => {
       if (!alive()) { try { panelObserver.disconnect(); } catch { /* ignore */ } return; }
-      if (muts.every(m => panel?.contains(m.target) || nativeEntry?.contains(m.target))) return;
-      if (!entryQueued && muts.some(m => m.type === 'childList' &&
-          (m.target.closest?.('header.shell-header-controls,[data-app-shell-titlebar="true"]') ||
-           [...m.addedNodes].some(n => has(n, 'header.shell-header-controls,[data-app-shell-titlebar="true"]'))))) {
+      const header = 'header.shell-header-controls,[data-app-shell-titlebar="true"]';
+      const glass = !state.native && document.documentElement.classList.contains('cwpe-glass');
+      let entry = false, side = sideObsEl && !sideObsEl.isConnected, hit = false;
+      for (const m of muts) {
+        if (panel?.contains(m.target) || nativeEntry?.contains(m.target) || m.target.id === LAYER_ID) continue;
+        if (m.type === 'attributes') {
+          if (glass && !chromeMoving) {
+            if (m.target.dataset.cwpeGlassPanel !== '1' && m.target.matches(PANEL_SELECTOR)) hit = true;
+            if (m.target.matches(CONTENT_CHILDREN) && document.documentElement.classList.contains('cwpe-switching')) changedClasses.add(m.target);
+          }
+          continue;
+        }
+        entry ||= !entryQueued && m.target.closest?.(header);
+        for (const node of m.addedNodes) {
+          if (node.nodeType !== 1 || node.id === LAYER_ID) continue;
+          entry ||= !entryQueued && has(node, header);
+          side ||= !sideObsEl && has(node, 'aside.app-shell-left-panel');
+          if (glass && (node.closest(CONTENT) || node.querySelector(CONTENT))) changedContent.add(node);
+          if (chromeMoving) continue;
+          if (!switchFrame && has(node, '[class*="ComposerLayoutBody"]')) markSwitch();
+          hit ||= glass && !queued && has(node, PANEL_SELECTOR);
+        }
+      }
+      if ((changedContent.size || changedClasses.size) && !contentFrame) contentFrame = requestAnimationFrame(flushContent);
+      if (entry) {
         entryQueued = true;
         requestAnimationFrame(() => {
           entryQueued = false;
+          if (!alive()) return;
           if (nativeEntry?.isConnected) placeEntry(nativeEntry);
           if (!chromeMoving) syncChrome();
         });
       }
       // 侧栏收放动画期间页面会在几十毫秒里抖出成百上千条 class 变更，这时别扫 DOM。
-      if ((sideObsEl && !sideObsEl.isConnected) ||
-          (!sideObsEl && muts.some(m => m.type === 'childList' &&
-            [...m.addedNodes].some(n => has(n, 'aside.app-shell-left-panel'))))) observeSide();
+      if (side) observeSide();
       if (chromeMoving) { panelsDirty = true; return; }
-      if (!switchFrame && muts.some(m => m.type === 'childList' &&
-          [...m.addedNodes].some(n => has(n, '[class*="ComposerLayoutBody"]')))) markSwitch();
-      if (queued) return;
-      const hit = muts.some((m) => (m.type === 'childList'
-        ? [...m.addedNodes].some((n) => has(n, PANEL_SELECTOR))
-        : m.type === 'attributes' && !!(m.target.matches && m.target.matches(PANEL_SELECTOR)) && m.target.dataset.cwpeGlassPanel !== '1'));
-      if (!hit) return;
+      if (queued || !hit) return;
       queued = true;
-      requestAnimationFrame(() => { queued = false; panelsDirty = false; glassifyPanels(); });   // rAF 在绘制之前，样式不闪
+      requestAnimationFrame(() => { queued = false; panelsDirty = false; if (alive()) glassifyPanels(); });
     });
     panelObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     window.__CWPE_PANEL_OBSERVER__ = panelObserver;
@@ -1811,11 +1773,7 @@ ${composerCss}
     const glassOn = !!c.glass && !!document.getElementById(LAYER_ID);
     const sideOn = glassOn && c.cwpeGlassSidebar !== false;
     const titleOn = glassOn && c.cwpeGlassTitlebar !== false;
-    const plateOn = sideOn && titleOn;   // 两块都开 → 一块连续的 L 玻璃；只开一边 → 那一边自己画
     const rgb = glassRgb();
-    const a = (clampNum(c.glassAlpha, 0, 100, 62) / 100).toFixed(3);
-    const blur = 'blur(' + clampNum(c.glassBlur, 0, 40, 12) + 'px) saturate(140%)';
-    const glassBg = 'rgba(' + rgb + ', ' + a + ')';
     const dim = Math.max(0, Math.min(100, Number(c.contentDim) || 0)) / 100;
     const dimBg = 'rgba(8, 8, 12, ' + dim.toFixed(3) + ')';
     const composeOn = glassOn && c.cwpeGlassComposer !== false;
@@ -1826,10 +1784,6 @@ ${composerCss}
         if (ok && !ok(el)) continue;
         if (bgKey === 'dim') {
           if (glassOn) applyGlassTo(el, dimBg, null); else restoreGlass(el);
-        } else if (bgKey === 'sidebar') {
-          if (plateOn) applyGlassTo(el, 'transparent', null);
-          else if (sideOn) applyGlassTo(el, glassBg, blur);
-          else restoreGlass(el);
         } else if (bgKey === 'composer') {
           if (composeOn) applyGlassTo(el, composerBg, composerBlur); else restoreGlass(el);
         } else if (sideOn) {
@@ -1852,14 +1806,7 @@ ${composerCss}
         el.style.removeProperty('background'); el.style.removeProperty('background-image');
       }
     }
-    if (sideOn && scanContent) {
-      const opaque = [];
-      for (const el of document.querySelectorAll('main *, [class*="ComposerLayoutRoot"] *')) {
-        const g = getComputedStyle(el).backgroundColor;
-        if (g === 'rgb(40, 40, 40)' || g === 'rgb(24, 24, 24)') opaque.push(el);
-      }
-      for (const el of opaque) el.style.setProperty('background', 'transparent', 'important');
-    }
+    if (sideOn && scanContent) clearOpaque(document.querySelectorAll(CONTENT_CHILDREN));
     const body = document.body;
     if (body) {
       if (glassOn) {
@@ -1873,18 +1820,15 @@ ${composerCss}
     }
   }
   // 玻璃自愈改成事件驱动：只在开合/切页/路由/改配置后跑一次，避免每隔几秒全量扫 DOM。
-  let glassTimer = 0, contentScanPending = false;
+  let glassTimer = 0;
   let panelsDirty = true;   // 只有结构真的变了才全量扫面板
-  function glassSyncLater(ms, scanContent = false) {
+  function glassSyncLater(ms) {
     if (state.native) return;
-    // 缩放窗口无需遍历聊天正文，但不能取消路由切换后对异步内容的补扫。
-    contentScanPending ||= scanContent;
     clearTimeout(glassTimer);
     glassTimer = setTimeout(function () {
       glassTimer = 0;
       if (chromeMoving) return;
-      try { enforceGlass(contentScanPending); } catch { /* ignore */ }
-      contentScanPending = false;
+      try { enforceGlass(false); } catch { /* ignore */ }
       if (panelsDirty) { panelsDirty = false; try { glassifyPanels(); } catch { /* ignore */ } }
     }, ms == null ? 260 : ms);
   }
@@ -1892,10 +1836,12 @@ ${composerCss}
   let hostWasDown = false;
   const idle = window.requestIdleCallback ? (fn) => window.requestIdleCallback(fn, { timeout: 4000 }) : (fn) => setTimeout(fn, 1200);
   every(async () => {
-    if (state.native) return;
+    if (state.native || document.hidden) return;
     idle(async () => {
+    if (!alive()) return;
     try {
-      const res = await fetch(API('/wallpaper-engine/inventory'), { cache: 'no-store' });
+      const res = await fetch(API('/cwpe/health'), { cache: 'no-store', signal: life });
+      if (!alive()) return;
       if (!res.ok) throw new Error('http ' + res.status);
       hideCspChip();   // 连得上宿主 = CSP 没挡，胶囊该撤了
       if (hostWasDown) {
@@ -1905,7 +1851,7 @@ ${composerCss}
         await refreshAll();
       }
     } catch {
-      if (!hostWasDown) {
+      if (alive() && !hostWasDown) {
         hostWasDown = true;
         const warn = panel && panel.querySelector('#cwpe-warn');
         if (warn) { warn.hidden = false; warn.textContent = '壁纸服务暂时不可达，正在等待恢复…'; }
@@ -1951,7 +1897,7 @@ ${composerCss}
       clearTimeout(playback.retry);
       playback = null;
     }
-    if (state.slides.timer) { clearInterval(state.slides.timer); state.slides.timer = 0; }
+    if (state.slides.timer) { clearInterval(state.slides.timer); timers.delete(state.slides.timer); state.slides.timer = 0; }
     state.slides.images = []; state.slides.index = 0;
     state.fpsNote = '';
     if (!el) return;
@@ -2061,6 +2007,7 @@ ${composerCss}
       document.documentElement.classList.remove('cwpe-on');
       return;
     }
+    const firstLayer = !parallaxHost() || parallaxHost().style.display === 'none';
     const el = layer();
     ensurePlates();
     const w = state.current;
@@ -2086,7 +2033,16 @@ ${composerCss}
         else { try { v.pause(); } catch { /* ignore */ } }
       };
       kick(); v.addEventListener('loadeddata', kick, { once: true, signal });
-      if (cap && !ready) maybeUpgradeToTranscoded(w, cap, maxw, v, playback, 0);
+      if (cap && !ready) {
+        const lease = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+        const args = new URLSearchParams({ fps: cap, maxw, url: w.media, lease });
+        playback.query = '/cwpe/transcode?' + args;
+        const cancelUrl = API(playback.query + '&release=1');
+        signal.addEventListener('abort', () => {
+          fetch(cancelUrl, { method: 'POST', keepalive: true }).catch(() => {});
+        }, { once: true });
+        maybeUpgradeToTranscoded(w, cap, maxw, v, playback, 0);
+      }
     } else if (w.slides) {
       renderSlides(el, w, signal);
     } else if ((w.type === 'scene' || w.type === 'web') && state.playing && (w.sceneLiveSrc || w.webLiveSrc)) {
@@ -2099,7 +2055,7 @@ ${composerCss}
     for (const node of el.children) mediaEl(node);
     reapplyParallax();
     applyCropLayer();
-    enforceGlass(); glassifyPanels();
+    if (firstLayer) { enforceGlass(); glassifyPanels(); }
   }
 
   function transcodeKey(w, cap, maxw) { return String(w.id) + ':' + String(cap) + ':' + String(maxw || 0); }
@@ -2117,8 +2073,7 @@ ${composerCss}
       if (current()) run.retry = setTimeout(() => maybeUpgradeToTranscoded(w, cap, maxw, video, run, attempt + 1), ms);
     };
     try {
-      const q = '/cwpe/transcode?fps=' + cap + (maxw ? '&maxw=' + maxw : '') + '&url=' + encodeURIComponent(w.media);
-      const st = await getJson(q, signal);
+      const st = await getJson(run.query, signal);
       if (!current()) return;
       if (st && st.state === 'skipped') {
         state.fpsNote = '源 ' + (st.sourceFps || '?') + 'fps'
@@ -2202,7 +2157,7 @@ ${composerCss}
   }
 
 // ── UI ──────────────────────────────────────────────────────────────
-  let fab = null, panel = null, grid = null, dot = null, toTop = null;
+  let panel = null, grid = null, dot = null, toTop = null;
 
   const ICON = {
     prev: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3" y="3.2" width="1.8" height="9.6" rx=".4"/><path d="M12.6 3.6v8.8L6.3 8z"/></svg>',
@@ -2217,16 +2172,11 @@ ${composerCss}
   const wallPane = () => panel && panel.querySelector('.cwpe-pane[data-pane="wall"]');
 
   function buildUi() {
-    if (fab && fab.isConnected) return;
+    if (panel?.isConnected) return;
     // 重建前先清掉上一套同名节点：重建路径（原生切换、守卫补建）会把引用置空再重建，
     // 不清就会留下两套面板，一个开一个关，看起来像点了自己跳回去。
     closeCropEditor();
     for (const n of $$('.cwpe-panel, .cwpe-fab, #cwpe-tip, #cwpe-fpop')) n.remove();
-    fab = mk('div', 'cwpe-fab');
-    fab.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>';
-    fab.title = '壁纸引擎';
-    fab.addEventListener('click', (e) => { e.stopPropagation(); togglePanel(); });
-    document.body.appendChild(fab);
     panel = mk('div', 'cwpe-panel');
     panel.id = 'cwpe-panel';
     panel.setAttribute('role', 'region');
@@ -2414,7 +2364,7 @@ ${composerCss}
     sideObs.disconnect();
     if (el) {
       sideObs.observe(el, { box: 'border-box' });
-      el.addEventListener('transitionrun', startSlide);
+      el.addEventListener('transitionrun', startSlide, { signal: life });
     }
     syncChrome();
   }
@@ -3688,7 +3638,7 @@ ${composerCss}
   }
   function persist(patch) {
     try {
-      if (patch.id !== undefined) state.settings.id = patch.id;
+      Object.assign(state.settings, patch);
       fetch(API('/wallpaper-engine/settings'), {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch),
       }).catch(() => {});
@@ -3885,7 +3835,7 @@ ${composerCss}
         el.style.removeProperty('backdrop-filter'); el.style.removeProperty('-webkit-backdrop-filter');
       });
     }
-    document.querySelectorAll('main *, [class*="ComposerLayoutRoot"] *').forEach((el) => {
+    document.querySelectorAll(CONTENT_CHILDREN).forEach((el) => {
       if (el.style.getPropertyValue('background') === 'transparent') el.style.removeProperty('background');
     });
   }
@@ -3899,7 +3849,7 @@ ${composerCss}
     for (const sel of ['#' + LAYER_ID, '#cwpe-chat', '#cwpe-style', '.cwpe-panel', '.cwpe-fab', '#cwpe-fpop', '#cwpe-update-dl']) {
       document.querySelectorAll(sel).forEach((n) => n.remove());
     }
-    fab = null; panel = null; grid = null; dot = null; state.panelOpen = false;
+    panel = null; grid = null; dot = null; state.panelOpen = false;
   }
 
   /** 壁纸被页面 CSP 挡住的提示胶囊。点它 = 让注入器「先开 bypass 再重载」（裸 reload 是白重载）。 */
@@ -4004,7 +3954,6 @@ ${composerCss}
       try { if (!document.getElementById(LAYER_ID) && state.current) render(); } catch { /* ignore */ }
       try { ensurePlates(); glassSyncLater(120); } catch { /* ignore */ }
     })();
-    try { startParallax(); } catch { /* ignore */ }
     return wasFull ? 'already-wallpaper' : 'wallpaper';
   }
   /** 硬撤（逃生口，只在 CLI 用）：把客户端自己从页面里拆干净，连 🖼 按钮都不留。 */
@@ -4120,7 +4069,7 @@ ${composerCss}
     tutorialChecked = true;
     if (cfg().cwpeTutorialDone === true && !force) return;
     const p = await fetchPreflight();
-    if (!p) return;                        // 服务还没起来，下次再说
+    if (!p || !alive()) return;
     if (p.tutorialDone && !force) return;   // 用户点过「知道了」
     buildTutorial();
     const info = document.getElementById('cwpe-tut-info');
@@ -4130,8 +4079,44 @@ ${composerCss}
     }
   }
 
+  let resizeFrame = 0;
+  function onResize() {
+    if (resizeFrame || state.native) return;
+    resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = 0;
+      panelsDirty = true;
+      applyChrome();
+      ensureNativeEntry();
+      if (state.panelOpen) syncSegs();
+      applyCropLayer();
+      glassSyncLater(400);
+    });
+  }
+  window.__CWPE_DISPOSE__ = () => {
+    if (life.aborted) return;
+    lifetime.abort();
+    for (const timer of timers) clearInterval(timer);
+    for (const timer of [chromeSettle, switchTimer, glassTimer, tipTimer, updateLabelTimer]) clearTimeout(timer);
+    for (const frame of [easeRaf, appearanceFrame, sideFrame, switchFrame, contentFrame, resizeFrame]) cancelAnimationFrame(frame);
+    panelObserver?.disconnect();
+    sideObs?.disconnect();
+    parallaxHost()?.__cwpePlateObs?.disconnect();
+    panelEvents?.abort();
+    document.documentElement?.classList.remove('cwpe-switching');
+    stopWallpaper();
+    closeRenameDialog();
+    closeCropEditor();
+    hideTutorial();
+    nativeEntry?.remove();
+    document.getElementById('cwpe-fpop')?.remove();
+    document.getElementById('cwpe-tip')?.remove();
+    window.__CWPE_ROUTE_SYNC__ = null;
+  };
   function boot() {
+    if (!alive()) return;
     if (document.readyState !== 'complete' || !document.body) { setTimeout(boot, 300); return; }
+    // 文档创建时还没有根节点，必须在此补记版本，避免同版补注入。
+    if (KEY) document.documentElement.setAttribute('data-cwpe-client', KEY);
     const leftover = document.getElementById('cwpe-probe');   // 旧版调试注入的探针残留
     if (leftover) leftover.remove();
     dropObsoleteKeys();
@@ -4167,7 +4152,8 @@ ${composerCss}
         return out;
       },
     };
-    window.addEventListener('resize', () => { panelsDirty = true; try { syncChrome(); } catch { /* ignore */ } try { ensureNativeEntry(); } catch { /* ignore */ } try { syncSegs(); } catch { /* ignore */ } try { applyCropLayer(); } catch { /* ignore */ } glassSyncLater(400); });
+    window.addEventListener('resize', onResize, { signal: life });
+    window.addEventListener('storage', e => { if (!e.key || e.key === CFG_KEY) cfg(); }, { signal: life });
     window.__CWPE_APPLY_CONFIG__ = () => {
       const c = cfg();
       window.__CWPE_NATIVE__ = c.cwpeWallpaper === false && c.glass === false && c.cwpeRadius === false;
@@ -4184,9 +4170,14 @@ ${composerCss}
     }
     window.__CWPE_NATIVE__ = bootMode === 'native';
     state.fpsTarget = fpsTargetFrom(cfg().cwpeWallpaperFps); ensureStyle(); buildUi(); refreshAll(); startParallax(); ensureNativeEntry();
-    document.addEventListener('visibilitychange', onVisibility);
-    window.__CWPE_BOOTED__ = true; startDomGuard(); startPanelObserver(); hookRouteChanges(); setTimeout(maybeShowTutorial, 1200);
-    setTimeout(() => { void autoPrepareOnOpen(); every(() => { void syncUpdateStatus(); }, 10000); }, 2000);
+    document.addEventListener('visibilitychange', onVisibility, { signal: life });
+    window.__CWPE_BOOTED__ = true; startDomGuard(); startPanelObserver(); hookRouteChanges();
+    setTimeout(() => { if (alive()) maybeShowTutorial(); }, 1200);
+    setTimeout(() => {
+      if (!alive()) return;
+      void autoPrepareOnOpen();
+      every(() => { if (!document.hidden) void syncUpdateStatus(); }, 10000);
+    }, 2000);
   }
 
   let guardStarted = false;
@@ -4196,21 +4187,17 @@ ${composerCss}
     every(() => {
       if (!document.body || state.native) return;   // 一键原生：别把刚撤掉的按钮和壁纸层补回来
       if (window.__CWPE_CSP_BLOCKED__ && !document.querySelector('.cwpe-csp-chip')) showCspChip();
-      if (!fab || !fab.isConnected || !panel || !panel.isConnected) {
-        fab = null; panel = null; grid = null; dot = null; buildUi(); syncPlayBtn(); syncTitle(); refreshGrid();
+      if (!panel?.isConnected) {
+        gridDirty = true; buildUi(); syncPlayBtn(); syncTitle();
       }
       ensureNativeEntry();
       if (state.current && !document.getElementById(LAYER_ID)) render();
     }, 3000);
-    every(() => {
-      ownerStamp();
-      if (!nativeEntry?.isConnected || entryHidden) ensureNativeEntry();
-    }, 900);
   }
 
   if (document.readyState === 'complete') {
     boot();
   } else {
-    window.addEventListener('load', () => boot(), { once: true });
+    window.addEventListener('load', boot, { once: true, signal: life });
   }
 })();

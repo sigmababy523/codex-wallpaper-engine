@@ -15,6 +15,8 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statS
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { brotliCompressSync } from 'node:zlib';
+import { createRequire } from 'node:module';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
@@ -38,25 +40,12 @@ const PRUNE_PATHS = [
   'node_modules/dsh-plugin-wallpaper-engine/assets/about',          // 同上
 ];
 
-function copyDir(from, to, filter) {
-  mkdirSync(to, { recursive: true });
-  for (const entry of readdirSync(from, { withFileTypes: true })) {
-    const rel = entry.name;
-    const src = join(from, entry.name);
-    const dst = join(to, entry.name);
-    if (entry.isDirectory()) {
-      if (PRUNE_MODULES.has(rel) || rel === '.cache') continue;
-      copyDir(src, dst, filter, rel);
-    } else {
-      if (rel.endsWith('.log')) continue;
-      if (filter && !filter(rel)) continue;
-      cpSync(src, dst);
-    }
-  }
-}
+// 仅处理本项目发布文件。开发目录保持可读，不重写任何第三方依赖。
+const { minify } = createRequire(new URL('../data/_min/package.json', import.meta.url))('terser');
+let scriptBytes = 0;
 
 /** 递归复制 server\，rel 是相对 server\ 的路径（剪枝名单按它匹配）。 */
-function copyTree(from, to, rel = '') {
+async function copyTree(from, to, rel = '') {
   mkdirSync(to, { recursive: true });
   for (const entry of readdirSync(from, { withFileTypes: true })) {
     const childRel = rel ? rel + '/' + entry.name : entry.name;
@@ -65,7 +54,15 @@ function copyTree(from, to, rel = '') {
     if (entry.isDirectory()) {
       if (PRUNE_MODULES.has(childRel) || PRUNE_PATHS.includes(childRel)) continue;
       if (entry.name === '.cache') continue;
-      copyTree(src, dst, childRel);
+      await copyTree(src, dst, childRel);
+    } else if (childRel === 'wallpaper-page.js') {
+      const packed = brotliCompressSync(readFileSync(src));
+      writeFileSync(dst + '.br', packed);
+      scriptBytes += packed.length;
+    } else if (!childRel.startsWith('node_modules/') && childRel.endsWith('.mjs')) {
+      const { code } = await minify(readFileSync(src, 'utf8'), { module: true, compress: { passes: 2 } });
+      writeFileSync(dst, code);
+      scriptBytes += Buffer.byteLength(code);
     } else if (!entry.name.endsWith('.log')) {
       cpSync(src, dst);
     }
@@ -99,7 +96,8 @@ if (existsSync(OUT)) {
 mkdirSync(OUT, { recursive: true });
 
 // ── 程序本体 ────────────────────────────────────────────────────────────────
-copyTree(join(ROOT, 'server'), join(OUT, 'server'));
+await copyTree(join(ROOT, 'server'), join(OUT, 'server'));
+console.log(`[build] first-party JS payload: ${scriptBytes} bytes`);
 writeFileSync(join(OUT, 'server', 'version.json'), JSON.stringify({ version: VERSION }));
 ensureScriptBom(join(OUT, 'server', 'setup'));
 

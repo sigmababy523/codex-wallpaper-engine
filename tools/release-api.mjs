@@ -7,7 +7,6 @@
  * 前置：~/.git-credentials 第一行 https://user:token@github.com；release\cwpe-<ver>-win64.zip 与 -setup.exe 已由 build-release.mjs 打好。
  */
 import { readFileSync, existsSync, statSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,15 +36,9 @@ async function call(url, method, body, extraHeaders) {
   return json;
 }
 
-const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-const notes = [
-  `**${VER}**`,
-  '',
-  '- 切换壁纸或回到原生模式时，主动卸载旧视频、释放图片画布并停止轮播。关闭裁剪窗口时同步卸载两路预览。',
-  '- 取消旧壁纸的转码状态轮询和轮播清单请求，防止迟到的响应重新播放旧视频或叠加旧轮播。暂停后收到转码结果也不会自动播放。',
-  '- 包含 1.0.43 的裁剪画布、鼠标视差、长对话和壁纸库优化，可从 1.0.42 直接更新。',
-  '- 保留原有画质设置、裁剪记录、上传文件和已生成的转码副本。',
-].join('\n');
+const notes = readFileSync(join(ROOT, 'RELEASE_NOTES.md'), 'utf8')
+  .split(/^## /m).find(section => section.startsWith(`${VER} `))?.trim();
+if (!notes) throw new Error(`缺少 ${VER} 的发布说明`);
 
 // 远端 main 的 sha：本地 HEAD 可能因为 API 推送而和远端不同（parent 不一样），target_commitish 必须是 GitHub 认识的提交。
 let target = '';

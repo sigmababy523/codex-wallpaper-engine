@@ -19,7 +19,7 @@ try {
     if (path.endsWith('.png')) return req.respond({ contentType: 'image/png', body: pixel });
     return req.respond({ contentType: 'text/html', body: '<!doctype html><div id="root"></div>' });
   });
-  await page.goto('http://fixture.test/');
+  await page.goto('http://127.0.0.1:9327/');
   const { movie, pixelData } = await page.evaluate(async () => {
     const c = document.createElement('canvas');
     c.width = 160; c.height = 90;
@@ -42,8 +42,13 @@ try {
       { id: 'slides', type: 'image', slides: '/slides' },
     ];
     window.pending = [];
+    window.released = new Set();
     window.fetch = async (url, opts) => {
-      const path = new URL(url).pathname;
+      const { pathname: path, searchParams } = new URL(url);
+      if (path === '/cwpe/transcode' && opts?.method === 'POST' && searchParams.has('release')) {
+        released.add(searchParams.get('lease'));
+        return new Response(null, { status: 204 });
+      }
       if (path === '/slides' || path === '/cwpe/transcode') {
         // Simulate a response already in transit, even after abort.
         return new Promise(resolve => pending.push({
@@ -88,6 +93,7 @@ try {
     await wait(350);
     return {
       pausedAfterRemoval, staleRequests: pending.length,
+      released: released.size,
       aborted: pending.filter(p => p.signal?.aborted).length,
       staleSlides: layer.querySelectorAll('.cwpe-slide').length,
       oldVideosPlaying: videos.filter(v => !v.paused).length,
@@ -101,6 +107,7 @@ try {
   console.log(mode, stats);
   assert.deepEqual(errors, []);
   assert.equal(stats.staleRequests, 21);
+  assert.equal(stats.released, 11);
   assert.equal(stats.aborted, stats.staleRequests);
   assert.equal(stats.staleSlides, 0);
   assert.equal(stats.oldVideosPlaying, 0);

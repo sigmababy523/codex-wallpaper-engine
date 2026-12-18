@@ -26,10 +26,9 @@ const FAIL_COOLDOWN_MS = 60000;
 // 编码参数一改就换版本号：旧副本的 key 全变，不会继续拿旧的糊片子。
 const ENCODE_VERSION = 'q2';
 
-const jobs = new Map();       // key -> { state, error, startedAt, elapsedMs }
-const probeCache = new Map(); // url -> { fps, width } | null
-let runningKey = '';
-const queue = [];
+const jobs = new Map();
+const probeCache = new Map();
+let running = false;
 
 function keyOf(mediaUrl, fps, maxw) {
   return createHash('sha1').update(String(mediaUrl) + '|' + String(fps) + '|' + String(maxw || 0) + '|' + ENCODE_VERSION).digest('hex').slice(0, 16);
@@ -61,8 +60,8 @@ export function status(mediaUrl, fps, maxw) {
   const src = probeCache.get(mediaUrl) || null;
   return {
     ready,
-    running: (!!(j && j.state === 'running')) || runningKey === key,
-    queued: !!(j && j.state === 'queued') || queue.includes(key),
+    running: j?.state === 'running',
+    queued: j?.state === 'queued',
     state: ready ? 'done' : (j ? j.state : 'idle'),
     error: j && j.error ? String(j.error).slice(0, 300) : null,
     sourceFps: src && src.fps ? src.fps : null,
@@ -73,39 +72,40 @@ export function status(mediaUrl, fps, maxw) {
   };
 }
 
-/** 读源帧率和宽度（ffmpeg -i 的 stderr 里 `1920x1080 … 30 fps` 那一行）；读不到返回 null。 */
-function probeSource(url) {
-  if (probeCache.has(url)) return Promise.resolve(probeCache.get(url));
-  return new Promise((resolve) => {
+function ffmpeg(job, args, probe = false) {
+  return new Promise((resolve, reject) => {
     let err = '';
-    let child;
-    try {
-      child = spawn(ffmpegBin(), ['-hide_banner', '-i', url], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
-    } catch { resolve(null); return; }
-    if (child.stderr) child.stderr.on('data', (c) => { err += String(c); if (err.length > 20000) err = err.slice(-20000); });
-    const done = (v) => { probeCache.set(url, v); resolve(v); };
-    const timer = setTimeout(() => { try { child.kill(); } catch { /* ignore */ } done(parse(err)); }, 15000);
-    child.on('error', () => { clearTimeout(timer); done(null); });
-    child.on('exit', () => { clearTimeout(timer); done(parse(err)); });
-    function parse(text) {
-      const fm = /,\s*([\d.]+)\s*fps/i.exec(text || '');
-      const fps = fm ? Number(fm[1]) : NaN;
-      const wm = /,\s*(\d{2,5})x(\d{2,5})/.exec(text || '');
-      const width = wm ? Number(wm[1]) : NaN;
-      if (!Number.isFinite(fps) && !Number.isFinite(width)) return null;
-      return {
-        fps: Number.isFinite(fps) && fps > 0 ? Math.round(fps * 100) / 100 : null,
-        width: Number.isFinite(width) && width > 0 ? width : null,
-      };
-    }
+    const child = job.child = spawn(ffmpegBin(), args, {
+      windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'], timeout: probe ? 15000 : 0,
+    });
+    child.stderr.on('data', chunk => { err = (err + chunk).slice(-20000); });
+    child.on('error', reject);
+    child.on('close', code => {
+      job.child = null;
+      // ffmpeg -i 不指定输出文件时会返回非零，流信息仍然有效。
+      if (probe || code === 0) resolve(err);
+      else reject(new Error(err.trim() || `ffmpeg exit ${code}`));
+    });
   });
 }
 
-function startJob(key, mediaUrl, fps, maxw) {
+async function run(job) {
+  const { mediaUrl, fps, maxw } = job;
+  if (!probeCache.has(mediaUrl)) {
+    const text = await ffmpeg(job, ['-hide_banner', '-i', mediaUrl], true);
+    if (job.cancelled) return;
+    const rate = Number(/,\s*([\d.]+)\s*fps/i.exec(text)?.[1]);
+    const width = Number(/,\s*(\d{2,5})x(\d{2,5})/.exec(text)?.[1]);
+    probeCache.set(mediaUrl, rate || width ? { fps: rate || null, width: width || null } : null);
+  }
+  const src = probeCache.get(mediaUrl);
+  if (src && !(src.fps > fps + TOLERANCE) && (!maxw || (src.width && src.width <= maxw))) {
+    job.state = 'skipped';
+    return;
+  }
   const out = targetPath(mediaUrl, fps, maxw);
   mkdirSync(OUT_DIR, { recursive: true });
   const tmp = out + '.part.mp4';
-  try { if (existsSync(tmp)) unlinkSync(tmp); } catch { /* ignore */ }
 
   // 只缩不放：源比目标窄时保持原宽度，先放大再铺屏是二次糊。
   // lanczos + 全精度色度/圆整，CRF 16 / preset medium —— 肉眼分不出和原片的差别。
@@ -119,88 +119,61 @@ function startJob(key, mediaUrl, fps, maxw) {
     '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
     '-c:a', 'aac', '-b:a', '256k', '-sn', tmp,
   ];
-  const job = { state: 'running', error: null, startedAt: Date.now(), elapsedMs: 0, mediaUrl, fps, maxw };
-  jobs.set(key, job);
-  runningKey = key;
-  let err = '';
-  let child;
   try {
-    child = spawn(ffmpegBin(), args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
-  } catch (e) {
-    job.state = 'failed';
-    job.error = String(e && e.message || e);
-    runningKey = '';
-    drain();
-    return;
+    await ffmpeg(job, args);
+    if (job.cancelled) return;
+    renameSync(tmp, out);
+    job.state = 'done';
+  } finally {
+    try { if (existsSync(tmp)) unlinkSync(tmp); } catch {}
   }
-  if (child.stderr) child.stderr.on('data', (c) => { err += String(c); if (err.length > 4000) err = err.slice(-4000); });
-  child.on('error', (e) => {
-    job.state = 'failed';
-    job.error = String(e && e.message || e);
-    job.elapsedMs = Date.now() - job.startedAt;
-    runningKey = '';
-    drain();
-  });
-  child.on('exit', (code) => {
-    job.elapsedMs = Date.now() - job.startedAt;
-    runningKey = '';
-    if (code === 0) {
-      try {
-        renameSync(tmp, out);
-        job.state = 'done';
-        console.log('[cwpe] transcode done ' + fps + 'fps (' + Math.round(job.elapsedMs / 1000) + 's) -> ' + out);
-      } catch (e) {
-        job.state = 'failed';
-        job.error = String(e && e.message || e);
-      }
-    } else {
-      job.state = 'failed';
-      job.error = (err || 'ffmpeg exit ' + code).trim();
-      console.log('[cwpe] transcode failed: ' + job.error.slice(0, 200));
-      try { if (existsSync(tmp)) unlinkSync(tmp); } catch { /* ignore */ }
-    }
-    drain();
-  });
 }
 
-function drain() {
-  if (runningKey || !queue.length) return;
-  const next = queue.shift();
-  const item = jobs.get(next);
-  if (item && item.mediaUrl) startJob(next, item.mediaUrl, item.fps, item.maxw);
+// 探测也进同一条队列，等旧进程关闭并释放临时文件后再启动下一项。
+async function drain() {
+  if (running) return;
+  running = true;
+  for (const job of jobs.values()) {
+    if (job.state !== 'queued') continue;
+    job.state = 'running';
+    try { await run(job); }
+    catch (err) { job.state = 'failed'; job.error = err.message; }
+    job.elapsedMs = Date.now() - job.startedAt;
+    job.leases.clear();
+  }
+  running = false;
 }
 
-/**
- * 起一次抽帧（幂等）。返回即时状态；没就绪就等轮询。
- * @param {string} mediaUrl 宿主自己的媒体 URL（绝对，http://127.0.0.1:9327/wallpaper-engine/media/…）
- * @param {number} fps 目标上限（>0）
- */
-export async function ensure(mediaUrl, fps, maxw) {
+export function ensure(mediaUrl, fps, maxw, lease = '') {
   fps = Number(fps);
   if (cached(mediaUrl, fps, maxw)) return status(mediaUrl, fps, maxw);
   const key = keyOf(mediaUrl, fps, maxw);
-  const cur = jobs.get(key);
-
-  if (cur && cur.state === 'running') return status(mediaUrl, fps, maxw);
-  if (cur && cur.state === 'failed' && Date.now() - cur.startedAt < FAIL_COOLDOWN_MS) return status(mediaUrl, fps, maxw);
-
-  // 先探源：帧率没超、分辨率也没超，就根本不用转码（转一次就多一次损失）
-  const src = await probeSource(mediaUrl);
-  const overFps = !!(src && src.fps && src.fps > fps + TOLERANCE);
-  const overWidth = !!(maxw && (!src || !src.width || src.width > maxw));
-  if (src && !overFps && !overWidth) {
-    jobs.set(key, { state: 'skipped', error: null, startedAt: Date.now(), elapsedMs: 0, mediaUrl, fps, maxw });
-    return status(mediaUrl, fps, maxw);
+  let job = jobs.get(key);
+  if (!job || job.state === 'done' || (job.state === 'failed' && Date.now() - job.startedAt >= FAIL_COOLDOWN_MS)) {
+    job = { state: 'queued', startedAt: Date.now(), mediaUrl, fps, maxw, leases: new Set() };
+    jobs.delete(key);
+    jobs.set(key, job);
   }
-
-  jobs.set(key, { state: runningKey ? 'queued' : 'running', error: null, startedAt: Date.now(), elapsedMs: 0, mediaUrl, fps, maxw });
-  if (runningKey) {
-    // 有人占着，排队
-    if (!queue.includes(key)) queue.push(key);
-    return status(mediaUrl, fps, maxw);
-  }
-  startJob(key, mediaUrl, fps, maxw);
+  if (job.state === 'queued' || job.state === 'running') job.leases.add(lease);
+  void drain();
   return status(mediaUrl, fps, maxw);
+}
+
+export function release(mediaUrl, fps, maxw, lease) {
+  const key = keyOf(mediaUrl, fps, maxw);
+  const job = jobs.get(key);
+  if (!lease || !job?.leases.delete(lease) || job.leases.size) return;
+  jobs.delete(key);
+  job.cancelled = true;
+  job.child?.kill();
+}
+
+export function stopAll() {
+  for (const job of jobs.values()) {
+    job.cancelled = true;
+    job.child?.kill();
+  }
+  jobs.clear();
 }
 
 /** key → 产物路径（下载路由用）；不存在返回 null。 */
@@ -208,7 +181,7 @@ export function fileFor(key) {
   if (!/^[0-9a-f]{16}$/.test(String(key))) return null;
   try {
     if (!existsSync(OUT_DIR)) return null;
-    const names = readdirSync(OUT_DIR).filter((n) => n.startsWith(key + '-'));
+    const names = readdirSync(OUT_DIR).filter(n => n.startsWith(key + '-') && !n.endsWith('.part.mp4'));
     if (!names.length) return null;
     const p = join(OUT_DIR, names[0]);
     return statSync(p).size > 4096 ? p : null;

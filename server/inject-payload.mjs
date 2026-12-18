@@ -17,11 +17,33 @@
  * 而 CSP bypass 只对 bypass 之后创建的文档生效 —— 注入器晚到一步就永久失败。
  */
 
-// 换代时要摘掉的节点：客户端自己会重建，旧实例的定时器靠 __CWPE_GEN__ 自行退出。
+import { existsSync, readFileSync } from 'node:fs';
+import { brotliDecompressSync } from 'node:zlib';
+import { join } from 'node:path';
+
+// 升级目录可能还留有旧版 .js，优先选择这一版安装包携带的 .br。
+export function clientFile(dir) {
+  const file = join(dir, 'wallpaper-page.js');
+  return existsSync(file + '.br') ? file + '.br' : file;
+}
+export function readClient(file) {
+  const bytes = readFileSync(file);
+  return (file.endsWith('.br') ? brotliDecompressSync(bytes) : bytes).toString('utf8');
+}
+
+// 兼容没有释放钩子的旧版本。
 const RESET_SELECTORS = [
   '#cwpe-layer', '#cwpe-style', '#cwpe-chat',
   '.cwpe-fab', '.cwpe-panel', '.cwpe-native-chip', '.cwpe-csp-chip',
 ];
+const resetClient = `
+    window.__CWPE_DISPOSE__?.();
+    window.__CWPE_ACTIVE__ = undefined;
+    window.__CWPE_BOOTED__ = false;
+    window.__CWPE_CLIENT_LIVE__ = false;
+    for (const sel of ${JSON.stringify(RESET_SELECTORS)}) {
+      document.querySelectorAll(sel).forEach((n) => n.remove());
+    }`;
 
 /**
  * @param {string} source wallpaper-page.js 的全文
@@ -39,19 +61,15 @@ export function buildPayload(source, { assetKey = '' } = {}) {
     // 判重要连「装没装」一起看：只比 key 会在页面被清空后直接返回，
     // 结果是样式和面板都删了、新的一份又不跑，页面永远裸着。
     const live = !!(document.getElementById('cwpe-style') && document.querySelector('.cwpe-entry'));
-    if (docEl && key && live && docEl.getAttribute('data-cwpe-client') === key) return;
+    if (key && window.__CWPE_ASSET_KEY__ === key && window.__CWPE_DISPOSE__ &&
+        !window.__CWPE_BOOTED__ && document.readyState !== 'complete') return;
+    if (key && live && (docEl?.getAttribute('data-cwpe-client') === key ||
+        (window.__CWPE_ASSET_KEY__ === key && window.__CWPE_BOOTED__))) return;
+    ${resetClient}
     if (docEl && key) docEl.setAttribute('data-cwpe-client', key);
-    window.__CWPE_ASSET_KEY__ = ${JSON.stringify(String(assetKey))};
+    window.__CWPE_ASSET_KEY__ = key;
     window.__CWPE_INJECT_TS__ = Date.now();
     window.__CWPE_INJECT_ERROR__ = null;
-    window.__CWPE_ACTIVE__ = undefined;
-    window.__CWPE_BOOTED__ = false;
-    // 上代实例的 LIVE 标记必须一起摘掉：旧实例已死（或其 DOM 已被本轮摘除）时
-    // 还留着 true，新源码就会在 LIVE 判重处直接抛 already running，永远起不来。
-    window.__CWPE_CLIENT_LIVE__ = false;
-    for (const sel of ${JSON.stringify(RESET_SELECTORS)}) {
-      try { document.querySelectorAll(sel).forEach((n) => n.remove()); } catch (e) { /* 文档还没有 body */ }
-    }
 ${source}
   } catch (e) {
     window.__CWPE_INJECT_ERROR__ = String((e && e.stack) || e);
@@ -70,14 +88,7 @@ export function buildLegacyLoader(base) {
     const res = await fetch(${JSON.stringify(String(base) + '/wallpaper-engine/client.js')} + '?_=' + Date.now(), { cache: 'no-store' });
     if (!res.ok) return 'HTTP ' + res.status;
     const src = await res.text();
-    window.__CWPE_ACTIVE__ = undefined;
-    window.__CWPE_BOOTED__ = false;
-    // 上代实例的 LIVE 标记必须一起摘掉：旧实例已死（或其 DOM 已被本轮摘除）时
-    // 还留着 true，新源码就会在 LIVE 判重处直接抛 already running，永远起不来。
-    window.__CWPE_CLIENT_LIVE__ = false;
-    for (const sel of ${JSON.stringify(RESET_SELECTORS)}) {
-      document.querySelectorAll(sel).forEach((n) => n.remove());
-    }
+    ${resetClient}
     (0, eval)(src);
     return 'ok ' + src.length;
   } catch (e) {
