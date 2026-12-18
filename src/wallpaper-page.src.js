@@ -1915,8 +1915,8 @@ ${composerCss}
   }, 12000);
 
   // ── 宿主 API ──────────────────────────────────────────────────────────
-  async function getJson(path) {
-    const res = await fetch(API(path), { cache: 'no-store' });
+  async function getJson(path, signal) {
+    const res = await fetch(API(path), { cache: 'no-store', signal });
     if (!res.ok) throw new Error('http ' + res.status);
     return res.json();
   }
@@ -1929,9 +1929,37 @@ ${composerCss}
     return el;
   }
 
-  function stopSlides() {
+  let playback = null;
+  function releaseMedia(node) {
+    if (node.tagName === 'VIDEO') {
+      node.pause();
+      node.removeAttribute('src');
+      node.load();
+    } else if (node.tagName === 'CANVAS') {
+      node.__cwpeImg?.removeAttribute('src');
+      node.__cwpeImg = null;
+      node.width = node.height = 0;
+    } else if (node.tagName === 'IMG') {
+      node.removeAttribute('src');
+    }
+  }
+  function stopWallpaper() {
+    // 层容器会复用；即使 A -> B -> A，第一次 A 的响应也不能再碰新一轮播放。
+    const el = playback?.layer || document.getElementById(LAYER_ID);
+    if (playback) {
+      playback.controller.abort();
+      clearTimeout(playback.retry);
+      playback = null;
+    }
     if (state.slides.timer) { clearInterval(state.slides.timer); state.slides.timer = 0; }
     state.slides.images = []; state.slides.index = 0;
+    state.fpsNote = '';
+    if (!el) return;
+    for (const child of Array.from(el.children)) {
+      if (child.id === 'cwpe-plate') continue;
+      releaseMedia(child);
+      child.remove();
+    }
   }
 
   function fitCss() {
@@ -2025,23 +2053,23 @@ ${composerCss}
   }
 
   function render() {
-    if (cfg().cwpeWallpaper === false) {
+    if (!alive()) return;
+    stopWallpaper();
+    if (state.native || cfg().cwpeWallpaper === false) {
       const old = document.getElementById(LAYER_ID);
       if (old) old.remove();
       document.documentElement.classList.remove('cwpe-on');
       return;
     }
     const el = layer();
-    for (const child of Array.from(el.children)) {
-      if (child.id !== 'cwpe-plate') child.remove();
-    }
     ensurePlates();
-    stopSlides();
     const w = state.current;
     document.documentElement.classList.toggle('cwpe-on', !!w);
     if (!w) { el.style.display = 'none'; return; }
     el.style.display = 'block';
 
+    playback = { layer: el, controller: new AbortController(), retry: 0 };
+    const { signal } = playback.controller;
     const cap = Number(state.fpsTarget) || 0;
     const maxw = maxWidthCfg();
     if (w.type === 'video' && w.media) {
@@ -2051,18 +2079,18 @@ ${composerCss}
       v.autoplay = false;   // 开着的话一挂上去就自己播，暂停档等于没生效
       v.loop = true; v.playsInline = true; v.preload = 'auto'; v.muted = cfg().volume === 0;
       v.volume = Math.min(1, (Number(cfg().volume) || 0) / 100); v.style.objectFit = fitCss(); el.appendChild(v);
-      v.addEventListener('loadedmetadata', () => { try { applyCropLayer(); } catch { /* ignore */ } });
+      v.addEventListener('loadedmetadata', () => { try { applyCropLayer(); } catch { /* ignore */ } }, { signal });
       const kick = () => {
-        if (!v.isConnected) return;
-        if (state.playing) v.play().catch(() => {});
+        if (!alive() || !v.isConnected || signal.aborted) return;
+        if (state.playing && !(document.hidden && cfg().pauseOnHidden)) v.play().catch(() => {});
         else { try { v.pause(); } catch { /* ignore */ } }
       };
-      kick(); v.addEventListener('loadeddata', kick, { once: true });
-      if (cap && !ready) maybeUpgradeToTranscoded(w, cap, maxw, v, 0);
+      kick(); v.addEventListener('loadeddata', kick, { once: true, signal });
+      if (cap && !ready) maybeUpgradeToTranscoded(w, cap, maxw, v, playback, 0);
     } else if (w.slides) {
-      renderSlides(el, w);
+      renderSlides(el, w, signal);
     } else if ((w.type === 'scene' || w.type === 'web') && state.playing && (w.sceneLiveSrc || w.webLiveSrc)) {
-      const frame = liveFrame(w); el.appendChild(frame); frame.addEventListener('load', () => loadProps(true), { once: true });
+      const frame = liveFrame(w); el.appendChild(frame); frame.addEventListener('load', () => loadProps(true), { once: true, signal });
     } else if (w.type === 'image' && w.media) {
       el.appendChild(stillEl(w.media));
     } else if (w.preview) {
@@ -2080,13 +2108,18 @@ ${composerCss}
     const map = state.transcodeReady || (state.transcodeReady = {});
     return map[transcodeKey(w, cap, maxw)] || '';
   }
-  async function maybeUpgradeToTranscoded(w, cap, maxw, video, attempt) {
+  async function maybeUpgradeToTranscoded(w, cap, maxw, video, run, attempt) {
     if (attempt > 40) return;                       // 约两分钟还不成就算了
-    if (!video || !video.isConnected || !w.media) return;
+    const { signal } = run.controller;
+    const current = () => alive() && !signal.aborted && video.isConnected;
+    if (!current() || !w.media) return;
+    const retry = ms => {
+      if (current()) run.retry = setTimeout(() => maybeUpgradeToTranscoded(w, cap, maxw, video, run, attempt + 1), ms);
+    };
     try {
       const q = '/cwpe/transcode?fps=' + cap + (maxw ? '&maxw=' + maxw : '') + '&url=' + encodeURIComponent(w.media);
-      const res = await fetch(API(q), { cache: 'no-store' });
-      const st = await res.json();
+      const st = await getJson(q, signal);
+      if (!current()) return;
       if (st && st.state === 'skipped') {
         state.fpsNote = '源 ' + (st.sourceFps || '?') + 'fps'
           + (st.sourceWidth ? ' / ' + st.sourceWidth + 'w' : '') + '，不用转码，直接用原片';
@@ -2099,13 +2132,12 @@ ${composerCss}
         map[transcodeKey(w, cap, maxw)] = url;
         state.fpsNote = '已切到 ' + cap + 'fps' + (maxw ? ' / ' + maxw + 'w' : '') + ' 副本'; syncFpsRow();
         const t = Number(video.currentTime) || 0;
-        const wasPlaying = !video.paused && state.playing;
         video.src = url;
         video.addEventListener('loadedmetadata', () => {
+          if (!current()) return;
           try { video.currentTime = t > 0.4 ? t : 0.2; } catch { /* ignore */ }
-          if (wasPlaying) video.play().catch(() => {});
-        }, { once: true });
-        if (state.playing) video.play().catch(() => {});
+        }, { once: true, signal });
+        if (state.playing && !(document.hidden && cfg().pauseOnHidden)) video.play().catch(() => {});
         return;
       }
       if (st && st.state === 'failed') {
@@ -2114,14 +2146,15 @@ ${composerCss}
       }
       const secs = Math.round((st && st.elapsedMs ? st.elapsedMs : 0) / 1000);
       state.fpsNote = (st && st.queued ? '排队中… ' : '正在生成 ' + cap + 'fps 副本… ') + (secs ? secs + 's' : ''); syncFpsRow();
-      setTimeout(() => { if (video.isConnected) maybeUpgradeToTranscoded(w, cap, maxw, video, attempt + 1); }, 2500);
+      retry(2500);
     } catch {
-      setTimeout(() => { if (video.isConnected) maybeUpgradeToTranscoded(w, cap, maxw, video, attempt + 1); }, 4000);
+      retry(4000);
     }
   }
 
-  function renderSlides(el, w) {
-    getJson(w.slides).then((d) => {
+  function renderSlides(el, w, signal) {
+    getJson(w.slides, signal).then((d) => {
+      if (!alive() || signal.aborted || !el.isConnected) return;
       const list = (d.images || []).map((e) => e.url);
       if (!list.length) return;
       state.slides.images = list;
@@ -2129,9 +2162,11 @@ ${composerCss}
       const b = stillEl(list[1] || '', 'cwpe-slide');
       el.append(a, b);
       const imgs = [a, b];
+      for (const img of imgs) mediaEl(img);
+      if (list.length === 1) return;
       state.slides.timer = every(() => {
         const s = state.slides;
-        if (!s.images.length || !state.playing) return;
+        if (signal.aborted || !el.isConnected || !s.images.length || !state.playing) return;
         s.index = (s.index + 1) % s.images.length;
         const show = s.index % 2, hide = (s.index + 1) % 2;
         imgs[show].__cwpeImg.src = BASE + s.images[s.index];
@@ -3553,7 +3588,11 @@ ${composerCss}
       closeCropEditor();
     };
     window.addEventListener('keydown', onKey, true);
-    cropUi = { cleanup: () => { window.removeEventListener('keydown', onKey, true); try { media.pause?.(); } catch { /* ignore */ } try { pvMedia.pause?.(); } catch { /* ignore */ } } };
+    cropUi = { cleanup: () => {
+      window.removeEventListener('keydown', onKey, true);
+      releaseMedia(media);
+      releaseMedia(pvMedia);
+    } };
   }
 
   let gridDirty = true;
@@ -3793,11 +3832,13 @@ ${composerCss}
     const warn = panel && panel.querySelector('#cwpe-warn');
     try {
       const inv = await getJson('/wallpaper-engine/inventory');
+      if (!alive() || state.native) return;
       state.inventory = inv;
       try {
         const s = await getJson('/wallpaper-engine/settings');
         state.settings = (s && s.settings) || {};
       } catch { state.settings = {}; }
+      if (!alive() || state.native) return;
       if (warn) warn.hidden = true;
       const list = visibleWallpapers();
       const wanted = state.current?.id ?? state.settings.id;
@@ -3850,7 +3891,8 @@ ${composerCss}
   }
   /** 页面侧的全部痕迹：顺序是先还原 inline（还读得到原值），再删样式表和节点。 */
   function teardownVisuals() {
-    try { stopSlides(); } catch { /* ignore */ }
+    stopWallpaper();
+    closeCropEditor();
     state.current = null; state.slides.images = []; restoreInlineOverrides(); purgeInlineGlass();
     document.documentElement.classList.remove('cwpe-glass', 'cwpe-on');
     panelEvents?.abort();
@@ -3934,6 +3976,8 @@ ${composerCss}
     document.querySelectorAll('.cwpe-native-chip').forEach((n) => n.remove());
     restoreInlineOverrides();  // 立刻还原 inline 覆盖，不等 enforceGlass 的 2.5 秒轮询
     purgeInlineGlass();
+    stopWallpaper();
+    closeCropEditor();
     const layerEl = document.getElementById(LAYER_ID);   // refreshAll 是异步的，等它会有 1-2 秒延迟感
     if (layerEl) layerEl.remove();
     document.documentElement.classList.remove('cwpe-on');
