@@ -182,6 +182,16 @@ ${rgbSum / 3 > 150 ? `html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [role="gr
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [role="menu"]:has([class*="text-codex-description"]){background: rgba(${rgb}, ${pAlpha.toFixed(3)}) !important; backdrop-filter: blur(${pBlur}px) saturate(${pSat}) !important; -webkit-backdrop-filter: blur(${pBlur}px) saturate(${pSat}) !important;}
 ${rgbSum / 3 > 150 ? `html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [role="menu"]:has([class*="text-codex-description"]) [role="menuitem"]{color:#1f1f1f !important;} html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [role="menu"]:has([class*="text-codex-description"]) [class*="text-codex-description"]{color:rgba(31,31,31,.62) !important;} html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [role="menu"]:has([class*="text-codex-description"]) svg{color:#1f1f1f !important;}` : ''}
 `;
+    // 任务面板 / 项目工具栏两个按钮：实底换成和下拉菜单一致的玻璃，固定栏也铺玻璃挡住滚过去的字。
+    const qAlpha = (a) => (glassClear() ? 0 : a).toFixed(3);
+    const codexPlusGlassCss = (c.glass === false || c.cwpeGlassPanels === false) ? '' : `
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is(.codex-plus-task-sidebar, .codex-plus-task-list-pane, .codex-plus-task-status, .codex-plus-task-pane-bar){background: rgba(${rgb}, ${qAlpha(pAlpha)}) !important; backdrop-filter: blur(${pBlur}px) saturate(${pSat}) !important; -webkit-backdrop-filter: blur(${pBlur}px) saturate(${pSat}) !important;}
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass .codex-plus-task-pane-bar{position: sticky !important; top: 0 !important; z-index: 3 !important;}
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass .codex-plus-task-search{background: rgba(${rgb}, ${qAlpha(pAlpha * 0.55)}) !important;}
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass .codex-plus-task-nav[aria-current="true"]{background: rgba(${rgb}, ${qAlpha(pAlpha * 0.55)}) !important;}
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [data-composer-utility-rail] [data-composer-utility-bar-scroll-area] button{background: rgba(${rgb}, ${qAlpha(pAlpha * 0.45)}) !important; border-color: rgba(255,255,255,.14) !important; backdrop-filter: blur(${pBlur}px) saturate(${pSat}) !important; -webkit-backdrop-filter: blur(${pBlur}px) saturate(${pSat}) !important;}
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [data-composer-utility-rail] [data-composer-utility-bar-scroll-area] button:hover{background: rgba(${rgb}, ${qAlpha(pAlpha * 0.7)}) !important;}
+`;
     // 输入框玻璃整块在这里：关掉时连「清底」一起撤，原生表面才回得来。
     const composerCss = c.cwpeGlassComposer === false ? '' : `
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="ComposerLayoutRoot"]{background: transparent !important;background-image: none !important;backdrop-filter: none !important;-webkit-backdrop-filter: none !important;border: 0 !important;box-shadow: none !important;}
@@ -214,6 +224,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="group/settings"] [styl
 ${pickerGlassCss}
 ${toggleGlassCss}
 ${modeMenuCss}
+${codexPlusGlassCss}
 ${c.cwpeGlassSidebar === false ? '' : `
 html.cwpe-glass ${PEEK_GLASS}{
   background:var(--cwpe-plate-bg,rgba(22,22,26,.62)) !important;
