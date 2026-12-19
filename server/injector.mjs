@@ -495,6 +495,111 @@ async function openPageOnce() {
   return true;
 }
 
+// ── 多窗口：主连接只管排第一的页面，其余 Codex 窗口（「新建窗口」）各挂一条轻量连接 ──
+const satellites = new Map();   // wsUrl -> { ws, url, targetId, waiters, counter, scriptId, scriptKey }
+
+function satSend(sat, method, params = {}, timeoutMs = 6000) {
+  return new Promise((resolve, reject) => {
+    if (!sat.ws || sat.ws.readyState !== 1) { reject(new Error('satellite closed')); return; }
+    const id = ++sat.counter;
+    sat.waiters.set(id, { resolve, reject });
+    try { sat.ws.send(JSON.stringify({ id, method, params })); }
+    catch (err) { sat.waiters.delete(id); reject(err); return; }
+    setTimeout(() => {
+      if (sat.waiters.has(id)) { sat.waiters.delete(id); reject(new Error('satellite timeout ' + method)); }
+    }, timeoutMs);
+  });
+}
+
+async function satEval(sat, expression, timeoutMs = 8000) {
+  try {
+    const r = await satSend(sat, 'Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, timeoutMs);
+    if (r && r.exceptionDetails) return 'EXC ' + String(r.exceptionDetails.text || '');
+    return r && r.result ? r.result.value : undefined;
+  } catch (err) { return 'ERR ' + err.message; }
+}
+
+async function satBooted(sat) {
+  const raw = await satEval(sat, STATE_EXPR, 5000);
+  if (typeof raw !== 'string') return false;
+  try { const st = JSON.parse(raw); return !!(st && st.booted && !st.blocked); } catch { return false; }
+}
+
+async function satInstall(sat) {
+  const p = clientPayload();
+  await satSend(sat, 'Page.enable', {}, 4000).catch(() => {});
+  await satSend(sat, 'Page.setBypassCSP', { enabled: true }, 4000).catch(() => {});
+  await satSend(sat, 'Runtime.addBinding', { name: BRIDGE }, 4000).catch(() => {});
+  try {
+    const r = await satSend(sat, 'Page.addScriptToEvaluateOnNewDocument', { source: p.code }, 8000);
+    sat.scriptId = (r && r.identifier) || '';
+    sat.scriptKey = p.key;
+  } catch (err) { log(`satellite 新文档脚本失败：${err.message}`); }
+}
+
+async function satinate(sat) {
+  await satInstall(sat);
+  if (await satBooted(sat)) { log(`satellite 已在 ${short(sat.url)}`); return; }
+  // 新建窗口是冷文档：bypass + 新文档脚本 + 重载，让客户端在带 bypass 的新文档里起来
+  await satSend(sat, 'Page.reload', { ignoreCache: false }, 8000).catch((err) => log(`satellite 重载失败：${err.message}`));
+}
+
+async function syncSatellites() {
+  const pages = await listPages();
+  const wanted = pages.filter((p) => {
+    if (!p || !p.webSocketDebuggerUrl) return false;
+    if (sockUrl && p.webSocketDebuggerUrl === sockUrl) return false;
+    return true;
+  });
+  const wantedUrls = new Set(wanted.map((p) => p.webSocketDebuggerUrl));
+  for (const [url, sat] of satellites) {
+    if (!wantedUrls.has(url)) {
+      try { sat.ws.close(); } catch { /* ignore */ }
+      satellites.delete(url);
+    }
+  }
+  for (const page of wanted) {
+    const url = page.webSocketDebuggerUrl;
+    if (satellites.has(url)) continue;
+    const s = new WebSocket(url);
+    const opened = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), 3000);
+      s.onopen = () => { clearTimeout(timer); resolve(true); };
+      s.onerror = () => { clearTimeout(timer); resolve(false); };
+    });
+    if (!opened) { try { s.close(); } catch { /* ignore */ } continue; }
+    const sat = { ws: s, url, targetId: page.id, waiters: new Map(), counter: 0, scriptId: '', scriptKey: '' };
+    satellites.set(url, sat);
+    s.onmessage = (e) => {
+      let m;
+      try { m = JSON.parse(e.data); } catch { return; }
+      if (m.id && sat.waiters.has(m.id)) {
+        const w = sat.waiters.get(m.id);
+        sat.waiters.delete(m.id);
+        m.error ? w.reject(new Error(JSON.stringify(m.error))) : w.resolve(m.result);
+        return;
+      }
+      if (m.method === 'Page.loadEventFired') {
+        // 导航后 binding 不存活，新文档脚本仍在；补 binding + 兜底注入
+        satSend(sat, 'Runtime.addBinding', { name: BRIDGE }, 4000).catch(() => {});
+        satBooted(sat).then(async (ok) => {
+          if (ok) return;
+          const p = clientPayload();
+          const out = await satEval(sat, p.code, p.mode === 'legacy' ? 25000 : 12000);
+          const t = String(out ?? '');
+          log(t.startsWith('EXC ') || t.startsWith('ERR ') ? `satellite 补注入失败：${t.slice(0, 160)}` : `satellite 补注入 ${short(page.url)}`);
+        }).catch(() => {});
+      }
+    };
+    s.onclose = () => {
+      if (satellites.get(url) === sat) { satellites.delete(url); log(`satellite ws closed ${short(page.url)}`); }
+    };
+    s.onerror = () => { /* close handler takes over */ };
+    log(`satellite connected ${short(page.url)} (${page.id.slice(0, 8)})`);
+    satinate(sat).catch((err) => log(`satellite 初始化失败：${err.message}`));
+  }
+}
+
 // ── 探测与修复 ───────────────────────────────────────────────────────────────
 async function probeAndRepair() {
   const pages = await listPages();
@@ -581,6 +686,7 @@ const PROCESS_STARTED_AT = Date.now();
 async function loopProbe() {
   const startedAt = Date.now();
   try { await probeAndRepair(); } catch (err) { log(`probe 异常：${err.message}`); }
+  try { await syncSatellites(); } catch (err) { log(`satellite 异常：${err.message}`); }
   const fast = Date.now() - PROCESS_STARTED_AT < 60000 ? 2000 : 15000;
   const delay = injectFailStreak >= 4 ? 60000 : fast;
   if (Date.now() - startedAt > 30000) log(`probe 单轮耗时 ${Date.now() - startedAt}ms`);

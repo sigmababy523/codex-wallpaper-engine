@@ -64,7 +64,53 @@
     cwpeFilterType: '', cwpeFilterRating: '', cwpeFilterQuery: '', cwpeLibTab: 'all',
     cwpeGlassPanels: true, cwpePanelAlpha: 62, cwpeRightPanelAlpha: 0, cwpeMode: 'glass',
     cwpeSideAlpha: null, cwpeTitleAlpha: null,   // null = 跟随 glassAlpha
+    cwpeOfficialTheme: '',        // '' = 跟随 App 官方亮暗；'light' | 'dark' = 面板按钮覆盖
   };
+  // ── 官方亮暗背景：面板按钮一键切（写 html[data-theme]），选择记在本地配置 ──
+  const OFFICIAL_THEMES = new Set(['light', 'dark']);
+  let themeWatchArmed = false;
+  let bootedAt = 0;
+  const officialThemeNow = () => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+  function syncOfficialThemeUI() {
+    const btns = panel && panel.isConnected ? panel.querySelectorAll('[data-act="theme"]') : null;
+    if (!btns) return;
+    const cur = officialThemeNow();
+    for (const b of btns) {
+      const on = b.getAttribute('data-theme') === cur;
+      const val = on ? '1' : '0';
+      if (b.dataset.on !== val) b.dataset.on = val;
+      const pressed = String(on);
+      if (b.getAttribute('aria-pressed') !== pressed) b.setAttribute('aria-pressed', pressed);
+    }
+  }
+  function setOfficialThemeDom(mode) {
+    if (!OFFICIAL_THEMES.has(mode)) return;
+    const root = document.documentElement;
+    if (root.dataset.theme !== mode) root.dataset.theme = mode;
+  }
+  function applyOfficialTheme(mode) {
+    if (!OFFICIAL_THEMES.has(mode)) return;
+    saveCfg({ cwpeOfficialTheme: mode });
+    setOfficialThemeDom(mode);
+    syncOfficialThemeUI();
+  }
+  function startOfficialThemeWatch() {
+    const mode = cfg().cwpeOfficialTheme;
+    if (OFFICIAL_THEMES.has(mode)) setOfficialThemeDom(mode);
+    syncOfficialThemeUI();
+    if (themeWatchArmed || !document.documentElement) return;
+    themeWatchArmed = true;
+    // 启动后 3 秒内官方可能再写一次自己的配置：维持面板里的选择。
+    // 之后由 App 自己（设置 → 外观）改的亮暗：尊重官方，清掉面板里的覆盖。
+    new MutationObserver(() => {
+      const cur = officialThemeNow();
+      const want = cfg().cwpeOfficialTheme;
+      if (!OFFICIAL_THEMES.has(want) || cur === want) { syncOfficialThemeUI(); return; }
+      if (Date.now() - bootedAt < 3000) { setOfficialThemeDom(want); return; }
+      saveCfg({ cwpeOfficialTheme: '' });
+      syncOfficialThemeUI();
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  }
   // 悬停侧栏覆盖在正文上方，不参与常驻侧栏的 L 形裁剪。
   const PEEK_ASIDE = 'aside:not(.app-shell-left-panel):not(.app-shell-left-panel aside)';
   const PEEK_NAV = ':is(.sidebar-navigation, nav.sidebar-foreground)';
@@ -109,9 +155,33 @@
     const rgb = glassRgb();
     const mainDim = Math.max(0, Math.min(100, Number(c.contentDim) || 0)) / 100;
     const mainBgCss = `rgba(8, 8, 12, ${mainDim.toFixed(3)})`;
-    const cAlpha = Number(c.cwpeComposerAlpha ?? 78) / 100;
+    const cAlpha = glassClear() ? 0 : Number(c.cwpeComposerAlpha ?? 78) / 100;
     const cBlur = Number(c.cwpeComposerBlur ?? 26);
     const cBg = `rgba(${rgb}, ${cAlpha.toFixed(3)})`;
+    // Codex++ 模型选择器：左右分栏里的实色搜索条/深色 rail 跟随玻璃面板的底色与模糊。
+    const pAlpha = glassClear() ? 0 : clampNum(c.cwpePanelAlpha, 0, 100, 62) / 100;
+    const pBlur = clampNum(c.glassBlur, 0, 40, 12);
+    const pSat = glassSat();
+    const rgbSum = rgb.split(/[ ,]+/).slice(0, 3).reduce((a, n) => a + Number(n || 0), 0);
+    const pickerInk = rgbSum / 3 > 150
+      ? `html.cwpe-glass .codex-plus-model-search-input{color:#1f1f1f !important;} html.cwpe-glass .codex-plus-model-search-input::placeholder{color:rgba(31,31,31,.55) !important;} html.cwpe-glass .codex-plus-model-search-icon{color:rgba(31,31,31,.6) !important;} html.cwpe-glass .codex-plus-model-search>.codex-plus-model-view-controls{color:rgba(31,31,31,.6) !important;}`
+      : '';
+    const pickerGlassCss = (c.glass === false || c.cwpeGlassPanels === false) ? '' : `
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass .codex-plus-model-rail{background: transparent !important;}
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass .codex-plus-model-search{background: rgba(${rgb}, ${pAlpha.toFixed(3)}) !important; backdrop-filter: blur(${pBlur}px) saturate(${pSat}) !important; -webkit-backdrop-filter: blur(${pBlur}px) saturate(${pSat}) !important;}
+${pickerInk}
+`;
+    // 顶栏「聊天 / 工作」模式开关：深色胶囊指示块与轨道换成玻璃。
+    const toggleGlassCss = (c.glass === false || c.cwpeGlassPanels === false) ? '' : `
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [role="group"] > span[class*="bg-background-mode-toggle-track"]{background: rgba(${rgb}, ${(pAlpha * 0.3).toFixed(3)}) !important; backdrop-filter: blur(${pBlur}px) saturate(${pSat}) !important; -webkit-backdrop-filter: blur(${pBlur}px) saturate(${pSat}) !important;}
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [role="group"] > span[class*="indicator-"]{background: rgba(${rgb}, ${pAlpha.toFixed(3)}) !important; backdrop-filter: blur(${pBlur}px) saturate(${pSat}) !important; -webkit-backdrop-filter: blur(${pBlur}px) saturate(${pSat}) !important; box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 2px 8px rgba(0,0,0,.12) !important;}
+${rgbSum / 3 > 150 ? `html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [role="group"] > button[class*="text-mode-toggle-primary"]{color:#1f1f1f !important;} html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [role="group"] > button[class*="text-mode-toggle-inactive"]{color:rgba(31,31,31,.62) !important;}` : ''}
+`;
+    // 左上角 ChatGPT / Codex 模式切换下拉菜单：实色深底换玻璃，浅玻璃时文字转深色。
+    const modeMenuCss = (c.glass === false || c.cwpeGlassPanels === false) ? '' : `
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [role="menu"]:has([class*="text-codex-description"]){background: rgba(${rgb}, ${pAlpha.toFixed(3)}) !important; backdrop-filter: blur(${pBlur}px) saturate(${pSat}) !important; -webkit-backdrop-filter: blur(${pBlur}px) saturate(${pSat}) !important;}
+${rgbSum / 3 > 150 ? `html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [role="menu"]:has([class*="text-codex-description"]) [role="menuitem"]{color:#1f1f1f !important;} html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [role="menu"]:has([class*="text-codex-description"]) [class*="text-codex-description"]{color:rgba(31,31,31,.62) !important;} html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [role="menu"]:has([class*="text-codex-description"]) svg{color:#1f1f1f !important;}` : ''}
+`;
     // 输入框玻璃整块在这里：关掉时连「清底」一起撤，原生表面才回得来。
     const composerCss = c.cwpeGlassComposer === false ? '' : `
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="ComposerLayoutRoot"]{background: transparent !important;background-image: none !important;backdrop-filter: none !important;-webkit-backdrop-filter: none !important;border: 0 !important;box-shadow: none !important;}
@@ -138,7 +208,13 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is([class*="shiftWithTranscrip
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade"]{background: transparent !important;background-image: none !important;backdrop-filter: none !important;-webkit-backdrop-filter: none !important;}
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [data-sticky]::before{background: transparent !important;background-image: none !important;box-shadow: none !important;}
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is(.codex-plus-page-overlay, .codex-plus-modal-content){background: transparent !important;background-color: transparent !important;}
-
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="electron:bg-surface"]{background: transparent !important;background-color: transparent !important;background-image: none !important;}
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="group/settings"] .sticky.bg-surface{background: transparent !important;background-color: transparent !important;background-image: none !important;}
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="group/settings"] .sticky.bg-surface::after{display: none !important;}
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="group/settings"] [style*="--color-background-panel"]{background-color: transparent !important;}
+${pickerGlassCss}
+${toggleGlassCss}
+${modeMenuCss}
 ${c.cwpeGlassSidebar === false ? '' : `
 html.cwpe-glass ${PEEK_GLASS}{
   background:var(--cwpe-plate-bg,rgba(22,22,26,.62)) !important;
@@ -453,6 +529,23 @@ html.cwpe-glass ${PEEK_MOTION} > .contents > ${PEEK_ASIDE}{
 .cwpe-warn{padding: 10px 14px !important;font-size: 11.5px !important;color: #ffb4a8 !important;background: rgba(200,60,40,.12) !important;
   border-top: 1px solid rgba(255,120,100,.2) !important;}
 .cwpe-warn[hidden]{display: none !important;}
+.cwpe-hint{display:flex !important;align-items:center !important;gap:8px !important;flex-wrap:wrap !important;
+  margin:0 0 12px !important;padding:8px 10px !important;border-radius:10px !important;
+  border:1px solid rgba(255,255,255,.14) !important;background:rgba(255,255,255,.06) !important;
+  font-size:11.5px !important;line-height:1.55 !important;color:#e6e6ec !important;text-align:left !important;}
+.cwpe-hint-txt{flex:1 1 150px !important;min-width:0 !important;}
+.cwpe-hint-btns{display:flex !important;gap:6px !important;flex:none !important;}
+.cwpe-hint .cwpe-tbtn{padding:4px 9px !important;font-size:11px !important;white-space:nowrap !important;}
+.cwpe-hint .cwpe-tbtn[data-on="1"]{background:rgba(255,255,255,.22) !important;border-color:rgba(255,255,255,.45) !important;color:#fff !important;}
+.cwpe-unote{flex:none !important;display:flex !important;flex-direction:column !important;gap:8px !important;margin:0 var(--cwpe-gutter) 12px !important;
+  padding:10px 12px !important;border-radius:10px !important;border:1px solid rgba(110,160,255,.30) !important;background:rgba(48,120,220,.14) !important;text-align:left !important;}
+.cwpe-unote[hidden]{display:none !important;}
+.cwpe-unote-head{display:flex !important;align-items:center !important;gap:8px !important;}
+.cwpe-unote-title{flex:1 !important;min-width:0 !important;font-size:12px !important;font-weight:600 !important;color:#e8efff !important;}
+.cwpe-unote-body{font:11.5px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif !important;color:#d3d9e6 !important;white-space:pre-wrap !important;word-break:break-word !important;
+  max-height:150px !important;overflow-y:auto !important;overscroll-behavior:contain !important;scrollbar-width:thin !important;}
+.cwpe-unote-btn{padding:4px 9px !important;font-size:11px !important;flex:none !important;}
+.cwpe-unote-btn[hidden]{display:none !important;}
 
 html.cwpe-glasspanels .cwpe-panel{background: linear-gradient(180deg, rgba(255,255,255,.06) 0%, rgba(255,255,255,.015) 36%, rgba(255,255,255,.02) 100%), rgba(11,11,16,.74) !important;
   backdrop-filter: blur(26px) saturate(1.6) !important;-webkit-backdrop-filter: blur(26px) saturate(1.6) !important;
@@ -527,6 +620,7 @@ ${composerCss}
   };
   const clampNum = (v, a, b, d) => { const n = Number(v); return Number.isFinite(n) ? Math.max(a, Math.min(b, n)) : d; };
 
+  const glassClear = () => String(cfg().cwpeGlassColor || '').toLowerCase() === 'transparent';
   function glassRgb() {
     const hex = String(cfg().cwpeGlassColor || '#ffffff').replace('#', '');
     const full = hex.length === 3 ? hex.split('').map((ch) => ch + ch).join('') : hex.padEnd(6, 'f').slice(0, 6);
@@ -580,7 +674,7 @@ ${composerCss}
 
   function chatCss() {
     const c = cfg();
-    const a = (clampNum(c.cwpeMsgAlpha, 0, 96, 50) / 100).toFixed(3);
+    const a = glassClear() ? '0.000' : (clampNum(c.cwpeMsgAlpha, 0, 96, 50) / 100).toFixed(3);
     const blur = clampNum(c.cwpeMsgBlur, 0, 30, 10);
     const r = clampNum(c.cwpeMsgRadius, 0, 40, 18);
     const sat = glassSat();
@@ -719,7 +813,7 @@ ${composerCss}
     const top = sideObsEl?.getBoundingClientRect().top ?? ch;
     const sw = sideW(sideObsEl);
     const rr = c.cwpeRadius === false ? 0 : clampNum(c.cwpeRadiusSidebar ?? 18, 0, 60, 18);
-    const alpha = clampNum(c.glassAlpha, 0, 100, 62) / 100;
+    const alpha = glassClear() ? 0 : clampNum(c.glassAlpha, 0, 100, 62) / 100;
     const blur = clampNum(c.glassBlur, 0, 40, 12) + 10;
     chromeGeom = { plate, w, h, ch, top, rr, band: c.cwpeGlassTitlebar !== false, side: c.cwpeGlassSidebar !== false };
     chromeSw = -1;
@@ -853,7 +947,7 @@ ${composerCss}
     for (const el of $$('[data-key]', host)) {
       const k = el.dataset.key;
       if (el.type === 'checkbox') { el.checked = el.dataset.invert === '1' ? c[k] === false : c[k] !== false; continue; }
-      if (el.type === 'color') { el.value = c[k] || '#ffffff'; continue; }
+      if (el.type === 'color') { el.value = /^#[0-9a-fA-F]{6}$/.test(String(c[k] || '')) ? c[k] : '#ffffff'; continue; }
       if (document.activeElement !== el) el.value = el.type === 'text' ? (c[k] || '') : String(c[k]);
       if (el.type === 'range') {
         paintRange(el);
@@ -868,7 +962,7 @@ ${composerCss}
     }
     for (const p of $$('.cwpe-swatch-pick', host)) {
       p.style.setProperty('--pick', cur);
-      p.dataset.on = GLASS_SWATCHES.includes(cur) ? '0' : '1';
+      p.dataset.on = (GLASS_SWATCHES.includes(cur) || glassClear()) ? '0' : '1';
     }
     syncSegs(host);
     return host;
@@ -1004,6 +1098,13 @@ ${composerCss}
         b.addEventListener('click', () => { saveCfg({ cwpeGlassColor: color }); applyAll(); });
         sw.appendChild(b);
       }
+      const clear = mk('button', 'cwpe-swatch');
+      clear.type = 'button'; clear.dataset.color = 'transparent';
+      clear.style.background = 'repeating-conic-gradient(#c9c9cf 0% 25%, #ffffff 0% 50%) 50% / 8px 8px';
+      clear.title = '玻璃颜色 透明';
+      clear.setAttribute('aria-label', clear.title);
+      clear.addEventListener('click', () => { saveCfg({ cwpeGlassColor: 'transparent' }); applyAll(); });
+      sw.appendChild(clear);
       const pick = mk('label', 'cwpe-swatch-pick'); pick.title = '自定义颜色';
       const custom = mk('input', 'cwpe-swatch-input');
       custom.type = 'color'; custom.dataset.key = 'cwpeGlassColor';
@@ -1596,7 +1697,7 @@ ${composerCss}
     const rgb = glassRgb();
     const blurPx = clampNum(c.glassBlur, 0, 40, 12);
     const mkFill = (pct) => {
-      const a = clampNum(pct, 0, 100, 62);
+      const a = glassClear() ? 0 : clampNum(pct, 0, 100, 62);
       if (a <= 0) return { bg: 'transparent', blur: '', border: '1px solid transparent', sig: 'transparent' };
       const bg = 'rgba(' + rgb + ', ' + (a / 100).toFixed(3) + ')';
       return { bg, blur: 'blur(' + blurPx + 'px) saturate(' + glassSat() + ')', border: '1px solid rgba(255, 255, 255, .12)', sig: bg + '|blur(' + blurPx + ')' };
@@ -1824,7 +1925,7 @@ ${composerCss}
     const dim = Math.max(0, Math.min(100, Number(c.contentDim) || 0)) / 100;
     const dimBg = 'rgba(8, 8, 12, ' + dim.toFixed(3) + ')';
     const composeOn = glassOn && c.cwpeGlassComposer !== false;
-    const composerBg = 'rgba(' + rgb + ', ' + (clampNum(c.cwpeComposerAlpha, 0, 100, 78) / 100).toFixed(3) + ')';
+    const composerBg = 'rgba(' + rgb + ', ' + (glassClear() ? 0 : clampNum(c.cwpeComposerAlpha, 0, 100, 78) / 100).toFixed(3) + ')';
     const composerBlur = 'blur(' + clampNum(c.cwpeComposerBlur, 0, 60, 26) + 'px) saturate(150%)';
     for (const [sel, bgKey, , ok] of GLASS_TARGETS) {
       for (const el of document.querySelectorAll(sel)) {
@@ -2241,7 +2342,21 @@ ${composerCss}
         <button class="cwpe-tab" data-tab="glass">玻璃</button>
         <button class="cwpe-tab" data-tab="radius">圆角</button>
       </div>
+      <div class="cwpe-unote" id="cwpe-unote" hidden>
+        <div class="cwpe-unote-head">
+          <span class="cwpe-unote-title">新版本 <span id="cwpe-unote-ver"></span> 更新内容</span>
+          <button class="cwpe-tbtn cwpe-unote-btn" id="cwpe-unote-install" data-act="install-update" title="安装更新" hidden>安装更新</button>
+        </div>
+        <div class="cwpe-unote-body" id="cwpe-unote-body"></div>
+      </div>
       <div class="cwpe-pane" data-pane="wall">
+        <div class="cwpe-hint" role="note">
+          <span class="cwpe-hint-txt">壁纸偏暗时请选深色背景，偏亮时选浅色背景，读字更清楚。</span>
+          <span class="cwpe-hint-btns">
+            <button class="cwpe-tbtn" data-act="theme" data-theme="dark" aria-pressed="false">深色背景</button>
+            <button class="cwpe-tbtn" data-act="theme" data-theme="light" aria-pressed="false">浅色背景</button>
+          </span>
+        </div>
         <div class="cwpe-nowrow">
         <div class="cwpe-hero" id="cwpe-hero" data-empty="1"></div>
         <div class="cwpe-toolbar">
@@ -2288,6 +2403,7 @@ ${composerCss}
       <div class="cwpe-warn" id="cwpe-warn" hidden></div>`;
     document.body.appendChild(panel);
     if (updateReadyVersion) setUpdateReady(true, updateReadyVersion);
+    paintUpdateNote();
     dot = panel.querySelector('#cwpe-dot');
     grid = panel.querySelector('#cwpe-grid');
     buildWallBox(); buildAppearance(); buildGlassPane(); buildRadiusPane();
@@ -2366,11 +2482,11 @@ ${composerCss}
     if (toTop) toTop.dataset.on = name === 'wall' && wallPane().scrollTop > 320 ? '1' : '0';
   }
   function syncPane(name) {
-    if (name === 'wall') { syncWallBox(); if (gridDirty) refreshGrid(); updateHero(); }
+    if (name === 'wall') { syncWallBox(); if (gridDirty) refreshGrid(); updateHero(); syncOfficialThemeUI(); }
     else if (name === 'look') { syncBox('look'); syncBadges(); syncModeSeg(); }
     else { syncBox(name); }
   }
-  function syncAllPanes() { syncWallBox(); syncBox('look'); syncBox('glass'); syncBox('radius'); syncBadges(); syncModeSeg(); syncSegs(); }
+  function syncAllPanes() { syncWallBox(); syncBox('look'); syncBox('glass'); syncBox('radius'); syncBadges(); syncModeSeg(); syncSegs(); syncOfficialThemeUI(); }
   function togglePanel() {
     if (!panel) return;
     if (!panel.hidden) { closePanel(); return; }
@@ -2617,7 +2733,33 @@ ${composerCss}
   }
   let checking, updateLabelTimer, updateBusy = false;
   let updateReadyVersion = '';
+  let updateNotesVersion = '';
+  let updateNotesText = '';
   let updateWatchSeq = 0;
+
+  function paintUpdateNote() {
+    const box = panel && panel.querySelector('#cwpe-unote');
+    if (!box) return;
+    const has = !!updateNotesVersion && !!updateNotesText;
+    box.hidden = !has;
+    if (has) {
+      const ver = box.querySelector('#cwpe-unote-ver');
+      if (ver && ver.textContent !== 'v' + updateNotesVersion) ver.textContent = 'v' + updateNotesVersion;
+      const body = box.querySelector('#cwpe-unote-body');
+      if (body && body.textContent !== updateNotesText) body.textContent = updateNotesText;
+    }
+    const inst = box.querySelector('#cwpe-unote-install');
+    if (inst) inst.hidden = !updateReadyVersion;
+  }
+
+  function setUpdateNotes(version, notes) {
+    const t = typeof notes === 'string' ? notes.trim() : '';
+    const v = t ? String(version || '') : '';
+    if (updateNotesVersion === v && updateNotesText === t) return;
+    updateNotesVersion = v;
+    updateNotesText = t;
+    paintUpdateNote();
+  }
 
   function paintEntryUpdate() {
     const b = nativeEntry || document.querySelector('.cwpe-entry');
@@ -2649,6 +2791,7 @@ ${composerCss}
       head.title = ready && v ? `安装壁纸引擎 v${v}` : '安装更新';
     }
     paintEntryUpdate();
+    paintUpdateNote();
   }
 
   function scheduleUpdateLabelReset() {
@@ -2684,6 +2827,10 @@ ${composerCss}
     if (st && st.current) setVersionLabel(st.current);
     if (st && st.state === 'ready') setUpdateReady(true, st.version);
     else setUpdateReady(false);
+    if (st) {
+      if (st.notes && st.version) setUpdateNotes(st.version, st.notes);
+      else if ((st.version && st.version === updateNotesVersion) || (st.current && st.current === updateNotesVersion)) setUpdateNotes('', '');
+    }
     return st;
   }
 
@@ -2691,7 +2838,11 @@ ${composerCss}
     if (!alive() || updateBusy) return;
     const st = await syncUpdateStatus();
     if (!st || st.state === 'idle' || st.state === 'error') {
-      try { await fetch(API('/cwpe/update/prepare'), { method: 'POST', signal: AbortSignal.timeout(20000) }); } catch { /* 静默下载，失败不打扰 */ }
+      try {
+        const res = await fetch(API('/cwpe/update/prepare'), { method: 'POST', signal: AbortSignal.timeout(20000) });
+        const out = await res.json().catch(() => null);
+        if (out && out.notes && out.version) setUpdateNotes(out.version, out.notes);
+      } catch { /* 静默下载，失败不打扰 */ }
     }
   }
 
@@ -2759,6 +2910,7 @@ ${composerCss}
       if (seq !== updateWatchSeq || !alive()) return;
       const btn = panel && panel.querySelector('.cwpe-check');
       if (!btn || !btn.isConnected) return;
+      if (st && st.notes && st.version) setUpdateNotes(st.version, st.notes);
       if (st && st.state === 'ready' && String(st.version) === String(version)) {
         setUpdateReady(true, version);
         btn.textContent = '有新版本';
@@ -2808,10 +2960,12 @@ ${composerCss}
       setVersionLabel(info.current);
       btn.title = `当前 v${info.current} · GitHub v${info.latest}`;
       if (!info.available) {
+        setUpdateNotes('', '');
         if (manual) btn.textContent = `无需更新 v${info.current}`;
         await syncUpdateStatus();
         return;
       }
+      if (info.notes) setUpdateNotes(info.latest, info.notes);
       let st = await syncUpdateStatus();
       const same = st && String(st.version) === String(info.latest);
       if (st && st.state === 'ready' && same) {
@@ -2832,6 +2986,7 @@ ${composerCss}
       const out = await res.json().catch(() => ({}));
       if (!res.ok || !out.ok) throw new Error(out.message || out.error || ('HTTP ' + res.status));
       st = out;
+      if (st && st.notes && st.version) setUpdateNotes(st.version, st.notes);
       if (st && st.state === 'ready') {
         setUpdateReady(true, st.version || info.latest);
         if (manual) btn.textContent = '有新版本';
@@ -2875,6 +3030,7 @@ ${composerCss}
       refreshGrid(); syncLibTabs();
     }
     else if (act === 'refresh') refreshAll();
+    else if (act === 'theme') applyOfficialTheme(btn.getAttribute('data-theme'));
     else if (act === 'connlib') connectLibrary();
     else if (act === 'pickupdir') pickUploadDir();
     else if (act === 'resetupdir') resetUploadDir();
@@ -4215,6 +4371,7 @@ ${composerCss}
       }
     }
     window.__CWPE_NATIVE__ = bootMode === 'native';
+    bootedAt = Date.now(); startOfficialThemeWatch();
     state.fpsTarget = fpsTargetFrom(cfg().cwpeWallpaperFps); ensureStyle(); buildUi(); refreshAll(); startParallax(); ensureNativeEntry();
     document.addEventListener('visibilitychange', onVisibility, { signal: life });
     window.__CWPE_BOOTED__ = true; startDomGuard(); startPanelObserver(); hookRouteChanges();

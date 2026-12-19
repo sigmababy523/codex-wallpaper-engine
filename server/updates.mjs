@@ -54,6 +54,18 @@ function parts(value) {
   return value.split('.').map(Number);
 }
 
+/** 发布说明转成面板可直接显示的纯文本；首行「v1.2.3 · 标题」去掉（面板标题已带版本号）。 */
+export function releaseNotes(body) {
+  const lines = String(body || '').replace(/\r\n?/g, '\n').trim().split('\n');
+  if (lines.length > 1 && /^v?\d+\.\d+\.\d+\b/.test(lines[0].trim())) lines.shift();
+  const text = lines.join('\n')
+    .replace(/^[-*]\s+/gm, '• ')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .trim();
+  return text.slice(0, 4000);
+}
+
 export function releaseInfo(release, current = localVersion()) {
   const latest = release.tag_name?.replace(/^v/, '');
   const local = parts(current);
@@ -73,6 +85,7 @@ export function releaseInfo(release, current = localVersion()) {
     download: available ? url : null,
     size: available ? asset.size : null,
     sha256,
+    notes: releaseNotes(release.body),
   };
 }
 
@@ -211,6 +224,8 @@ export async function startUpdate(root, { autoInstall = false } = {}) {
   const exe = installerPath(version);
 
   if (job && job.version === version) {
+    // 原地补 notes：下载回调按 job === myJob 判断任务是否还活着，不能换对象。
+    if (job.notes !== info.notes) job.notes = info.notes;
     if (job.state === 'downloading') {
       // 旧版客户端点「立即更新」时，后台可能已经在下载；把安装意图补到这个任务上。
       if (autoInstall) job.autoInstall = true;
@@ -219,7 +234,7 @@ export async function startUpdate(root, { autoInstall = false } = {}) {
     if (job.state === 'ready') {
       if (await installerReady(exe, info)) {
         cleanupOldInstallers(exe);
-        job = { ...job, received: statSync(exe).size, total: Number(info.size) || statSync(exe).size, percent: 100, message: '安装包已下载' };
+        job = { ...job, received: statSync(exe).size, total: Number(info.size) || statSync(exe).size, percent: 100, message: '安装包已下载', notes: info.notes };
         if (autoInstall) return beginInstall(root, version);
         return { ok: true, ...updateStatus() };
       }
@@ -238,7 +253,7 @@ export async function startUpdate(root, { autoInstall = false } = {}) {
   if (await installerReady(exe, info)) {
     cleanupOldInstallers(exe);
     const size = statSync(exe).size;
-    job = { state: 'ready', version, received: size, total: Number(info.size) || size, percent: 100, message: '安装包已下载' };
+    job = { state: 'ready', version, received: size, total: Number(info.size) || size, percent: 100, message: '安装包已下载', notes: info.notes };
     if (autoInstall) return beginInstall(root, version);
     return { ok: true, ...updateStatus() };
   }
@@ -250,6 +265,7 @@ export async function startUpdate(root, { autoInstall = false } = {}) {
     percent: total ? Math.min(99, Math.floor((received / total) * 100)) : 0,
     message: '正在下载安装包',
     autoInstall: !!autoInstall,
+    notes: info.notes,
   };
   job = myJob;
   void runDownload(info, exe, version, root, autoInstall, myJob);
@@ -289,7 +305,7 @@ export async function installUpdate(root) {
   }
   cleanupOldInstallers(exe);
   const size = statSync(exe).size;
-  job = { state: 'ready', version: info.latest, received: size, total: Number(info.size) || size, percent: 100, message: '安装包已下载' };
+  job = { state: 'ready', version: info.latest, received: size, total: Number(info.size) || size, percent: 100, message: '安装包已下载', notes: info.notes };
   return beginInstall(root, info.latest);
 }
 
