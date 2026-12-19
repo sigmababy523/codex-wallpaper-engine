@@ -137,6 +137,7 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is( [class~="bg-surface"][clas
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is([class*="shiftWithTranscript-"])::before, html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is([class*="shiftWithTranscript-"])::after{background: transparent !important;background-image: none !important;}
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade"]{background: transparent !important;background-image: none !important;backdrop-filter: none !important;-webkit-backdrop-filter: none !important;}
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [data-sticky]::before{background: transparent !important;background-image: none !important;box-shadow: none !important;}
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is(.codex-plus-page-overlay, .codex-plus-modal-content){background: transparent !important;background-color: transparent !important;}
 
 ${c.cwpeGlassSidebar === false ? '' : `
 html.cwpe-glass ${PEEK_GLASS}{
