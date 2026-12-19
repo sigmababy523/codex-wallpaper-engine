@@ -44,9 +44,24 @@ export function updateHelperEnv(env = process.env) {
   return next;
 }
 
-export function localVersion() {
+function localVersionDoc() {
   const file = existsSync(versionFile) ? versionFile : new URL('../package.json', import.meta.url);
-  return JSON.parse(readFileSync(file, 'utf8')).version;
+  return JSON.parse(readFileSync(file, 'utf8'));
+}
+
+export function localVersion() {
+  return localVersionDoc().version;
+}
+
+/** 当前安装版本的发布说明：安装包写进 version.json，开发目录回退到仓库的 RELEASE_NOTES.md。 */
+export function localReleaseNotes() {
+  try {
+    const doc = localVersionDoc();
+    if (typeof doc.notes === 'string') return doc.notes.trim();
+    const md = readFileSync(new URL('../RELEASE_NOTES.md', import.meta.url), 'utf8');
+    const section = md.split(/^## /m).find((s) => s.startsWith(`${doc.version} `));
+    return section ? releaseNotes(section) : '';
+  } catch { return ''; }
 }
 
 function parts(value) {
@@ -136,7 +151,7 @@ export function updateStatus() {
       }
     }
   } catch { /* ignore */ }
-  return { ...status, current, ready: status.state === 'ready' };
+  return { ...status, current, ready: status.state === 'ready', releaseNotes: localReleaseNotes() };
 }
 
 async function hashFile(path) {

@@ -98,7 +98,11 @@ mkdirSync(OUT, { recursive: true });
 // ── 程序本体 ────────────────────────────────────────────────────────────────
 await copyTree(join(ROOT, 'server'), join(OUT, 'server'));
 console.log(`[build] first-party JS payload: ${scriptBytes} bytes`);
-writeFileSync(join(OUT, 'server', 'version.json'), JSON.stringify({ version: VERSION }));
+const notesMd = readFileSync(join(ROOT, 'RELEASE_NOTES.md'), 'utf8');
+const notesSection = notesMd.split(/^## /m).find((s) => s.startsWith(`${VERSION} `)) || '';
+const notesText = notesSection.split('\n').slice(1).join('\n')
+  .replace(/^[-*]\s+/gm, '• ').replace(/\*\*(.+?)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1').trim().slice(0, 4000);
+writeFileSync(join(OUT, 'server', 'version.json'), JSON.stringify({ version: VERSION, notes: notesText }));
 ensureScriptBom(join(OUT, 'server', 'setup'));
 
 // ── 入口与许可 ──────────────────────────────────────────────────────────────

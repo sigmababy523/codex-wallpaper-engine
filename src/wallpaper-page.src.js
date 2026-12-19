@@ -193,7 +193,6 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is(div, section, form):not(mai
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is(div, section, form):not(main, body, html):has([class*="ComposerLayoutBody"])::before, html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is(div, section, form):not(main, body, html):has([class*="ComposerLayoutBody"])::after{background-color: transparent !important;background-image: none !important;box-shadow: none !important;}
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="ComposerLayoutBody"]{background: ${cBg} !important;background-image: linear-gradient(180deg, rgba(255, 255, 255, .10), rgba(255, 255, 255, .02) 40%, rgba(0, 0, 0, .16)) !important;backdrop-filter: blur(${cBlur}px) saturate(150%) !important;-webkit-backdrop-filter: blur(${cBlur}px) saturate(150%) !important;box-shadow: inset 0 1px 0 rgba(255, 255, 255, .50), inset 0 -1px 0 rgba(255, 255, 255, .08), inset 1px 0 0 rgba(255, 255, 255, .14), inset -1px 0 0 rgba(255, 255, 255, .14), 0 6px 18px rgba(0, 0, 0, .28) !important;border: 1px solid rgba(255, 255, 255, .16) !important;will-change: auto !important;}
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="ComposerLayoutBody"]::after{content: "" !important;position: absolute !important;inset: 0 !important;border-radius: inherit !important;pointer-events: none !important;z-index: -1 !important;background: radial-gradient(130% 74% at 50% -28%, rgba(255, 255, 255, .22), rgba(255, 255, 255, 0) 62%), linear-gradient(180deg, rgba(255, 255, 255, .07), rgba(255, 255, 255, 0) 20%) !important;box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08) !important;}
-html.cwpe-switching.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="ComposerLayoutBody"]{box-shadow: inset 0 1px 0 rgba(255, 255, 255, .50), inset 0 -1px 0 rgba(255, 255, 255, .08), inset 1px 0 0 rgba(255, 255, 255, .14), inset -1px 0 0 rgba(255, 255, 255, .14) !important;}
 `;
     return `#${LAYER_ID}{position:fixed !important;inset:0 !important;width:100vw !important;height:100vh !important;z-index:-1 !important;overflow:hidden !important;pointer-events:none !important;background:transparent !important}#${LAYER_ID}[hidden]{display:none !important}#${LAYER_ID}>video,#${LAYER_ID}>img,#${LAYER_ID}>canvas,#${LAYER_ID}>iframe,#${LAYER_ID}>.cwpe-slide{position:absolute !important;inset:0 !important;width:100% !important;height:100% !important;border:0 !important;margin:0 !important;padding:0 !important}#${LAYER_ID}>.cwpe-slide{transition:opacity 900ms ease !important;opacity:0 !important}#${LAYER_ID}>.cwpe-slide.cwpe-on{opacity:1 !important}#${LAYER_ID}::after{content:"" !important;position:absolute !important;inset:0 !important;z-index:2 !important;pointer-events:none !important;background:rgba(0,0,0,var(--cwpe-wall-dim,0)) !important}html.cwpe-on,html.cwpe-on body{background:transparent !important}#${LAYER_ID}>#cwpe-plate{transform:none !important}#cwpe-plate{transition:opacity 160ms ease !important;position:absolute !important;left:0 !important;top:0 !important;width:100% !important;height:100% !important;z-index:3 !important;pointer-events:none !important;background:var(--cwpe-plate-bg,rgba(255,255,255,.14)) !important;backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important;-webkit-backdrop-filter:blur(var(--cwpe-plate-blur,20px)) saturate(140%) !important;transition:opacity .18s linear !important}html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass:is([data-app-shell-titlebar="true"],[class*="ApplicationMenuTopBar"],[class*="h-toolbar-sm"],[class*="ActionBar"]){background:transparent !important;background-image:none !important;backdrop-filter:none !important;-webkit-backdrop-filter:none !important;box-shadow:none !important;border-color:transparent !important}${c.cwpeGlassSidebar === false ? '':`html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass aside.app-shell-left-panel{background:transparent !important;backdrop-filter:none !important;-webkit-backdrop-filter:none !important;border-radius:0 0 var(--cwpe-side-r,18px) 0 !important}`}
 html.cwpe-glass body{background: transparent !important;}
@@ -546,6 +545,14 @@ html.cwpe-glass ${PEEK_MOTION} > .contents > ${PEEK_ASIDE}{
   max-height:150px !important;overflow-y:auto !important;overscroll-behavior:contain !important;scrollbar-width:thin !important;}
 .cwpe-unote-btn{padding:4px 9px !important;font-size:11px !important;flex:none !important;}
 .cwpe-unote-btn[hidden]{display:none !important;}
+#cwpe-relpop{position:fixed !important;inset:0 !important;z-index:2147483001 !important;font-family:inherit !important;}
+.cwpe-rel-mask{position:absolute !important;inset:0 !important;background:rgba(0,0,0,.58) !important;backdrop-filter:blur(3px) !important;}
+.cwpe-rel{position:absolute !important;left:50% !important;top:50% !important;transform:translate(-50%,-50%) !important;width:460px !important;max-width:calc(100vw - 48px) !important;max-height:calc(100vh - 80px) !important;display:flex !important;flex-direction:column !important;background:#1a1a1f !important;color:#e9e9ee !important;border:1px solid rgba(255,255,255,.1) !important;border-radius:16px !important;box-shadow:0 32px 80px rgba(0,0,0,.6) !important;padding:22px 24px 18px !important;font-size:13px !important;line-height:1.7 !important;box-sizing:border-box !important;}
+.cwpe-rel-title{font-size:15px !important;font-weight:600 !important;margin-bottom:10px !important;}
+.cwpe-rel-body{margin:0 0 16px !important;color:#c3c4cd !important;white-space:pre-wrap !important;word-break:break-word !important;overflow-y:auto !important;overscroll-behavior:contain !important;scrollbar-width:thin !important;}
+.cwpe-rel-actions{display:flex !important;justify-content:flex-end !important;}
+.cwpe-rel-btn{padding:8px 16px !important;border-radius:9px !important;cursor:pointer !important;border:1px solid #4f8cff !important;background:#2f6fe0 !important;color:#fff !important;font-size:12.5px !important;font-family:inherit !important;}
+.cwpe-rel-btn:hover{background:#3a7cf0 !important;}
 
 html.cwpe-glasspanels .cwpe-panel{background: linear-gradient(180deg, rgba(255,255,255,.06) 0%, rgba(255,255,255,.015) 36%, rgba(255,255,255,.02) 100%), rgba(11,11,16,.74) !important;
   backdrop-filter: blur(26px) saturate(1.6) !important;-webkit-backdrop-filter: blur(26px) saturate(1.6) !important;
@@ -2820,6 +2827,42 @@ ${composerCss}
     if (v && el.textContent !== 'v' + v) el.textContent = 'v' + v;
   }
 
+  // ── 更新完成提示：新版本首次启动时弹出本次更新内容（每个版本只弹一次） ──
+  const RELEASE_SEEN_KEY = 'cwpe-release-seen';
+  let releasePopupShown = false;
+  function showReleaseNotesPopup(version, notes) {
+    if (releasePopupShown || document.getElementById('cwpe-relpop')) return;
+    const v = String(version || '').trim();
+    const t = String(notes || '').trim();
+    if (!v || !t) return;
+    releasePopupShown = true;
+    const wrap = mk('div'); wrap.id = 'cwpe-relpop';
+    const mask = mk('div', 'cwpe-rel-mask');
+    const card = mk('div', 'cwpe-rel'); card.setAttribute('role', 'dialog'); card.setAttribute('aria-modal', 'true'); card.setAttribute('aria-label', '更新内容');
+    const title = mk('div', 'cwpe-rel-title', '已更新到 v' + v);
+    const body = mk('div', 'cwpe-rel-body', t);
+    const actions = mk('div', 'cwpe-rel-actions');
+    const ok = mk('button', 'cwpe-rel-btn', '知道了'); ok.type = 'button';
+    actions.appendChild(ok); card.append(title, body, actions); wrap.append(mask, card);
+    document.body.appendChild(wrap);
+    const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey, true); releasePopupShown = false; };
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    ok.addEventListener('click', close);
+    mask.addEventListener('click', close);
+    document.addEventListener('keydown', onKey, true);
+    try { ok.focus({ preventScroll: true }); } catch { /* ignore */ }
+  }
+  function maybeShowReleaseNotes(version, notes) {
+    const v = String(version || '').trim();
+    const t = String(notes || '').trim();
+    if (!v || !t) return;
+    let seen = '';
+    try { seen = localStorage.getItem(RELEASE_SEEN_KEY) || ''; } catch { /* ignore */ }
+    if (seen === v) return;
+    try { localStorage.setItem(RELEASE_SEEN_KEY, v); } catch { /* ignore */ }
+    showReleaseNotesPopup(v, t);
+  }
+
   async function syncUpdateStatus() {
     if (updateBusy) return null;
     const st = await fetchUpdateStatus();
@@ -2830,6 +2873,7 @@ ${composerCss}
     if (st) {
       if (st.notes && st.version) setUpdateNotes(st.version, st.notes);
       else if ((st.version && st.version === updateNotesVersion) || (st.current && st.current === updateNotesVersion)) setUpdateNotes('', '');
+      if (st.current && st.releaseNotes) maybeShowReleaseNotes(st.current, st.releaseNotes);
     }
     return st;
   }
