@@ -21,6 +21,9 @@ export function updatePageHtml() {
   .fill { height: 100%; width: 0; background: #2f81f7; border-radius: 4px; transition: width .25s ease; }
   .meta { margin-top: 8px; min-height: 20px; color: #8b949e; font-size: 12px; font-variant-numeric: tabular-nums; }
   .note { margin: 18px 0 0; color: #8b949e; font-size: 13px; }
+  .notes { margin: 0 0 18px; padding: 12px 14px; background: #0d1117; border: 1px solid #30363d; border-radius: 10px;
+    color: #c9d1d9; font-size: 13px; white-space: pre-line; }
+  .notes[hidden] { display: none; }
   .err { color: #ff7b72; }
   .ok { color: #3fb950; }
   .actions { margin-top: 18px; }
@@ -34,6 +37,7 @@ export function updatePageHtml() {
 <div class="wrap">
   <h1>Codex 壁纸引擎</h1>
   <p class="sub">当前版本 <b id="cur">…</b> → 目标版本 <b id="lat">…</b></p>
+  <div class="notes" id="notes" hidden></div>
   <div class="msg" id="msg">正在连接壁纸服务…</div>
   <div class="bar"><div class="fill" id="fill"></div></div>
   <div class="meta" id="meta"></div>
@@ -48,10 +52,16 @@ export function updatePageHtml() {
   var fill = document.getElementById('fill');
   var meta = document.getElementById('meta');
   var note = document.getElementById('note');
+  var notes = document.getElementById('notes');
   var retry = document.getElementById('retry');
   var target = '';
   var fails = 0;
   var busy = false;
+  function setNotes(text) {
+    if (!text) return;
+    notes.textContent = text;
+    notes.hidden = false;
+  }
   function fmt(n) {
     if (!n) return '0 MB';
     return (n / 1048576).toFixed(1) + ' MB';
@@ -89,6 +99,7 @@ export function updatePageHtml() {
     });
   }
   function render(st) {
+    if (st.notes) setNotes(st.notes);
     if (st.current) cur.textContent = st.current;
     if (st.version) { target = st.version; lat.textContent = target; }
     if (st.state === 'error') {
@@ -164,6 +175,7 @@ export function updatePageHtml() {
   jget('/cwpe/update').then(function (info) {
     if (info && info.current) cur.textContent = info.current;
     if (info && info.latest) { target = info.latest; lat.textContent = target; }
+    if (info && info.notes) setNotes(info.notes);
   }).catch(function () {}).then(poll);
 })();
 </script>
