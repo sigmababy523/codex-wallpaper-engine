@@ -50,6 +50,8 @@ cwpe-1.0.45-setup.exe      ← 就这一个文件，装和卸都在里面（约 
 
 ## 面板
 
+标题栏还有 **检查更新** 和 **提建议**：提建议打开一个输入框，你写的那段话经本机服务转发到 `server\feedback.json` 配的接收渠道（格式见 `server\feedback.json.example`，支持 Web3Forms 邮箱表单 / Formspree / 自有 webhook）。只转发正文，不记录 IP、账号或设备信息；接收地址只在服务端，面板里看不到。
+
 点击顶栏右侧的壁纸按钮，打开四个页签：
 
 | 页签 | 里面有什么 |
@@ -145,6 +147,7 @@ server\
   ├ launch-codex.mjs   带调试端口启动 Codex（提权时自动降权）
   ├ transcode.mjs      视频抽帧 / 缩放
   ├ connect.mjs        Steam 壁纸库定位
+  ├ feedback.mjs       用户建议转发（正文只发给 feedback.json 配置的渠道）
   └ wallpaper-page.js  注入页面的客户端（面板、玻璃、圆角、视差）
 data\                  运行时数据（配置、连接信息、ffmpeg）
 cache\                 运行时缓存（抽帧副本、缩略图）

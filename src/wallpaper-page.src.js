@@ -2609,6 +2609,7 @@ ${composerCss}
       <div class="cwpe-head"><span class="cwpe-dot" id="cwpe-dot"></span><span id="cwpe-name">壁纸引擎</span><span class="sp"></span>
         <span class="cwpe-ver" id="cwpe-ver" aria-label="当前版本"></span>
         <button class="cwpe-check" data-act="update" aria-live="polite">检查更新</button>
+        <button class="cwpe-check" data-act="feedback" aria-label="提供建议" title="提供建议">提建议</button>
         <button class="cwpe-tbtn cwpe-dl" data-act="install-update" aria-label="安装更新" title="安装更新" hidden>${ICON.dl}</button>
         <button class="cwpe-tbtn" data-act="close" aria-label="关闭壁纸面板" title="关闭">✕</button></div>
       <div class="cwpe-tabs" role="group" aria-label="壁纸设置">
@@ -2739,7 +2740,7 @@ ${composerCss}
       const t = e.target;
       if (!pop.hidden && !pop.contains(t) && !filter.contains(t)) toggleFilter(false);
       if (!t || panel.contains(t) || (nativeEntry && nativeEntry.contains(t))) return;
-      if (t.closest && t.closest('#cwpe-tip, #cwpe-fpop, #cwpe-update-dl, #cwpe-crop')) return;
+      if (t.closest && t.closest('#cwpe-tip, #cwpe-fpop, #cwpe-update-dl, #cwpe-crop, #cwpe-feedback')) return;
       closePanel();
     }, {capture:true, signal:panelEvents.signal});
     const scroller = wallPane();
@@ -3342,6 +3343,7 @@ ${composerCss}
     const act = btn.getAttribute('data-act');
     if (act === 'close') { closePanel(); nativeEntry?.focus(); }
     else if (act === 'update') checkForUpdates(true);
+    else if (act === 'feedback') openFeedbackDialog();
     else if (act === 'install-update') installReadyUpdate();
     else if (act === 'pick') selectWallpaper(btn.closest('[data-wid]').dataset.wid);
     else if (act === 'clear-filters') {
@@ -3373,6 +3375,7 @@ ${composerCss}
   function closePanel() {
     if (!panel) return;
     closeRenameDialog();
+    closeFeedbackDialog();
     panel.hidden = true; state.panelOpen = false;
     syncEntryState(); toggleFilter(false);
   }
@@ -3691,6 +3694,85 @@ ${composerCss}
     window.addEventListener('keydown', onKey, true);
     renameUi = { root, cleanup: () => window.removeEventListener('keydown', onKey, true) };
     setTimeout(() => { if (renameUi && renameUi.root === root) { input.focus(); input.select(); } }, 0);
+  }
+  // ── 提供建议：只把写下的正文交给服务端转发，不带账号、设备或任何身份信息 ──
+  let fbUi = null;
+  function closeFeedbackDialog() {
+    if (!fbUi) return;
+    const ui = fbUi; fbUi = null;
+    try { ui.cleanup(); } finally { ui.root.remove(); }
+  }
+  function openFeedbackDialog() {
+    closeFeedbackDialog();
+    const root = document.createElement('div');
+    root.id = 'cwpe-feedback';
+    root.style.cssText = 'position:fixed;inset:0;z-index:2147483030;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;';
+    const box = document.createElement('div');
+    box.style.cssText = 'display:flex;flex-direction:column;gap:10px;width:min(400px,calc(100vw - 32px));padding:16px 18px;border-radius:12px;background:#17171c;color:#f5f5f7;border:1px solid rgba(255,255,255,.14);box-shadow:0 16px 48px rgba(0,0,0,.5);font:13px/1.45 "Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;';
+    const title = document.createElement('div');
+    title.style.cssText = 'font-size:14px;font-weight:600;';
+    title.textContent = '提供建议';
+    const hint = document.createElement('div');
+    hint.style.cssText = 'font-size:12px;color:#c0c1c9;';
+    hint.textContent = '写几句就行。只把你写的内容发给作者，不带账号、设备或任何个人信息。';
+    const ta = document.createElement('textarea');
+    ta.maxLength = 1000; ta.rows = 5;
+    ta.placeholder = '哪里用着别扭，或者想要什么新功能？';
+    ta.style.cssText = 'width:100%;box-sizing:border-box;min-height:112px;padding:9px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#f5f5f7;font:inherit;line-height:1.5;resize:vertical;';
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;gap:8px;';
+    const count = document.createElement('span');
+    count.style.cssText = 'font-size:11px;color:#8f9099;flex:1;';
+    const mk = (label, primary) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = label;
+      b.style.cssText = primary
+        ? 'padding:6px 12px;border-radius:7px;border:1px solid transparent;background:#0969da;color:#fff;font:inherit;cursor:pointer;'
+        : 'padding:6px 12px;border-radius:7px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#f5f5f7;font:inherit;cursor:pointer;';
+      return b;
+    };
+    const cancel = mk('取消', false);
+    const send = mk('发送', true);
+    const msg = document.createElement('div');
+    msg.style.cssText = 'font-size:12px;min-height:16px;color:#f87171;';
+    row.append(count, cancel, send);
+    box.append(title, hint, ta, row, msg);
+    root.appendChild(box);
+    document.body.appendChild(root);
+    const paintCount = () => { count.textContent = Array.from(ta.value).length + '/1000'; };
+    paintCount();
+    ta.addEventListener('input', paintCount);
+    let busy = false;
+    send.onclick = async () => {
+      if (busy) return;
+      const text = ta.value.trim();
+      if (!text) { msg.style.color = '#f87171'; msg.textContent = '先写一点内容再发送。'; ta.focus(); return; }
+      busy = true; send.disabled = true; send.textContent = '发送中…'; msg.textContent = '';
+      let out = null;
+      try {
+        const r = await fetch(API('/cwpe/feedback'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }), signal: AbortSignal.timeout(20000) });
+        out = await r.json().catch(() => null);
+      } catch { out = null; }
+      busy = false;
+      if (out && out.ok) {
+        ta.disabled = true; ta.style.opacity = '.7';
+        send.hidden = true;
+        cancel.textContent = '完成';
+        msg.style.color = '#3fa76b';
+        msg.textContent = '已发送，谢谢你的反馈，我们会及时处理。';
+        cancel.focus();
+        return;
+      }
+      send.disabled = false; send.textContent = '发送';
+      msg.style.color = '#f87171';
+      msg.textContent = (out && out.error === 'not-configured') ? '反馈通道还没开通，暂时收不到。' : '没发出去，检查网络后再试。';
+    };
+    cancel.onclick = () => closeFeedbackDialog();
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFeedbackDialog(); } };
+    window.addEventListener('keydown', onKey, true);
+    root.addEventListener('pointerdown', (e) => { if (e.target === root) closeFeedbackDialog(); });
+    fbUi = { root, cleanup: () => window.removeEventListener('keydown', onKey, true) };
+    setTimeout(() => { if (fbUi && fbUi.root === root) ta.focus(); }, 0);
   }
   function updateHero() {
     const el = panel && panel.querySelector('#cwpe-hero');

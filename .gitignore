@@ -28,3 +28,6 @@ Thumbs.db
 desktop.ini
 # 压缩前源码备份
 src/*.pre-squash.js
+
+# 反馈接收配置（含匿名 topic，随机生成，不进仓库）
+server/feedback.json

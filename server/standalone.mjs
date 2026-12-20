@@ -32,6 +32,7 @@ import { updatePageHtml } from './update-page.mjs';
 import { clientFile, readClient } from './inject-payload.mjs';
 import { readRegistryEnv, resolveSharedDataDir, sameDir, mergeUploadDirs, isInstallUploadDir } from './data-paths.mjs';
 import { renameUploadMeta } from './upload-meta.mjs';
+import { acceptFeedback } from './feedback.mjs';
 const PORT_ROOT = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(PORT_ROOT, '..', 'data');
 const CACHE_DIR = join(PORT_ROOT, '..', 'cache');
@@ -641,6 +642,16 @@ async function main() {
       // 兼容 1.0.33 及更旧客户端：它们点「立即更新」后会轮询 status，直到服务换成新版本。
       const out = await startUpdate(join(PORT_ROOT, '..'), { autoInstall: true });
       sendJson(res, out, out && out.ok ? 200 : (out && out.error === 'no-update' ? 409 : 502));
+    },
+  });
+
+  router.register({
+    kind: 'exact', method: 'POST', path: '/cwpe/feedback',
+    handler: async (req, res) => {
+      const body = await readBody(req);
+      const out = acceptFeedback(body && body.text);
+      if (out.ok) sendJson(res, { ok: true });
+      else sendJson(res, { ok: false, error: out.error }, out.status);
     },
   });
 
