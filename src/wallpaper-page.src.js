@@ -3123,7 +3123,10 @@ ${composerCss}
     const ok = mk('button', 'cwpe-rel-btn', '知道了'); ok.type = 'button';
     actions.appendChild(ok); card.append(title, body, actions); wrap.append(mask, card);
     document.body.appendChild(wrap);
-    const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey, true); releasePopupShown = false; };
+    const close = () => {
+      wrap.remove(); document.removeEventListener('keydown', onKey, true); releasePopupShown = false;
+      try { localStorage.setItem(RELEASE_SEEN_KEY, v); } catch { /* ignore */ }
+    };
     const onKey = (e) => { if (e.key === 'Escape') close(); };
     ok.addEventListener('click', close);
     mask.addEventListener('click', close);
@@ -3137,7 +3140,6 @@ ${composerCss}
     let seen = '';
     try { seen = localStorage.getItem(RELEASE_SEEN_KEY) || ''; } catch { /* ignore */ }
     if (seen === v) return;
-    try { localStorage.setItem(RELEASE_SEEN_KEY, v); } catch { /* ignore */ }
     showReleaseNotesPopup(v, t);
   }
 
