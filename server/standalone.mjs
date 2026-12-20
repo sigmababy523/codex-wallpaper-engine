@@ -33,6 +33,7 @@ import { clientFile, readClient } from './inject-payload.mjs';
 import { readRegistryEnv, resolveSharedDataDir, sameDir, mergeUploadDirs, isInstallUploadDir } from './data-paths.mjs';
 import { renameUploadMeta } from './upload-meta.mjs';
 import { acceptFeedback } from './feedback.mjs';
+import { searchWallhaven, fetchThumb, downloadWallhaven } from './wallhaven.mjs';
 const PORT_ROOT = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(PORT_ROOT, '..', 'data');
 const CACHE_DIR = join(PORT_ROOT, '..', 'cache');
@@ -532,6 +533,48 @@ async function main() {
       let json = { error: '保存上传失败' };
       try { json = JSON.parse(upRes.text || '{}'); } catch { /* ignore */ }
       sendJson(res, json, upRes.status >= 200 && upRes.status < 300 ? 200 : (upRes.status || 500));
+    },
+  });
+  // ── Wallhaven 壁纸：搜索 / 缩略图 / 下载（下载后走上面的 /cwpe/upload 入库） ────
+  router.register({
+    kind: 'exact', method: 'GET', path: '/cwpe/wallhaven/search',
+    handler: async (req, res) => {
+      const q = new URL(req.url || '/', 'http://x').searchParams;
+      try {
+        const out = await searchWallhaven(q.get('q') || '', Number(q.get('page')) || 1);
+        sendJson(res, Object.assign({ ok: true }, out));
+      } catch (err) {
+        sendJson(res, { ok: false, error: 'Wallhaven 搜索失败：' + String((err && err.message) || err) }, 502);
+      }
+    },
+  });
+  router.register({
+    kind: 'exact', method: 'GET', path: '/cwpe/wallhaven/thumb',
+    handler: async (req, res) => {
+      const q = new URL(req.url || '/', 'http://x').searchParams;
+      try {
+        const out = await fetchThumb(q.get('url') || '');
+        res.writeHead(200, {
+          'Content-Type': out.ctype,
+          'Content-Length': String(out.buf.length),
+          'Cache-Control': 'public, max-age=86400',
+        });
+        res.end(out.buf);
+      } catch (err) {
+        sendJson(res, { ok: false, error: String((err && err.message) || err) }, 502);
+      }
+    },
+  });
+  router.register({
+    kind: 'exact', method: 'POST', path: '/cwpe/wallhaven/download',
+    handler: async (req, res) => {
+      const body = await readBody(req);
+      try {
+        const out = await downloadWallhaven(body && body.url, HOST, PORT, body && body.title);
+        sendJson(res, out.json, out.status >= 200 && out.status < 300 ? 200 : (out.status || 502));
+      } catch (err) {
+        sendJson(res, { ok: false, error: '下载失败：' + String((err && err.message) || err) }, 502);
+      }
     },
   });
   router.register({

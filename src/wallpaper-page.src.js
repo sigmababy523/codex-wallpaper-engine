@@ -35,10 +35,13 @@
     pane: 'wall',     // 面板当前页签：wall / look / radius
     native: false,    // true = 硬撤（CLI 逃生口）：壁纸层/按钮全没了，只留小胶囊
     fpsTarget: 0,     // 壁纸帧率上限（0 = 跟显示器）
-    libFilter: 'all', // 壁纸库筛选：'all' | 'fav' | 'up'
+    libFilter: 'all', // 壁纸库筛选：'all' | 'fav' | 'up' | 'online'
     filterType: '',   // 'scene' | 'video' | 'image' | 'web' | ''
     filterRating: '', // 'Everyone' | 'Questionable' | 'Mature' | ''
     query: '',        // 标题搜索
+    palette: null,    // 当前壁纸取色结果 { id, glass, accent }
+    paletteId: '',    // palette 对应的壁纸 id
+    online: { items: [], page: 1, lastPage: 1, q: '', loading: false, error: '', loaded: false },
   };
 
   // ── 配置（本地，可在面板里改） ──────────────────────────────────────────────
@@ -55,7 +58,7 @@
     cwpeWallpaperFps: 'max',      // 'pause' | '15' | '30' | '60' | 'max'
     cwpeWallpaperMaxWidth: 0,     // 抽帧副本最大宽度（0 = 原分辨率）
     cwpeTutorialDone: false,
-    cwpeGlassColor: '#16161a', cwpeGlassFidelity: 100,
+    cwpeGlassColor: '#16161a', cwpeAutoColor: true, cwpeGlassFidelity: 100,
     cwpeGlassSidebar: true, cwpeGlassTitlebar: true, cwpeGlassComposer: true,
     cwpeRadiusSidebar: 18, cwpeRadiusComposer: 22,
     cwpeComposerAlpha: 78, cwpeComposerBlur: 26,
@@ -164,7 +167,8 @@
   let cssCacheSig = '', cssCacheOut = '';
   function cssText() {
     const c = cfg();
-    const cssSig = JSON.stringify(c) + '|' + officialThemeNow() + '|' + (state.native ? 1 : 0);
+    const cssSig = JSON.stringify(c) + '|' + officialThemeNow() + '|' + (state.native ? 1 : 0)
+      + '|' + (autoPalette() ? autoPalette().glass + autoPalette().accent : '');
     if (cssSig === cssCacheSig && cssCacheOut) return cssCacheOut;
     const rgb = glassRgb();
     const mainDim = Math.max(0, Math.min(100, Number(c.contentDim) || 0)) / 100;
@@ -561,6 +565,17 @@ html.cwpe-glass .cwpe-peek-motion > .contents > .cwpe-peek{
 .cwpe-item .nm{display: -webkit-box !important;-webkit-line-clamp: 2 !important;-webkit-box-orient: vertical !important;overflow: hidden !important;word-break: break-all !important;color: #f0f0f2 !important;}
 .cwpe-empty{grid-column: 1 / -1 !important;padding: 28px 16px !important;text-align: center !important;font-size: 12px !important;color: #8b8c96 !important;
   border: 1px dashed rgba(255,255,255,.12) !important;border-radius: 12px !important;}
+.cwpe-onbar{grid-column: 1 / -1 !important;display: flex !important;align-items: center !important;gap: 6px !important;min-height: 28px !important;font-size: 11.5px !important;color: var(--cwpe-muted) !important;}
+.cwpe-oninfo{flex: 1 !important;min-width: 0 !important;overflow: hidden !important;text-overflow: ellipsis !important;white-space: nowrap !important;}
+.cwpe-onfoot{justify-content: center !important;flex-wrap: wrap !important;padding: 2px 0 10px !important;}
+.cwpe-onpages{flex: none !important;white-space: nowrap !important;}
+.cwpe-pagein{width: 54px !important;height: 24px !important;padding: 0 4px !important;border-radius: 6px !important;border: 1px solid rgba(255,255,255,.16) !important;background: rgba(255,255,255,.06) !important;color: inherit !important;font: inherit !important;text-align: center !important;}
+.cwpe-paltip{margin: -4px 0 6px !important;font-size: 11px !important;line-height: 1.5 !important;color: var(--cwpe-muted) !important;opacity: .85 !important;}
+.cwpe-onadd{position: absolute !important;right: 6px !important;top: 6px !important;z-index: 3 !important;height: 24px !important;padding: 0 8px !important;border: 0 !important;border-radius: 6px !important;
+  background: rgba(10,10,12,.62) !important;color: #fff !important;font-size: 11px !important;font-family: inherit !important;cursor: pointer !important;
+  -webkit-backdrop-filter: blur(6px) !important;backdrop-filter: blur(6px) !important;}
+.cwpe-onadd:hover{background: rgba(10,10,12,.86) !important;}
+.cwpe-onadd:disabled{opacity: .6 !important;cursor: default !important;}
 
 .cwpe-glassbox, .cwpe-radiusbox, .cwpe-lookbox{display: flex !important;flex-direction: column !important;gap: 0 !important;margin: 0 !important;padding: 0 !important;}
 .cwpe-wallbox{display: block !important;padding: 0 14px !important;}
@@ -690,15 +705,194 @@ ${composerCss}
   };
   const clampNum = (v, a, b, d) => { const n = Number(v); return Number.isFinite(n) ? Math.max(a, Math.min(b, n)) : d; };
 
-  const glassClear = () => String(cfg().cwpeGlassColor || '').toLowerCase() === 'transparent';
+  // 透明玻璃只在「手动选颜色」时生效；开启「跟随壁纸取色」后玻璃色由壁纸主色接管。
+  const glassClear = () => !autoColorOn() && String(cfg().cwpeGlassColor || '').toLowerCase() === 'transparent';
   function glassRgb() {
-    const hex = String(cfg().cwpeGlassColor || '#ffffff').replace('#', '');
+    const raw = glassClear() ? '#16161a' : String(effectiveGlassColorHex() || '#16161a');
+    const hex = raw.replace('#', '');
     const full = hex.length === 3 ? hex.split('').map((ch) => ch + ch).join('') : hex.padEnd(6, 'f').slice(0, 6);
     const n = parseInt(full, 16);
     if (!Number.isFinite(n)) return '22, 22, 26';
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255].join(', ');
   }
   const glassSat = () => (0.6 + clampNum(cfg().cwpeGlassFidelity, 0, 100, 100) / 100 * 0.9).toFixed(2);
+
+  // ── 壁纸取色：按当前壁纸主色算玻璃色 + 强调色 ─────────────────────────────
+  const PALETTE_KEY = 'cwpe-palette-v1';
+  const DEFAULT_ACCENT = '#3085ed';
+  const hexOk = (v) => /^#[0-9a-f]{6}$/i.test(String(v || ''));
+  const autoColorOn = () => cfg().cwpeAutoColor !== false;
+  function autoPalette() {
+    const p = state.palette;
+    if (!autoColorOn() || !p) return null;
+    return !state.current || p.id === String(state.current.id) ? p : null;
+  }
+  function effectiveGlassColorHex() {
+    const p = autoPalette();
+    if (p) return p.glass;
+    if (glassClear()) return 'transparent';
+    const v = String(cfg().cwpeGlassColor || '#16161a');
+    return v.toLowerCase() === 'transparent' ? '#16161a' : v;
+  }
+  const effectiveAccent = () => (autoPalette() ? autoPalette().accent : DEFAULT_ACCENT);
+  function syncAccent() {
+    const a = effectiveAccent();
+    if (panel) panel.style.setProperty('--cwpe-accent', a);
+    if (document.documentElement) document.documentElement.style.setProperty('--cwpe-accent', a);
+    syncPalTip();
+  }
+  function syncPalTip() {
+    const el = panel && panel.querySelector('#cwpe-paltip');
+    if (!el) return;
+    if (!autoColorOn()) { el.textContent = '已关闭：玻璃用下面选的颜色'; return; }
+    const p = autoPalette();
+    el.textContent = p ? ('壁纸主色：玻璃 ' + p.glass + ' · 强调 ' + p.accent) : '正在从壁纸取色…';
+  }
+  function rgbToHsl(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2;
+    if (mx === mn) return [0, 0, l];
+    const d = mx - mn;
+    const s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+    let h;
+    if (mx === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (mx === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    return [h * 60, s, l];
+  }
+  function hslToHex(h, s, l) {
+    h = ((h % 360) + 360) % 360; s = Math.max(0, Math.min(1, s)); l = Math.max(0, Math.min(1, l));
+    const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = l - c / 2;
+    let r = 0, g = 0, b = 0;
+    if (h < 60) { r = c; g = x; } else if (h < 120) { r = x; g = c; }
+    else if (h < 180) { g = c; b = x; } else if (h < 240) { g = x; b = c; }
+    else if (h < 300) { r = x; b = c; } else { r = c; b = x; }
+    return '#' + [r, g, b].map((v) => Math.round((v + m) * 255).toString(16).padStart(2, '0')).join('');
+  }
+  /** 主色 → 玻璃色（压暗、降饱和）+ 强调色（提亮、提饱和）；灰白黑壁纸走默认蓝。 */
+  function paletteFromRgb(r, g, b) {
+    const [h, s, l] = rgbToHsl(r, g, b);
+    if (s < 0.10) {
+      return { glass: hslToHex(h, s * 0.5, Math.max(0.085, Math.min(0.12, 0.10 + (0.5 - l) * 0.04))), accent: DEFAULT_ACCENT };
+    }
+    const glass = hslToHex(h, Math.max(0.30, Math.min(0.60, s * 0.85 + 0.10)), Math.max(0.085, Math.min(0.165, 0.10 + (1 - l) * 0.05)));
+    const accent = hslToHex(h, Math.max(0.55, Math.min(0.85, s * 0.95 + 0.18)), Math.max(0.50, Math.min(0.64, 0.52 + (l - 0.5) * 0.2)));
+    return { glass, accent };
+  }
+  function paletteFromSchemeColor(v) {
+    const m = /^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i.exec(String(v || ''));
+    if (!m) return null;
+    return paletteFromRgb(Number(m[1]), Number(m[2]), Number(m[3]));
+  }
+  /** 色相直方图按饱和度加权，取最显眼的一桶的平均色（做玻璃色 + 强调色的种子）。 */
+  function paletteFromImage(img) {
+    try {
+      const N = 40;
+      const cv = document.createElement('canvas'); cv.width = N; cv.height = N;
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return null;
+      ctx.drawImage(img, 0, 0, N, N);
+      const d = ctx.getImageData(0, 0, N, N).data;
+      const bins = new Map();
+      let n = 0, sr = 0, sg = 0, sb = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] < 128) continue;
+        const r = d[i], g = d[i + 1], b = d[i + 2];
+        const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+        const l = (mx + mn) / 510;
+        if (l < 0.06 || l > 0.94) continue;
+        const dl = mx - mn;
+        const s = dl === 0 ? 0 : dl / (255 * (1 - Math.abs(2 * l - 1)));
+        let h = 0;
+        if (dl) {
+          if (mx === r) h = ((g - b) / dl) % 6;
+          else if (mx === g) h = (b - r) / dl + 2;
+          else h = (r - g) / dl + 4;
+          h = (h * 60 + 360) % 360;
+        }
+        const w = 0.25 + s * 1.6 + (1 - Math.abs(l - 0.5) * 2) * 0.35;
+        const k = Math.floor(h / 15) % 24;
+        let e = bins.get(k);
+        if (!e) { e = { r: 0, g: 0, b: 0, w: 0 }; bins.set(k, e); }
+        e.r += r * w; e.g += g * w; e.b += b * w; e.w += w;
+        n++; sr += r; sg += g; sb += b;
+      }
+      let best = null;
+      for (const e of bins.values()) if (!best || e.w > best.w) best = e;
+      if (!best || !best.w) {
+        if (!n) return null;
+        return paletteFromRgb(sr / n, sg / n, sb / n);
+      }
+      return paletteFromRgb(best.r / best.w, best.g / best.w, best.b / best.w);
+    } catch { return null; }
+  }
+  function paletteSource(w) {
+    if (!w) return '';
+    // 这里的 url 是 base64 路径，没有扩展名；用 type / mediaExt 判断它是不是静态图。
+    const staticImg = w.type === 'image' || /^(jpe?g|png|webp|bmp)$/i.test(String(w.mediaExt || ''));
+    const cand = staticImg && w.media ? w.media : (w.preview || (staticImg ? w.media : ''));
+    return cand ? BASE + cand : '';
+  }
+  const paletteMemo = new Map();
+  let paletteToken = 0;
+  function rememberPalette(p) {
+    paletteMemo.set(p.id, p);
+    if (paletteMemo.size > 60) paletteMemo.delete(paletteMemo.keys().next().value);
+  }
+  /** 壁纸从库里移除后，取色缓存一起清掉，内存和 localStorage 都不留。 */
+  function forgetPalette(id) {
+    const key = String(id || '');
+    if (!key) return;
+    paletteMemo.delete(key);
+    if (state.paletteId === key) { state.palette = null; state.paletteId = ''; }
+    try {
+      const p = JSON.parse(localStorage.getItem(PALETTE_KEY) || 'null');
+      if (p && p.id === key) localStorage.removeItem(PALETTE_KEY);
+    } catch { /* ignore */ }
+  }
+  /** 切壁纸 / 开关取色都调这里：有缓存先上缓存；像素结果记 sampled，下次不再重复解码。 */
+  function refreshPalette(w) {
+    const id = w ? String(w.id) : '';
+    if (!id || !autoColorOn()) {
+      paletteToken++;
+      if (state.palette || state.paletteId) { state.palette = null; state.paletteId = ''; syncAccent(); }
+      return;
+    }
+    if (state.paletteId === id && state.palette) { syncAccent(); return; }
+    const token = ++paletteToken;
+    let est = paletteMemo.get(id) || null;
+    if (!est) {
+      try {
+        const p = JSON.parse(localStorage.getItem(PALETTE_KEY) || 'null');
+        if (p && p.id === id && hexOk(p.glass) && hexOk(p.accent)) est = { id, glass: p.glass, accent: p.accent, sampled: true };
+      } catch { /* ignore */ }
+    }
+    if (!est) est = paletteFromSchemeColor(w.schemeColor);
+    if (est) {
+      state.palette = Object.assign({ id }, est); state.paletteId = id;
+      rememberPalette(state.palette);
+      try { ensureStyle(false); } catch { syncAccent(); }
+    } else if (state.palette) {
+      state.palette = null; state.paletteId = ''; syncAccent();
+      try { ensureStyle(false); } catch { /* ignore */ }
+    }
+    if (est && est.sampled) return;
+    const src = paletteSource(w);
+    if (!src) return;
+    const img = new Image();
+    img.decoding = 'async';
+    try { img.crossOrigin = 'anonymous'; } catch { /* ignore */ }
+    img.onload = () => {
+      if (!alive() || token !== paletteToken) return;
+      const got = paletteFromImage(img);
+      if (!got) return;
+      state.palette = Object.assign({ id, sampled: true }, got); state.paletteId = id;
+      rememberPalette(state.palette);
+      try { localStorage.setItem(PALETTE_KEY, JSON.stringify(state.palette)); } catch { /* ignore */ }
+      try { ensureStyle(false); } catch { syncAccent(); }
+    };
+    img.src = src;
+  }
 
   function glassSurfacesCss() {
     const c = cfg();
@@ -1069,7 +1263,7 @@ ${composerCss}
         if (out) out.textContent = String(c[k]) + (el.dataset.unit || '');
       }
     }
-    const cur = c.cwpeGlassColor || '#ffffff';
+    const cur = effectiveGlassColorHex();
     for (const b of $$('[data-color]', host)) {
       b.dataset.on = b.dataset.color === cur ? '1' : '0';
       b.setAttribute('aria-pressed', String(b.dataset.color === cur));
@@ -1203,13 +1397,16 @@ ${composerCss}
   function buildGlassPane() {
     box('glass', (host) => {
       const col = group(host, 'color', '玻璃颜色');
+      addToggleRow(col, 'cwpeAutoColor', '跟随壁纸取色', () => { refreshPalette(state.current); applyAll(); });
+      const palTip = mk('div', 'cwpe-paltip'); palTip.id = 'cwpe-paltip';
+      col.appendChild(palTip);
       const sw = mk('div', 'cwpe-swatches');
       for (const color of GLASS_SWATCHES) {
         const b = mk('button', 'cwpe-swatch');
         b.type = 'button'; b.dataset.color = color; b.style.background = color;
         b.title = '玻璃颜色 ' + color;
         b.setAttribute('aria-label', b.title);
-        b.addEventListener('click', () => { saveCfg({ cwpeGlassColor: color }); applyAll(); });
+        b.addEventListener('click', () => { saveCfg({ cwpeGlassColor: color, cwpeAutoColor: false }); applyAll(); });
         sw.appendChild(b);
       }
       const clear = mk('button', 'cwpe-swatch');
@@ -1217,13 +1414,13 @@ ${composerCss}
       clear.style.background = 'repeating-conic-gradient(#c9c9cf 0% 25%, #ffffff 0% 50%) 50% / 8px 8px';
       clear.title = '玻璃颜色 透明';
       clear.setAttribute('aria-label', clear.title);
-      clear.addEventListener('click', () => { saveCfg({ cwpeGlassColor: 'transparent' }); applyAll(); });
+      clear.addEventListener('click', () => { saveCfg({ cwpeGlassColor: 'transparent', cwpeAutoColor: false }); applyAll(); });
       sw.appendChild(clear);
       const pick = mk('label', 'cwpe-swatch-pick'); pick.title = '自定义颜色';
       const custom = mk('input', 'cwpe-swatch-input');
       custom.type = 'color'; custom.dataset.key = 'cwpeGlassColor';
       custom.setAttribute('aria-label', '自定义玻璃颜色');
-      custom.addEventListener('input', () => { saveCfg({ cwpeGlassColor: custom.value }, true); applyAll(); });
+      custom.addEventListener('input', () => { saveCfg({ cwpeGlassColor: custom.value, cwpeAutoColor: false }, true); applyAll(); });
       pick.appendChild(custom); sw.appendChild(pick); col.appendChild(sw);
 
       addRangeRows(group(host, 'tone', '浓度与雾化'), GLOBAL_ROWS, applyAll);
@@ -1711,7 +1908,7 @@ ${composerCss}
     }
     const next = cssText();
     if (el.textContent !== next) el.textContent = next;
-    ensureChat(); applyWallDim();
+    ensureChat(); applyWallDim(); syncAccent();
     const c = cfg();
     document.documentElement.classList.toggle('cwpe-glass', !!c.glass);
     document.documentElement.classList.toggle('cwpe-glasspanels', !!c.glass && c.cwpeGlassPanels !== false);
@@ -2384,6 +2581,7 @@ ${composerCss}
     const el = layer();
     ensurePlates();
     const w = state.current;
+    refreshPalette(w);
     document.documentElement.classList.toggle('cwpe-on', !!w);
     if (!w) { el.style.display = 'none'; return; }
     el.style.display = 'block';
@@ -2654,9 +2852,10 @@ ${composerCss}
         <div class="cwpe-lib-head" id="cwpe-lib-sect">
           <div class="cwpe-lh1"><span class="cwpe-sec">壁纸库</span>
             <div class="cwpe-lhtabs">
-              <button class="cwpe-libt" data-lib="all">全部<i class="cwpe-libn" id="cwpe-alln">0</i></button>
+              <button class="cwpe-libt" data-lib="all">wallpaper<i class="cwpe-libn" id="cwpe-alln">0</i></button>
               <button class="cwpe-libt" data-lib="fav">收藏<i class="cwpe-libn" id="cwpe-favn">0</i></button>
-              <button class="cwpe-libt cwpe-upbtn" data-lib="up" title="上传 / 已上传的壁纸">上传<i class="cwpe-libn" id="cwpe-upn">0</i></button>
+              <button class="cwpe-libt cwpe-upbtn" data-lib="up" title="我的壁纸">我的<i class="cwpe-libn" id="cwpe-upn">0</i></button>
+              <button class="cwpe-libt" data-lib="online" title="Wallhaven 壁纸">Wallhaven</button>
             </div>
           </div>
           <div class="cwpe-lh2">
@@ -2678,6 +2877,7 @@ ${composerCss}
       </div>
       <div class="cwpe-warn" id="cwpe-warn" hidden></div>`;
     document.body.appendChild(panel);
+    syncAccent();
     if (updateReadyVersion) setUpdateReady(true, updateReadyVersion);
     paintUpdateNote();
     dot = panel.querySelector('#cwpe-dot');
@@ -2712,7 +2912,8 @@ ${composerCss}
         searchTimer = setTimeout(() => {
           searchTimer = 0;
           try { saveCfg({ cwpeFilterQuery: state.query }, true); } catch { /* ignore */ }
-          refreshGrid();
+          if (state.libFilter === 'online') searchOnline(1);
+          else refreshGrid();
         }, 140);
       }
     });
@@ -3373,6 +3574,10 @@ ${composerCss}
     else if (act === 'filter') { e.stopPropagation(); toggleFilter(); }
     else if (act === 'fapply') toggleFilter(false);
     else if (act === 'upload') { const f = panel && panel.querySelector('#cwpe-file'); if (f) f.click(); }
+    else if (act === 'online-prev') searchOnline(state.online.page - 1);
+    else if (act === 'online-next') searchOnline(state.online.page + 1);
+    else if (act === 'online-go') { const inp = panel && panel.querySelector('#cwpe-page-input'); if (inp) searchOnline(Number(inp.value)); }
+    else if (act === 'online-get') onOnlineGet(btn);
   }
   function closePanel() {
     if (!panel) return;
@@ -3513,6 +3718,7 @@ ${composerCss}
   function hideWallpaper(id) {
     if (!id) return;
     writeHidden(hiddenList().concat(String(id)));
+    forgetPalette(id);
     if (state.current && state.current.id === id) {
       const rest = visibleWallpapers();
       if (rest.length) selectWallpaper(rest[0].id);
@@ -3522,7 +3728,7 @@ ${composerCss}
   }
   function setLibFilter(kind) {
     toggleFilter(false);
-    const next = ['fav', 'up'].includes(kind) ? kind : 'all';
+    const next = ['fav', 'up', 'online'].includes(kind) ? kind : 'all';
     if (next === state.libFilter) return;
     cancelScrollToTop?.();
     state.libFilter = next;
@@ -3530,7 +3736,12 @@ ${composerCss}
     // 切换分类保持按钮位置，不跟随某张壁纸在新列表里的位置。
     const pane = wallPane();
     const offset = pane.scrollTop;
-    refreshGrid();
+    if (next === 'online') {
+      const o = state.online;
+      const q = String(state.query || '').trim();
+      if (o.loaded && o.q === q && !o.loading && !o.error) refreshGrid();
+      else searchOnline(1);
+    } else refreshGrid();
     restorePaneOffset(pane, offset);
     syncLibTabs(); syncToTop();
   }
@@ -4152,6 +4363,123 @@ ${composerCss}
     } };
   }
 
+  // ── Wallhaven 壁纸：搜索、翻页、下载到上传库 ───────────────────────────
+  let onlineToken = 0;
+  async function searchOnline(page) {
+    if (!alive()) return;
+    const o = state.online;
+    const q = String(state.query || '').trim();
+    let pg = Math.max(1, Math.floor(Number(page)) || 1);
+    if (o.loaded && o.q === q && o.lastPage >= 1 && pg > o.lastPage) pg = o.lastPage;
+    const token = ++onlineToken;
+    if (o.q !== q) { o.items = []; o.loaded = false; o.page = 1; o.lastPage = 1; }
+    o.loading = true; o.error = '';
+    if (grid && !panel.hidden && state.pane === 'wall' && state.libFilter === 'online') renderOnlineGrid();
+    try {
+      const res = await fetch(API('/cwpe/wallhaven/search?q=' + encodeURIComponent(q) + '&page=' + pg), { cache: 'no-store' });
+      let out = {};
+      try { out = await res.json(); } catch { /* ignore */ }
+      if (!alive() || token !== onlineToken) return;
+      if (!res.ok || out.ok === false) throw new Error(out.error || ('HTTP ' + res.status));
+      o.items = Array.isArray(out.items) ? out.items : [];
+      o.page = Number(out.page) || pg;
+      o.lastPage = Number(out.lastPage) || 1;
+      o.q = q; o.loaded = true; o.loading = false; o.error = '';
+    } catch (err) {
+      if (!alive() || token !== onlineToken) return;
+      o.loading = false; o.error = String((err && err.message) || err);
+    }
+    if (grid && !panel.hidden && state.pane === 'wall' && state.libFilter === 'online') renderOnlineGrid();
+    else gridDirty = true;
+  }
+  function renderOnlineGrid() {
+    if (!grid) return;
+    gridDirty = false;
+    const o = state.online;
+    const frag = document.createDocumentFragment();
+    const info = o.loading ? '正在搜索…' : o.error ? o.error
+      : o.loaded ? ('第 ' + o.page + ' / ' + o.lastPage + ' 页' + (o.q ? ' · ' + o.q : ''))
+      : '输入关键词搜索 Wallhaven 壁纸';
+    const infoBar = mk('div', 'cwpe-onbar');
+    const infoEl = mk('span', 'cwpe-oninfo', info);
+    infoEl.title = info;
+    infoBar.appendChild(infoEl);
+    frag.appendChild(infoBar);
+    if (!o.items.length && !o.loading && !o.error) {
+      frag.appendChild(mk('div', 'cwpe-empty', o.loaded ? '没有搜到壁纸，换个关键词试试' : '在上面的搜索框输入关键词（如 anime、nature），或者直接看热门'));
+    }
+    for (const it of o.items) {
+      const item = mk('div', 'cwpe-item cwpe-onitem');
+      item.dataset.oid = it.id; item.dataset.url = it.url;
+      imp(item, { 'aspect-ratio': '16/9', 'background-color': '#2a2a31' });
+      if (it.thumb) {
+        imp(item, {
+          'background-image': 'url("' + API('/cwpe/wallhaven/thumb?url=' + encodeURIComponent(it.thumb)) + '")',
+          'background-size': 'cover', 'background-position': 'center', 'background-repeat': 'no-repeat',
+        });
+      }
+      item.innerHTML = '<div class="meta"><div class="nm">' + esc(it.resolution || ('#' + it.id)) + '</div></div>';
+      const add = mk('button', 'cwpe-onadd', '下载');
+      add.type = 'button'; add.dataset.act = 'online-get';
+      add.setAttribute('aria-label', '下载 ' + (it.resolution || it.id));
+      item.appendChild(add);
+      frag.appendChild(item);
+    }
+    const pageBtn = (act, label, disabled) => {
+      const b = mk('button', 'cwpe-tbtn', label);
+      b.type = 'button'; b.dataset.act = act; b.disabled = !!disabled;
+      return b;
+    };
+    const foot = mk('div', 'cwpe-onbar cwpe-onfoot');
+    foot.appendChild(pageBtn('online-prev', '上一页', o.loading || o.page <= 1));
+    const pin = mk('input', 'cwpe-pagein');
+    pin.type = 'number'; pin.id = 'cwpe-page-input';
+    pin.min = '1'; pin.max = String(Math.max(1, o.lastPage || 1));
+    pin.value = String(o.page || 1);
+    pin.setAttribute('aria-label', '页码'); pin.setAttribute('inputmode', 'numeric');
+    pin.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); searchOnline(Number(pin.value)); }
+    });
+    foot.appendChild(pin);
+    foot.appendChild(mk('span', 'cwpe-onpages', '/ ' + Math.max(1, o.lastPage || 1) + ' 页'));
+    foot.appendChild(pageBtn('online-go', '前往', o.loading));
+    foot.appendChild(pageBtn('online-next', '下一页', o.loading || o.page >= o.lastPage || !o.loaded));
+    frag.appendChild(foot);
+    grid.replaceChildren(frag);
+  }
+  async function onOnlineGet(btn) {
+    if (!btn || btn.disabled) return;
+    const item = btn.closest('.cwpe-onitem');
+    if (!item) return;
+    const url = item.dataset.url || '';
+    const title = 'wallhaven-' + (item.dataset.oid || '');
+    const warn = panel && panel.querySelector('#cwpe-warn');
+    const say = (msg) => { if (warn) { warn.hidden = false; warn.textContent = msg; } };
+    btn.disabled = true; btn.textContent = '下载中…';
+    say('正在下载：' + title + '…');
+    try {
+      const res = await fetch(API('/cwpe/wallhaven/download'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url, title }),
+      });
+      let out = {};
+      try { out = await res.json(); } catch { /* ignore */ }
+      if (!res.ok || out.error) throw new Error(out.error || ('HTTP ' + res.status));
+      const entryId = out.id ? String(out.id) : '';
+      if (entryId) {
+        const list = uploadedList();
+        if (!list.includes(entryId)) saveCfg({ cwpeUploaded: list.concat(entryId) });
+      }
+      say('已下载：' + title);
+      if (entryId) { state.libFilter = 'up'; saveCfg({ cwpeLibTab: 'up' }); }
+      await refreshAll();
+      if (entryId) selectWallpaper(entryId);
+      setTimeout(() => { if (warn && warn.textContent === '已下载：' + title) warn.hidden = true; }, 3000);
+    } catch (err) {
+      say('下载失败：' + String((err && err.message) || err));
+      btn.disabled = false; btn.textContent = '下载';
+    }
+  }
   let gridDirty = true;
   function refreshGrid() {
     if (!grid) return;
@@ -4159,6 +4487,7 @@ ${composerCss}
     // 清单可在后台更新，缩略图等到壁纸页可见再建，重开面板时复用。
     gridDirty = panel.hidden || state.pane !== 'wall';
     if (gridDirty) return;
+    if (state.libFilter === 'online') { renderOnlineGrid(); return; }
     const favorites = new Set(favList());
     const list = filteredList(favorites);
     const filtering = state.filterType || state.filterRating || state.query;
@@ -4759,7 +5088,7 @@ ${composerCss}
     state.filterType = c0.cwpeFilterType || '';
     state.filterRating = c0.cwpeFilterRating || '';
     state.query = c0.cwpeFilterQuery || '';
-    state.libFilter = ['fav', 'up'].includes(c0.cwpeLibTab) ? c0.cwpeLibTab : 'all';
+    state.libFilter = ['fav', 'up', 'online'].includes(c0.cwpeLibTab) ? c0.cwpeLibTab : 'all';
     window.__CWPE_RESTORE_NATIVE__ = enterNative; window.__CWPE_RESTORE_WALLPAPER__ = exitNative;
     window.__CWPE_HARD_TEARDOWN__ = hardTeardown;
     window.__CWPE_CSP_CHIP__ = (on) => { if (on) { showCspChip(); return 'shown'; } hideCspChip(); return 'hidden'; };
@@ -4817,6 +5146,7 @@ ${composerCss}
     window.__CWPE_NATIVE__ = bootMode === 'native';
     bootedAt = Date.now(); startOfficialThemeWatch();
     state.fpsTarget = fpsTargetFrom(cfg().cwpeWallpaperFps); ensureStyle(); buildUi(); refreshAll(); startParallax(); ensureNativeEntry();
+    if (state.libFilter === 'online') searchOnline(1);
     document.addEventListener('visibilitychange', onVisibility, { signal: life });
     window.__CWPE_BOOTED__ = true; startDomGuard(); startPanelObserver(); hookRouteChanges();
     setTimeout(() => { if (alive()) maybeShowTutorial(); }, 1200);
