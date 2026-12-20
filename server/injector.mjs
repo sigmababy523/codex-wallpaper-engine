@@ -371,6 +371,14 @@ async function prepare() {
   await installBridge();
   await ensureDocumentScript();
 
+  // 冷启动快速通道：刚连上时文档还在加载（没有客户端、没在打字），
+  // 不等它 complete、也不做一遍注定被 CSP 拦掉的 inline 注入 ——
+  // 直接 bypass + 重载，新文档带着 bypass 和文档脚本一次到位。
+  const quick = await readState();
+  if (quick && !quick.booted && !quick.blocked && !quick.draftLen && quick.ageMs < COLD_DOC_MS) {
+    if (await repairReload(`冷启动直载 age=${quick.ageMs}ms`, { docBornAt: quick.docBornAt })) return;
+  }
+
   const st = await waitReady(15000) || await readState();
   if (!st) { log('页面状态读不到（文档还在导航），交给探测循环'); return; }
   if (st.booted && !st.blocked) {
