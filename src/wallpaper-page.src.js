@@ -68,13 +68,17 @@
     cwpeGlassPanels: true, cwpePanelAlpha: 62, cwpeRightPanelAlpha: 0, cwpeMode: 'glass',
     cwpeSideAlpha: null, cwpeTitleAlpha: null,   // null = 跟随 glassAlpha
     cwpeOfficialTheme: '',        // '' = 跟随 App 官方亮暗；'light' | 'dark' = 面板按钮覆盖
+    cwpeOfficialThemeBase: '',    // 选覆盖时 App 官方自己的亮暗；官方后来换了，覆盖作废
   };
   // ── 官方亮暗背景：面板按钮一键切（写 html[data-theme]），选择记在本地配置 ──
   const OFFICIAL_THEMES = new Set(['light', 'dark']);
   let themeWatchArmed = false;
   let themeObserver = null;
-  let bootedAt = 0;
   const officialThemeNow = () => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+  const officialThemeRaw = () => {
+    const t = document.documentElement.dataset.theme;
+    return OFFICIAL_THEMES.has(t) ? t : '';
+  };
   function syncOfficialThemeUI() {
     const btns = panel && panel.isConnected ? panel.querySelectorAll('[data-act="theme"]') : null;
     if (!btns) return;
@@ -94,28 +98,39 @@
   }
   function applyOfficialTheme(mode) {
     if (!OFFICIAL_THEMES.has(mode)) return;
-    saveCfg({ cwpeOfficialTheme: mode });
+    // 记下 App 官方自己的亮暗：官方之后换了，面板覆盖就作废（见 startOfficialThemeWatch）。
+    let base = cfg().cwpeOfficialThemeBase;
+    if (!OFFICIAL_THEMES.has(cfg().cwpeOfficialTheme) || !OFFICIAL_THEMES.has(base)) base = officialThemeRaw();
+    saveCfg({ cwpeOfficialTheme: mode, cwpeOfficialThemeBase: base });
     setOfficialThemeDom(mode);
     syncOfficialThemeUI();
     try { ensureStyle(); } catch { /* ignore */ }
   }
   function startOfficialThemeWatch() {
-    const mode = cfg().cwpeOfficialTheme;
+    const appTheme = officialThemeRaw();
+    let mode = cfg().cwpeOfficialTheme;
+    // 官方在启动早期就写了自己的亮暗：和覆盖记录时的基准不一致（官方改过，
+    // 或老配置没有基准）→ 覆盖已经过期，以官方为准；一致才继续维持面板里的选择。
+    if (OFFICIAL_THEMES.has(mode) && appTheme && appTheme !== cfg().cwpeOfficialThemeBase) {
+      saveCfg({ cwpeOfficialTheme: '', cwpeOfficialThemeBase: '' });
+      mode = '';
+    }
     if (OFFICIAL_THEMES.has(mode)) setOfficialThemeDom(mode);
     syncOfficialThemeUI();
     if (themeWatchArmed || !document.documentElement) return;
     themeWatchArmed = true;
-    // 启动后 3 秒内官方可能再写一次自己的配置：维持面板里的选择。
-    // 之后由 App 自己（设置 → 外观）改的亮暗：尊重官方，清掉面板里的覆盖。
+    // App 自己（设置 → 外观）改了亮暗要尊重官方，清掉面板里的覆盖；
+    // App 启动时重写自己没变过的亮暗（更新 / 重载后常见），继续维持面板里的选择。
     themeObserver = new MutationObserver(() => {
       const cur = officialThemeNow();
       const want = cfg().cwpeOfficialTheme;
+      const base = cfg().cwpeOfficialThemeBase;
       if (!OFFICIAL_THEMES.has(want) || cur === want) {
         syncOfficialThemeUI();
-      } else if (Date.now() - bootedAt < 3000) {
+      } else if (OFFICIAL_THEMES.has(base) && cur === base) {
         setOfficialThemeDom(want);
       } else {
-        saveCfg({ cwpeOfficialTheme: '' });
+        saveCfg({ cwpeOfficialTheme: '', cwpeOfficialThemeBase: '' });
         syncOfficialThemeUI();
       }
       // 主题一变，玻璃层的墨色 / 边线 / 高光变量要跟着重算。
@@ -5177,7 +5192,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       }
     }
     window.__CWPE_NATIVE__ = bootMode === 'native';
-    bootedAt = Date.now(); startOfficialThemeWatch();
+    startOfficialThemeWatch();
     state.fpsTarget = fpsTargetFrom(cfg().cwpeWallpaperFps); ensureStyle(); buildUi(); refreshAll(); startParallax(); ensureNativeEntry();
     if (state.libFilter === 'online') searchOnline(1);
     document.addEventListener('visibilitychange', onVisibility, { signal: life });
