@@ -693,6 +693,7 @@ html.cwpe-glasspanels .cwpe-panel{background: linear-gradient(180deg, rgba(255,2
 .cwpe-tut-primary{background: #2f6fe0 !important;border-color: #4f8cff !important;color: #fff !important;}
 .cwpe-tut-primary:hover{background: #3a7cf0 !important;}
 ${composerCss}
+${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-height:none !important;}
 .cwpe-tut-note{margin-top: 14px !important;font-size: 12px !important;color: #8e8f9a !important;}
 `;
     cssCacheSig = cssSig; cssCacheOut = out;
@@ -737,16 +738,21 @@ ${composerCss}
   const effectiveAccent = () => (autoPalette() ? autoPalette().accent : DEFAULT_ACCENT);
   function syncAccent() {
     const a = effectiveAccent();
-    if (panel) panel.style.setProperty('--cwpe-accent', a);
-    if (document.documentElement) document.documentElement.style.setProperty('--cwpe-accent', a);
+    if (panel && panel.style.getPropertyValue('--cwpe-accent') !== a) panel.style.setProperty('--cwpe-accent', a);
+    const root = document.documentElement;
+    if (root && root.style.getPropertyValue('--cwpe-accent') !== a) root.style.setProperty('--cwpe-accent', a);
     syncPalTip();
   }
   function syncPalTip() {
     const el = panel && panel.querySelector('#cwpe-paltip');
     if (!el) return;
-    if (!autoColorOn()) { el.textContent = '已关闭：玻璃用下面选的颜色'; return; }
-    const p = autoPalette();
-    el.textContent = p ? ('壁纸主色：玻璃 ' + p.glass + ' · 强调 ' + p.accent) : '正在从壁纸取色…';
+    let text;
+    if (!autoColorOn()) text = '已关闭：玻璃用下面选的颜色';
+    else {
+      const p = autoPalette();
+      text = p ? ('壁纸主色：玻璃 ' + p.glass + ' · 强调 ' + p.accent) : '正在从壁纸取色…';
+    }
+    if (el.textContent !== text) el.textContent = text;
   }
   function rgbToHsl(r, g, b) {
     r /= 255; g /= 255; b /= 255;
@@ -1254,23 +1260,38 @@ ${composerCss}
     const c = cfg();
     for (const el of $$('[data-key]', host)) {
       const k = el.dataset.key;
-      if (el.type === 'checkbox') { el.checked = el.dataset.invert === '1' ? c[k] === false : c[k] !== false; continue; }
-      if (el.type === 'color') { el.value = /^#[0-9a-fA-F]{6}$/.test(String(c[k] || '')) ? c[k] : '#ffffff'; continue; }
-      if (document.activeElement !== el) el.value = el.type === 'text' ? (c[k] || '') : String(c[k]);
+      if (el.type === 'checkbox') {
+        const on = el.dataset.invert === '1' ? c[k] === false : c[k] !== false;
+        if (el.checked !== on) el.checked = on;
+        continue;
+      }
+      if (el.type === 'color') {
+        const val = /^#[0-9a-fA-F]{6}$/.test(String(c[k] || '')) ? c[k] : '#ffffff';
+        if (el.value !== val) el.value = val;
+        continue;
+      }
+      if (document.activeElement !== el) {
+        const val = el.type === 'text' ? (c[k] || '') : String(c[k]);
+        if (el.value !== val) el.value = val;
+      }
       if (el.type === 'range') {
         paintRange(el);
         const out = el.parentElement.querySelector('output');
-        if (out) out.textContent = String(c[k]) + (el.dataset.unit || '');
+        const text = String(c[k]) + (el.dataset.unit || '');
+        if (out && out.textContent !== text) out.textContent = text;
       }
     }
     const cur = effectiveGlassColorHex();
     for (const b of $$('[data-color]', host)) {
-      b.dataset.on = b.dataset.color === cur ? '1' : '0';
-      b.setAttribute('aria-pressed', String(b.dataset.color === cur));
+      const on = b.dataset.color === cur ? '1' : '0';
+      if (b.dataset.on !== on) b.dataset.on = on;
+      const pressed = String(b.dataset.color === cur);
+      if (b.getAttribute('aria-pressed') !== pressed) b.setAttribute('aria-pressed', pressed);
     }
     for (const p of $$('.cwpe-swatch-pick', host)) {
-      p.style.setProperty('--pick', cur);
-      p.dataset.on = (GLASS_SWATCHES.includes(cur) || glassClear()) ? '0' : '1';
+      if (p.style.getPropertyValue('--pick') !== cur) p.style.setProperty('--pick', cur);
+      const on = (GLASS_SWATCHES.includes(cur) || glassClear()) ? '0' : '1';
+      if (p.dataset.on !== on) p.dataset.on = on;
     }
     syncSegs(host);
     return host;
@@ -1328,20 +1349,25 @@ ${composerCss}
   /** 分段控件的亮块改成一颗会滑动的滑块：换值、换页、窗口缩放都重算位置。 */
   function syncSegThumb(seg) {
     if (!seg || !seg.isConnected) return;
-    for (const b of seg.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.on === '1'));
+    for (const b of seg.querySelectorAll('button')) {
+      const pressed = String(b.dataset.on === '1');
+      if (b.getAttribute('aria-pressed') !== pressed) b.setAttribute('aria-pressed', pressed);
+    }
     if (seg.closest('[hidden], details:not([open])')) return;
     const on = seg.querySelector('button[data-on="1"]');
     const first = seg.querySelector('button');
     const wrapTop = first ? first.offsetTop : 0;
     let th = seg.querySelector(':scope > .cwpe-seg-thumb');
     if (!on || on.offsetWidth < 1 || on.offsetTop !== wrapTop) {
-      if (th) th.style.opacity = '0';
+      if (th && th.style.opacity !== '0') th.style.opacity = '0';
       return;
     }
     if (!th) { th = mk('i', 'cwpe-seg-thumb'); seg.insertBefore(th, seg.firstChild); }
-    th.style.opacity = '1';
-    th.style.left = on.offsetLeft + 'px';
-    th.style.width = on.offsetWidth + 'px';
+    if (th.style.opacity !== '1') th.style.opacity = '1';
+    const left = on.offsetLeft + 'px';
+    if (th.style.left !== left) th.style.left = left;
+    const width = on.offsetWidth + 'px';
+    if (th.style.width !== width) th.style.width = width;
   }
   function syncSegs(root) {
     const scope = root || panel;
@@ -1352,7 +1378,10 @@ ${composerCss}
     const seg = panel && $('#cwpe-mode-seg');
     if (!seg) return;
     const native = window.__CWPE_NATIVE__ === true || state.native === true || cfg().cwpeMode === 'native';
-    for (const b of seg.querySelectorAll('button')) b.dataset.on = b.dataset.mode === (native ? 'native' : 'glass') ? '1' : '0';
+    for (const b of seg.querySelectorAll('button')) {
+      const on = b.dataset.mode === (native ? 'native' : 'glass') ? '1' : '0';
+      if (b.dataset.on !== on) b.dataset.on = on;
+    }
     syncSegThumb(seg);
   }
   function syncBadges() {
@@ -1361,7 +1390,8 @@ ${composerCss}
     const c = cfg();
     for (const [k, keys] of Object.entries(map)) {
       const b = panel.querySelector('[data-gbadge="' + k + '"]');
-      if (b) b.textContent = keys.filter((x) => c[x] !== false).length + '/' + keys.length;
+      const text = keys.filter((x) => c[x] !== false).length + '/' + keys.length;
+      if (b && b.textContent !== text) b.textContent = text;
     }
   }
 
@@ -1451,7 +1481,8 @@ ${composerCss}
   function paintRange(el) {
     if (!el || el.type !== 'range') return;
     const min = Number(el.min) || 0, max = Number(el.max) || 100, v = Number(el.value) || 0;
-    el.style.setProperty('--p', (max > min ? Math.max(0, Math.min(100, ((v - min) / (max - min)) * 100)) : 0).toFixed(2) + '%');
+    const pct = (max > min ? Math.max(0, Math.min(100, ((v - min) / (max - min)) * 100)) : 0).toFixed(2) + '%';
+    if (el.style.getPropertyValue('--p') !== pct) el.style.setProperty('--p', pct);
   }
   /** 通用滑杆行：三个页签共用同一种行结构。 */
   function addRangeRow(host, key, name, min, max, unit, onChange) {
@@ -1898,7 +1929,9 @@ ${composerCss}
     } catch { /* ignore */ }
   }
   function applyWallDim() {
-    document.documentElement.style.setProperty('--cwpe-wall-dim', (clampNum(cfg().wallDim, 0, 100, 0) / 100).toFixed(3));
+    const v = (clampNum(cfg().wallDim, 0, 100, 0) / 100).toFixed(3);
+    const root = document.documentElement;
+    if (root.style.getPropertyValue('--cwpe-wall-dim') !== v) root.style.setProperty('--cwpe-wall-dim', v);
   }
   function ensureStyle(scanContent = true) {
     let el = document.getElementById(STYLE_ID);
