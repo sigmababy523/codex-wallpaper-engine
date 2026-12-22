@@ -11,13 +11,14 @@
     "start": "node standalone.mjs"
   },
   "dependencies": {
-    "dsh-plugin-wallpaper-engine": "1.4.2",
-    "dsh-plugin-wallpaper-engine-about-notice": "1.4.2",
-    "dsh-plugin-wallpaper-engine-mascot-avatar": "1.4.2",
-    "dsh-plugin-wallpaper-engine-media-bridge": "1.4.2",
-    "dsh-plugin-wallpaper-engine-fonts": "1.4.2",
-    "dsh-plugin-wallpaper-engine-glass": "1.4.2",
-    "dsh-plugin-wallpaper-engine-fx": "1.4.2",
-    "dsh-plugin-wallpaper-engine-parallax": "1.4.2"
+    "dsh-plugin-wallpaper-engine": "1.5.4",
+    "dsh-plugin-wallpaper-engine-about-notice": "1.5.4",
+    "dsh-plugin-wallpaper-engine-mascot-avatar": "1.5.4",
+    "dsh-plugin-wallpaper-engine-media-bridge": "1.5.4",
+    "dsh-plugin-wallpaper-engine-fonts": "1.5.4",
+    "dsh-plugin-wallpaper-engine-glass": "1.5.4",
+    "dsh-plugin-wallpaper-engine-fx": "1.5.4",
+    "dsh-plugin-wallpaper-engine-parallax": "1.5.4",
+    "undici": "^8.14.1"
   }
 }

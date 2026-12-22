@@ -34,6 +34,7 @@ import { readRegistryEnv, resolveSharedDataDir, sameDir, mergeUploadDirs, isInst
 import { renameUploadMeta } from './upload-meta.mjs';
 import { acceptFeedback } from './feedback.mjs';
 import { searchWallhaven, fetchThumb, downloadWallhaven } from './wallhaven.mjs';
+import { installWorkshopProxyFetch, runWorkshopProxyScoped } from './workshop-proxy.mjs';
 const PORT_ROOT = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(PORT_ROOT, '..', 'data');
 const CACHE_DIR = join(PORT_ROOT, '..', 'cache');
@@ -250,9 +251,15 @@ function bootContext(router) {
     logger: undefined,
     loader: undefined,
     effect(fn) {
-      if (typeof fn === 'function') effects.push(fn);
+      // Cordis 语义：effect 立即执行回调并收集它返回的 disposer。
+      // 插件用 `ctx.effect(() => handOffTeardown(...))` 拿到的是 teardown 回调本身，
+      // 旧实现把 fn 自身压到 teardown 才调用，disposer 永远不执行。
+      if (typeof fn !== 'function') return () => {};
+      const dispose = fn();
+      if (typeof dispose !== 'function') return () => {};
+      effects.push(dispose);
       return () => {
-        const i = effects.indexOf(fn);
+        const i = effects.indexOf(dispose);
         if (i >= 0) effects.splice(i, 1);
       };
     },
@@ -624,7 +631,9 @@ async function main() {
       const range = req.headers.range;
       res.setHeader('Content-Type', 'video/mp4');
       res.setHeader('Accept-Ranges', 'bytes');
-      res.setHeader('Cache-Control', 'no-store');
+      // 产物 URL 的 key 已含 ENCODE_VERSION，字节对该 URL 不可变；只给成功命中的
+      // 200/206 媒体响应设有限缓存，404（not-ready）仍然不缓存。
+      res.setHeader('Cache-Control', 'private, max-age=3600');
       const stream = (options) => {
         const fileStream = createReadStream(file, options);
         res.once('close', () => fileStream.destroy());
@@ -697,6 +706,11 @@ async function main() {
       else sendJson(res, { ok: false, error: out.error }, out.status);
     },
   });
+
+  // 创意工坊出网（Steam / GitHub）按需走系统代理；只圈 /wallpaper-engine/workshop/*
+  // 请求及其派生任务，更新器与本地路由继续用原始 fetch（见 workshop-proxy.mjs）。
+  const workshopProxy = installWorkshopProxyFetch();
+  if (workshopProxy.installed) console.log(`[cwpe] workshop proxy enabled: ${workshopProxy.proxyUrl}`);
 
   // The plugin stack is imported lazily so the env above is already set.
   await loadPluginStack(ctx);
@@ -790,7 +804,10 @@ async function main() {
       }
     };
     try {
-      const out = route.handler(req, res);
+      const pathname = String(req.url || '').split('?')[0];
+      const out = pathname.startsWith('/wallpaper-engine/workshop/')
+        ? runWorkshopProxyScoped(() => route.handler(req, res))
+        : route.handler(req, res);
       if (out && typeof out.catch === 'function') out.catch(fail);
     } catch (err) {
       fail(err);

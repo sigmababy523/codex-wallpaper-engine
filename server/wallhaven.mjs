@@ -60,25 +60,36 @@ async function fetchDirect(url, timeoutMs, outerSignal) {
 
 // 直连和系统代理同时跑，谁先成功用谁；另一个立刻中止。
 // 以前是直连等到超时才回退，慢线路会把每个请求拖成十几秒。
+// 记住上一次成功的通道：后续请求先用它，避免每张缩略图都再起一个 curl 子进程；
+// 首选失败就清掉记忆，回退到原来的竞速（另一个通道顺带被重试）。
+let proxyWinner = null; // 'fetch' | 'curl' | null
+
 async function getBuffer(url, timeoutMs = 20000) {
   const proxy = systemProxyUrl();
   if (!proxy) return fetchDirect(url, timeoutMs);
+  if (proxyWinner === 'fetch') {
+    try { return await fetchDirect(url, timeoutMs); }
+    catch { proxyWinner = null; }
+  } else if (proxyWinner === 'curl') {
+    try { return await curlGet(url, proxy, timeoutMs); }
+    catch { proxyWinner = null; }
+  }
   const ac = new AbortController();
   let curlProc = null;
   let settled = false;
   return new Promise((resolve, reject) => {
-    const finish = (ok, val) => {
+    const finish = (ok, val, via) => {
       if (settled) return;
       settled = true;
       try { ac.abort(); } catch { /* ignore */ }
       try { if (curlProc && curlProc.exitCode === null) curlProc.kill(); } catch { /* ignore */ }
-      if (ok) resolve(val); else reject(val);
+      if (ok) { proxyWinner = via; resolve(val); } else reject(val);
     };
     let failed = 0;
     let lastErr = null;
     const fail = (err) => { lastErr = err; failed++; if (failed === 2) finish(false, lastErr); };
-    fetchDirect(url, timeoutMs, ac.signal).then((b) => finish(true, b), fail);
-    curlGet(url, proxy, timeoutMs, (p) => { curlProc = p; }).then((b) => finish(true, b), fail);
+    fetchDirect(url, timeoutMs, ac.signal).then((b) => finish(true, b, 'fetch'), fail);
+    curlGet(url, proxy, timeoutMs, (p) => { curlProc = p; }).then((b) => finish(true, b, 'curl'), fail);
   });
 }
 
@@ -98,7 +109,21 @@ function sniffImage(buf) {
   return '';
 }
 
-export async function searchWallhaven(query, page = 1) {
+// 搜索结果缓存：正常 5 分钟、降级/空结果 10 秒，最多 100 条；同 key 并发只打一次上游。
+// 错误（throw）不进缓存，下次请求重试。只缓存搜索 JSON，不缓存图片字节。
+const SEARCH_TTL_MS = 5 * 60 * 1000;
+const SEARCH_DEGRADED_TTL_MS = 10 * 1000;
+const SEARCH_CACHE_MAX = 100;
+const searchCache = new Map(); // key -> { at, ttl, value }
+const searchInflight = new Map(); // key -> Promise
+
+function searchKey(query, page) {
+  const q = String(query || '').trim().slice(0, 80);
+  const p = Math.min(1000, Math.max(1, Number(page) | 0));
+  return JSON.stringify([q, p]);
+}
+
+async function searchWallhavenUncached(query, page) {
   const q = String(query || '').trim().slice(0, 80);
   const params = new URLSearchParams({
     purity: '100',
@@ -124,7 +149,30 @@ export async function searchWallhaven(query, page = 1) {
     items,
     page: Number(meta.current_page) || 1,
     lastPage: Number(meta.last_page) || 1,
+    // 空结果，或有条目因缺字段被过滤掉：视为降级结果，只短缓存。
+    degraded: items.length === 0 || items.length < data.length,
   };
+}
+
+export function searchWallhaven(query, page = 1) {
+  const key = searchKey(query, page);
+  const now = Date.now();
+  const hit = searchCache.get(key);
+  if (hit && now - hit.at < hit.ttl) return Promise.resolve(hit.value);
+  if (hit) searchCache.delete(key);
+  const running = searchInflight.get(key);
+  if (running) return running;
+  const job = searchWallhavenUncached(query, page).then((value) => {
+    const ttl = value && value.degraded ? SEARCH_DEGRADED_TTL_MS : SEARCH_TTL_MS;
+    searchCache.delete(key);
+    searchCache.set(key, { at: Date.now(), ttl, value });
+    while (searchCache.size > SEARCH_CACHE_MAX) searchCache.delete(searchCache.keys().next().value);
+    return value;
+  }).finally(() => {
+    searchInflight.delete(key);
+  });
+  searchInflight.set(key, job);
+  return job;
 }
 
 const thumbCache = new Map();

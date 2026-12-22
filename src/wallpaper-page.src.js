@@ -35,7 +35,7 @@
     pane: 'wall',     // 面板当前页签：wall / look / radius
     native: false,    // true = 硬撤（CLI 逃生口）：壁纸层/按钮全没了，只留小胶囊
     fpsTarget: 0,     // 壁纸帧率上限（0 = 跟显示器）
-    libFilter: 'all', // 壁纸库筛选：'all' | 'fav' | 'up' | 'online'
+    libFilter: 'all', // 壁纸库筛选：'all' | 'fav'（收藏+我的） | 'online' | 'workshop'
     filterType: '',   // 'scene' | 'video' | 'image' | 'web' | ''
     filterRating: '', // 'Everyone' | 'Questionable' | 'Mature' | ''
     query: '',        // 标题搜索
@@ -323,7 +323,6 @@ html.cwpe-glass .cwpe-peek-motion > .contents > .cwpe-peek{
 .cwpe-lh1 .cwpe-sec{flex: 1 !important;min-width: 0 !important;margin: 0 !important;}
 .cwpe-lhtabs{margin-left: auto !important;display: flex !important;align-items: center !important;gap: 1px !important;padding: 1px !important;border-radius: 8px !important;background: rgba(255,255,255,.03) !important;}
 .cwpe-lhtabs .cwpe-libt{min-height: 24px !important;height: 24px !important;padding: 0 6px !important;font-size: 11px !important;}
-.cwpe-upbtn .cwpe-libn{margin-left: 0 !important;margin-right: 3px !important;}
 .cwpe-lh2{display: flex !important;align-items: center !important;gap: 6px !important;}
 .cwpe-search{flex: 1 !important;min-width: 0 !important;display: flex !important;align-items: center !important;gap: 7px !important;height: 28px !important;padding: 0 8px !important;border-radius: 8px !important;border: 1px solid rgba(255,255,255,.10) !important;background: rgba(255,255,255,.05) !important;}
 .cwpe-search svg{width: 11px !important;height: 11px !important;color: var(--cwpe-muted) !important;flex: none !important;}
@@ -707,6 +706,93 @@ html.cwpe-glasspanels .cwpe-panel{background: linear-gradient(180deg, rgba(255,2
 .cwpe-tut-btn:disabled{opacity: .6 !important;cursor: default !important;}
 .cwpe-tut-primary{background: #2f6fe0 !important;border-color: #4f8cff !important;color: #fff !important;}
 .cwpe-tut-primary:hover{background: #3a7cf0 !important;}
+/* ── 壁纸库懒加载图 & Steam 创意工坊 ─────────────────────────── */
+.cwpe-item .cwpe-pic{position:absolute !important;inset:0 !important;width:100% !important;height:100% !important;object-fit:cover !important;display:block !important;z-index:0 !important;pointer-events:none !important;border:0 !important;margin:0 !important;padding:0 !important;background:transparent !important;}
+.cwpe-item .cwpe-motion{background:transparent !important;}
+.cwpe-item video.cwpe-motion{background:#000 !important;}
+#cwpe-grid[hidden], .cwpe-lh2[hidden]{display:none !important;}
+.cwpe-ws{display:flex !important;flex-direction:column !important;gap:9px !important;margin-top:8px !important;min-width:0 !important;}
+.cwpe-ws[hidden], .cwpe-ws-dl[hidden], .cwpe-ws-dialog[hidden], .cwpe-ws-notice[hidden], .cwpe-ws-prog[hidden], #cwpe-ws-qr[hidden], .cwpe-ws-qrw[hidden], .cwpe-ws-pww[hidden], #cwpe-ws-loginerr[hidden]{display:none !important;}
+.cwpe-ws-acct{display:flex !important;flex-direction:column !important;gap:6px !important;padding:8px 10px !important;border-radius:10px !important;background:rgba(255,255,255,.035) !important;border:1px solid rgba(255,255,255,.07) !important;}
+.cwpe-ws-acctrow{display:flex !important;align-items:center !important;flex-wrap:wrap !important;gap:6px !important;min-height:24px !important;min-width:0 !important;}
+.cwpe-ws-txt{flex:1 1 auto !important;min-width:0 !important;font-size:11.5px !important;line-height:1.4 !important;color:#c8c9d2 !important;overflow-wrap:anywhere !important;}
+.cwpe-ws-txt.ok{color:#7fd4a0 !important;}
+.cwpe-ws-txt.warn{color:#e8b96a !important;}
+.cwpe-ws-txt.err{color:#f08a8a !important;}
+.cwpe-ws-txt.pending{color:#9fb6da !important;}
+.cwpe-ws-acctbtn{flex:none !important;padding:4px 9px !important;font-size:11px !important;line-height:1.3 !important;border-radius:7px !important;border:1px solid rgba(255,255,255,.12) !important;background:rgba(255,255,255,.07) !important;color:#d5d6df !important;font-family:inherit !important;cursor:pointer !important;white-space:nowrap !important;}
+.cwpe-ws-acctbtn:hover{background:rgba(255,255,255,.14) !important;color:#fff !important;}
+.cwpe-ws-acctrow .cwpe-ws-taskbar{flex:1 1 100% !important;}
+.cwpe-ws-filters{display:flex !important;align-items:center !important;gap:6px !important;flex-wrap:wrap !important;}
+.cwpe-ws-select{flex:1 1 80px !important;min-width:0 !important;height:27px !important;padding:0 6px !important;border-radius:8px !important;border:1px solid rgba(255,255,255,.10) !important;background:#22222a !important;color:#d8d9e2 !important;font-size:11px !important;font-family:inherit !important;cursor:pointer !important;box-sizing:border-box !important;}
+.cwpe-ws-select:disabled{opacity:.45 !important;cursor:default !important;}
+.cwpe-ws-tags{display:flex !important;flex-wrap:wrap !important;gap:4px !important;}
+.cwpe-ws-chip{height:22px !important;padding:0 8px !important;border-radius:999px !important;border:1px solid rgba(255,255,255,.10) !important;background:rgba(255,255,255,.05) !important;color:#b9bac5 !important;font-size:10.5px !important;line-height:1 !important;font-family:inherit !important;cursor:pointer !important;white-space:nowrap !important;}
+.cwpe-ws-chip:hover{background:rgba(255,255,255,.1) !important;color:#fff !important;}
+.cwpe-ws-chip[data-on="1"]{background:rgba(48,133,237,.32) !important;border-color:rgba(90,160,255,.6) !important;color:#fff !important;}
+.cwpe-ws-chip--clear{color:#f0a0a0 !important;}
+.cwpe-ws-notice{padding:6px 9px !important;border-radius:8px !important;font-size:11px !important;line-height:1.45 !important;color:#c9cad4 !important;background:rgba(255,255,255,.05) !important;overflow-wrap:anywhere !important;}
+.cwpe-ws-notice--ok{color:#8fd9ac !important;background:rgba(60,170,110,.12) !important;}
+.cwpe-ws-notice--error{color:#f3a0a0 !important;background:rgba(210,80,80,.12) !important;}
+.cwpe-ws-notice--warn{color:#ecc37a !important;background:rgba(210,160,60,.12) !important;}
+.cwpe-ws-meta{display:flex !important;align-items:center !important;gap:8px !important;flex-wrap:wrap !important;min-height:18px !important;font-size:11px !important;color:#9a9ba6 !important;}
+.cwpe-ws-metatxt{flex:1 1 auto !important;min-width:0 !important;overflow-wrap:anywhere !important;}
+.cwpe-ws-retry{padding:2px 8px !important;font-size:10.5px !important;}
+.cwpe-ws-grid{margin-top:0 !important;}
+.cwpe-ws-card{display:flex !important;flex-direction:column !important;min-width:0 !important;border-radius:10px !important;overflow:hidden !important;background:#22222a !important;border:1px solid rgba(255,255,255,.07) !important;}
+.cwpe-ws-thumb{position:relative !important;aspect-ratio:16/9 !important;background:#1a1a20 !important;overflow:hidden !important;display:block !important;}
+.cwpe-ws-thumb .cwpe-pic{position:absolute !important;inset:0 !important;width:100% !important;height:100% !important;object-fit:cover !important;display:block !important;z-index:0 !important;pointer-events:none !important;border:0 !important;margin:0 !important;padding:0 !important;}
+.cwpe-ws-nophoto{position:absolute !important;inset:0 !important;display:flex !important;align-items:center !important;justify-content:center !important;font-size:10.5px !important;color:#6f7079 !important;z-index:0 !important;}
+.cwpe-ws-type{position:absolute !important;left:6px !important;top:6px !important;z-index:2 !important;padding:1px 6px !important;border-radius:5px !important;background:rgba(8,8,12,.66) !important;color:#f0f0f4 !important;font-size:10px !important;line-height:1.5 !important;}
+.cwpe-ws-prog{position:absolute !important;left:0 !important;right:0 !important;bottom:0 !important;z-index:2 !important;display:flex !important;flex-direction:column !important;gap:3px !important;padding:5px 6px 6px !important;background:linear-gradient(to top,rgba(6,6,10,.88),rgba(6,6,10,0)) !important;}
+.cwpe-ws-prog-bar{height:4px !important;border-radius:999px !important;background:rgba(255,255,255,.18) !important;overflow:hidden !important;position:relative !important;}
+.cwpe-ws-prog-fill{height:100% !important;width:0% !important;border-radius:999px !important;background:#4b93ff !important;transition:width .25s ease !important;}
+.cwpe-ws-prog--indet .cwpe-ws-prog-fill{animation:cwpe-ws-slide 1.1s ease-in-out infinite !important;}
+.cwpe-ws-prog-label{font-size:10px !important;color:#e9eaf2 !important;line-height:1.2 !important;white-space:nowrap !important;overflow:hidden !important;text-overflow:ellipsis !important;}
+@keyframes cwpe-ws-slide{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
+.cwpe-ws-info{display:flex !important;flex-direction:column !important;gap:4px !important;padding:7px 9px 9px !important;min-width:0 !important;}
+.cwpe-ws-title{font-size:11.5px !important;font-weight:600 !important;line-height:1.35 !important;color:#f0f0f4 !important;display:-webkit-box !important;-webkit-line-clamp:2 !important;-webkit-box-orient:vertical !important;overflow:hidden !important;overflow-wrap:anywhere !important;}
+.cwpe-ws-stats{font-size:10.5px !important;color:#9798a3 !important;line-height:1.3 !important;white-space:nowrap !important;overflow:hidden !important;text-overflow:ellipsis !important;}
+.cwpe-ws-foot{display:flex !important;align-items:center !important;margin-top:2px !important;}
+.cwpe-ws-dlbtn{padding:4px 12px !important;font-size:11px !important;border-radius:7px !important;}
+.cwpe-ws-dlbtn[data-state="pending"]{background:rgba(48,133,237,.22) !important;border-color:rgba(90,160,255,.5) !important;color:#cfe2ff !important;}
+.cwpe-ws-dlbtn[data-state="done"]{background:rgba(60,170,110,.14) !important;border-color:rgba(90,200,140,.35) !important;color:#8fd9ac !important;}
+.cwpe-ws-dlbtn:disabled{cursor:default !important;}
+.cwpe-ws-more{grid-column:1/-1 !important;padding:7px 10px !important;}
+.cwpe-ws-more:disabled{opacity:.6 !important;cursor:default !important;}
+.cwpe-ws-dl{display:flex !important;flex-direction:column !important;gap:6px !important;padding:8px 10px 10px !important;border-radius:10px !important;background:rgba(255,255,255,.035) !important;border:1px solid rgba(255,255,255,.07) !important;}
+.cwpe-ws-dlhead{display:flex !important;align-items:center !important;gap:6px !important;}
+.cwpe-ws-dlsec{margin:0 !important;}
+.cwpe-ws-task{display:flex !important;flex-direction:column !important;gap:5px !important;padding:6px 8px !important;border-radius:8px !important;background:rgba(255,255,255,.04) !important;}
+.cwpe-ws-tasktop{display:flex !important;align-items:center !important;gap:6px !important;min-width:0 !important;}
+.cwpe-ws-tasktitle{flex:1 1 auto !important;min-width:0 !important;font-size:11.5px !important;color:#e7e8ee !important;white-space:nowrap !important;overflow:hidden !important;text-overflow:ellipsis !important;}
+.cwpe-ws-taskstatus{flex:none !important;font-size:10.5px !important;color:#a9b6cc !important;white-space:nowrap !important;}
+.cwpe-ws-taskbar{height:4px !important;border-radius:999px !important;background:rgba(255,255,255,.14) !important;overflow:hidden !important;position:relative !important;}
+.cwpe-ws-taskfill{height:100% !important;width:0% !important;border-radius:999px !important;background:#4b93ff !important;transition:width .25s ease !important;}
+.cwpe-ws-taskbar--indet .cwpe-ws-taskfill{animation:cwpe-ws-slide 1.1s ease-in-out infinite !important;}
+.cwpe-ws-error{font-size:10.5px !important;line-height:1.45 !important;color:#f09a9a !important;overflow-wrap:anywhere !important;}
+.cwpe-ws-guard{display:flex !important;flex-wrap:wrap !important;gap:5px !important;align-items:center !important;}
+.cwpe-ws-guardmsg{flex:1 1 100% !important;font-size:10.5px !important;color:#e8c07a !important;}
+.cwpe-ws-taskact{display:flex !important;gap:5px !important;flex-wrap:wrap !important;}
+.cwpe-ws-taskact .cwpe-tbtn{padding:3px 9px !important;font-size:10.5px !important;}
+.cwpe-ws-input{height:26px !important;padding:0 7px !important;border-radius:7px !important;border:1px solid rgba(255,255,255,.12) !important;background:#1b1b21 !important;color:#f0f0f4 !important;font-size:11.5px !important;font-family:inherit !important;outline:none !important;min-width:0 !important;flex:1 1 100px !important;box-sizing:border-box !important;}
+.cwpe-ws-input::placeholder{color:#777884 !important;}
+.cwpe-ws-dialog{position:absolute !important;inset:0 !important;z-index:20 !important;display:flex !important;align-items:center !important;justify-content:center !important;padding:18px !important;background:rgba(6,6,10,.74) !important;box-sizing:border-box !important;}
+.cwpe-ws-dialog-card{width:100% !important;max-width:360px !important;max-height:100% !important;overflow:auto !important;display:flex !important;flex-direction:column !important;gap:10px !important;padding:14px !important;border-radius:14px !important;background:#1c1c22 !important;border:1px solid rgba(255,255,255,.12) !important;box-shadow:0 18px 50px rgba(0,0,0,.55) !important;box-sizing:border-box !important;}
+.cwpe-ws-dlgtop{display:flex !important;align-items:center !important;gap:8px !important;}
+.cwpe-ws-dlgtabs{display:flex !important;gap:2px !important;padding:2px !important;border-radius:9px !important;background:rgba(255,255,255,.07) !important;flex:1 1 auto !important;}
+.cwpe-ws-dlgtab{flex:1 !important;height:28px !important;padding:0 8px !important;border:0 !important;border-radius:7px !important;background:transparent !important;color:#9d9eaa !important;font-size:12px !important;font-family:inherit !important;cursor:pointer !important;}
+.cwpe-ws-dlgtab[data-on="1"]{background:rgba(255,255,255,.16) !important;color:#fff !important;font-weight:600 !important;}
+.cwpe-ws-close{width:28px !important;height:28px !important;padding:0 !important;border:0 !important;border-radius:7px !important;background:transparent !important;color:#a9aab4 !important;font-size:13px !important;cursor:pointer !important;flex:none !important;}
+.cwpe-ws-close:hover{background:rgba(255,255,255,.08) !important;color:#fff !important;}
+.cwpe-ws-qrw, .cwpe-ws-pww{display:flex !important;flex-direction:column !important;gap:8px !important;min-width:0 !important;}
+.cwpe-ws-dlgtip{font-size:11.5px !important;color:#c3c4cd !important;line-height:1.5 !important;}
+.cwpe-ws-qr{display:block !important;margin:0 auto !important;width:min(240px,100%) !important;height:auto !important;image-rendering:pixelated !important;background:#fff !important;border-radius:8px !important;box-sizing:border-box !important;}
+.cwpe-ws-qrstatus{font-size:11px !important;color:#b9c6dc !important;line-height:1.45 !important;min-height:16px !important;overflow-wrap:anywhere !important;}
+.cwpe-ws-dlgbtns{display:flex !important;gap:6px !important;flex-wrap:wrap !important;align-items:center !important;}
+.cwpe-ws-dlgbtns .cwpe-tbtn{padding:5px 11px !important;font-size:11.5px !important;}
+.cwpe-ws-primary{background:#2f6fe0 !important;border-color:#4f8cff !important;color:#fff !important;}
+.cwpe-ws-primary:hover{background:#3a7cf0 !important;}
 ${composerCss}
 ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-height:none !important;}
 .cwpe-tut-note{margin-top: 14px !important;font-size: 12px !important;color: #8e8f9a !important;}
@@ -2182,7 +2268,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     if (flagFrame || !alive() || state.native) return;
     flagFrame = requestAnimationFrame(() => {
       flagFrame = 0;
-      if (!alive() || state.native) return;
+      if (!alive() || state.native || document.hidden) return;
       const root = document.documentElement;
       const set = (el, name, on) => { if (el.classList.contains(name) !== on) el.classList.toggle(name, on); };
       // 插件页（按钮/提示词卡）
@@ -2741,6 +2827,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   }
   async function maybeUpgradeToTranscoded(w, cap, maxw, video, run, attempt) {
     if (attempt > 40) return;                       // 约两分钟还不成就算了
+    if (document.hidden) return;                    // 隐藏页不轮询转码；回到前台由 onVisibility 重新拉起
     const { signal } = run.controller;
     const current = () => alive() && !signal.aborted && video.isConnected;
     if (!current() || !w.media) return;
@@ -2790,6 +2877,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       if (list.length === 1) return;
       state.slides.timer = every(() => {
         const s = state.slides;
+        if (document.hidden) return;   // 隐藏页不换幻灯片，避免后台取图
         if (signal.aborted || !el.isConnected || !s.images.length || !state.playing) return;
         s.index = (s.index + 1) % s.images.length;
         const show = s.index % 2, hide = (s.index + 1) % 2;
@@ -2901,9 +2989,9 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
           <div class="cwpe-lh1"><span class="cwpe-sec">壁纸库</span>
             <div class="cwpe-lhtabs">
               <button class="cwpe-libt" data-lib="all">wallpaper<i class="cwpe-libn" id="cwpe-alln">0</i></button>
-              <button class="cwpe-libt" data-lib="fav">收藏<i class="cwpe-libn" id="cwpe-favn">0</i></button>
-              <button class="cwpe-libt cwpe-upbtn" data-lib="up" title="我的壁纸">我的<i class="cwpe-libn" id="cwpe-upn">0</i></button>
+              <button class="cwpe-libt" data-lib="fav" title="收藏和我的壁纸">收藏/我的<i class="cwpe-libn" id="cwpe-favn">0</i></button>
               <button class="cwpe-libt" data-lib="online" title="Wallhaven 壁纸">Wallhaven</button>
+              <button class="cwpe-libt" data-lib="workshop" title="Steam 创意工坊">创意工坊</button>
             </div>
           </div>
           <div class="cwpe-lh2">
@@ -2912,6 +3000,71 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
           </div>
         </div>
         <div class="cwpe-grid" id="cwpe-grid"></div>
+        <div class="cwpe-ws" id="cwpe-ws" hidden>
+          <div class="cwpe-ws-acct" id="cwpe-ws-acct" aria-live="polite"></div>
+          <label class="cwpe-search"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="5.2" cy="5.2" r="3.6"/><path d="M8 8l2.6 2.6"/></svg><input id="cwpe-ws-q" type="search" placeholder="搜索创意工坊壁纸…" autocomplete="off" spellcheck="false" aria-label="搜索创意工坊壁纸"></label>
+          <div class="cwpe-ws-filters">
+            <select class="cwpe-ws-select" id="cwpe-ws-sort" title="排序方式" aria-label="排序方式">
+              <option value="trend">趋势</option>
+              <option value="mostrecent">最新发布</option>
+              <option value="lastupdated">最近更新</option>
+              <option value="totaluniquesubscribers">最多订阅</option>
+              <option value="totalfavorited">最多收藏</option>
+              <option value="timecreated">创建时间</option>
+            </select>
+            <select class="cwpe-ws-select" id="cwpe-ws-days" title="时间范围（仅趋势排序生效）" aria-label="时间范围">
+              <option value="0">全部时间</option>
+              <option value="1">今天</option>
+              <option value="7">一周</option>
+              <option value="30">一月</option>
+              <option value="90">三月</option>
+              <option value="180">半年</option>
+              <option value="365">一年</option>
+            </select>
+            <select class="cwpe-ws-select" id="cwpe-ws-type" title="类型" aria-label="类型">
+              <option value="">全部类型</option>
+              <option value="scene">场景</option>
+              <option value="video">视频</option>
+              <option value="web">网页</option>
+              <option value="gif">GIF</option>
+            </select>
+          </div>
+          <div class="cwpe-ws-tags" id="cwpe-ws-tags" role="group" aria-label="标签筛选"></div>
+          <div class="cwpe-ws-notice" id="cwpe-ws-notice" hidden></div>
+          <div class="cwpe-ws-meta" id="cwpe-ws-meta"></div>
+          <div class="cwpe-grid cwpe-ws-grid" id="cwpe-ws-grid"></div>
+          <div class="cwpe-ws-dl" id="cwpe-ws-dl" hidden></div>
+          <div class="cwpe-ws-dialog" id="cwpe-ws-login" role="dialog" aria-modal="false" aria-label="Steam 登录" hidden>
+            <div class="cwpe-ws-dialog-card">
+              <div class="cwpe-ws-dlgtop">
+                <div class="cwpe-ws-dlgtabs" role="tablist">
+                  <button class="cwpe-ws-dlgtab" type="button" role="tab" data-ws="login-tab-qr">扫码登录</button>
+                  <button class="cwpe-ws-dlgtab" type="button" role="tab" data-ws="login-tab-pw">账号密码</button>
+                </div>
+                <button class="cwpe-ws-close" type="button" data-ws="login-cancel" title="关闭" aria-label="关闭登录窗口">✕</button>
+              </div>
+              <div class="cwpe-ws-qrw" id="cwpe-ws-qrw">
+                <div class="cwpe-ws-dlgtip">用手机 Steam 应用扫描二维码确认登录（二维码仅用于登录，不会保存密码）。</div>
+                <canvas class="cwpe-ws-qr" id="cwpe-ws-qr" width="0" height="0" hidden></canvas>
+                <div class="cwpe-ws-qrstatus" id="cwpe-ws-qrstatus"></div>
+                <div class="cwpe-ws-dlgbtns">
+                  <button class="cwpe-tbtn" type="button" data-ws="qr-refresh">刷新二维码</button>
+                  <button class="cwpe-tbtn" type="button" data-ws="login-cancel">取消</button>
+                </div>
+              </div>
+              <div class="cwpe-ws-pww" id="cwpe-ws-pww" hidden>
+                <div class="cwpe-ws-dlgtip">输入 Steam 账号密码，凭据只保存在本机（用于下载创意工坊物品）。</div>
+                <input class="cwpe-ws-input" id="cwpe-ws-user" type="text" placeholder="Steam 用户名或邮箱" autocomplete="username" spellcheck="false">
+                <input class="cwpe-ws-input" id="cwpe-ws-pass" type="password" placeholder="Steam 密码" autocomplete="current-password">
+                <div class="cwpe-ws-error" id="cwpe-ws-loginerr" hidden></div>
+                <div class="cwpe-ws-dlgbtns">
+                  <button class="cwpe-tbtn cwpe-ws-primary" type="button" data-ws="login-submit">登录</button>
+                  <button class="cwpe-tbtn" type="button" data-ws="login-cancel">取消</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
         <div class="cwpe-fpop" id="cwpe-fpop" role="group" aria-label="筛选壁纸" hidden></div>
       </div>
       <div class="cwpe-pane" data-pane="look" hidden>
@@ -2931,6 +3084,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     dot = panel.querySelector('#cwpe-dot');
     grid = panel.querySelector('#cwpe-grid');
     buildWallBox(); buildAppearance(); buildGlassPane(); buildRadiusPane();
+    wsHydrateControls();
     showPane(state.pane || 'wall');
     const pop = document.getElementById('cwpe-fpop');
     document.body.appendChild(pop);
@@ -2944,16 +3098,25 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     function escapePanel(e) {
       if (e.key !== 'Escape' || e.isComposing) return;
       e.stopPropagation();
+      if (ws.loginOpen) { wsCloseLogin(true); return; }
       if (!pop.hidden) { toggleFilter(false); filter.focus(); }
       else { closePanel(); nativeEntry?.focus(); }
     }
     panel.addEventListener('keydown', escapePanel);
     pop.addEventListener('keydown', escapePanel);
     panel.addEventListener('click', onPanelClick);
+    panel.addEventListener('change', onPanelChange);
+    panel.addEventListener('keydown', onWorkshopKeydown);
     panel.addEventListener('input', (e) => {
       const t = e.target;
       if (!t) return;
       if (t.type === 'range') paintRange(t);
+      if (t.id === 'cwpe-ws-q') {
+        ws.q = String(t.value || '');
+        ws.needSearch = true;
+        if (ws.searchTimer) clearTimeout(ws.searchTimer);
+        ws.searchTimer = setTimeout(() => { ws.searchTimer = 0; wsSearchNow(); }, 300);
+      }
       if (t.id === 'cwpe-q') {
         state.query = String(t.value || '').trim();
         clearTimeout(searchTimer);
@@ -3003,6 +3166,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   let panelEvents;
   function showPane(name) {
     if (!panel) return;
+    suspendAutoPreview();
     if (name && !panel.querySelector('[data-pane="' + name + '"]')) name = 'look';
     state.pane = name;
     toggleFilter(false);
@@ -3012,12 +3176,17 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     }
     for (const p of panel.querySelectorAll('[data-pane]')) p.hidden = p.getAttribute('data-pane') !== name;
     syncPane(name);
+    if (name === 'wall') resumeAutoPreview();
     if (toTop) toTop.dataset.on = name === 'wall' && wallPane().scrollTop > 320 ? '1' : '0';
   }
   function syncPane(name) {
-    if (name === 'wall') { syncWallBox(); if (gridDirty) refreshGrid(); updateHero(); syncOfficialThemeUI(); }
-    else if (name === 'look') { syncBox('look'); syncBadges(); syncModeSeg(); }
-    else { syncBox(name); }
+    if (name === 'wall') {
+      syncWallBox(); wsSyncVisible();
+      if (state.libFilter === 'workshop') wsOnShow(); else wsOnHide();
+      if (gridDirty) refreshGrid(); updateHero(); syncOfficialThemeUI();
+    }
+    else if (name === 'look') { wsOnHide(); wsSyncVisible(); syncBox('look'); syncBadges(); syncModeSeg(); }
+    else { wsOnHide(); wsSyncVisible(); syncBox(name); }
   }
   function syncAllPanes() { syncWallBox(); syncBox('look'); syncBox('glass'); syncBox('radius'); syncBadges(); syncModeSeg(); syncSegs(); syncOfficialThemeUI(); }
   function togglePanel() {
@@ -3581,6 +3750,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     }
   }
   function onPanelClick(e) {
+    const wsEl = e.target.closest('[data-ws]');
+    if (wsEl) { onWorkshopClick(wsEl, e); return; }
     const tab = e.target.closest('[data-tab]');
     if (tab) { tab.focus({preventScroll:true}); showPane(tab.getAttribute('data-tab')); return; }
     const lib = e.target.closest('[data-lib]');
@@ -3629,8 +3800,10 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   }
   function closePanel() {
     if (!panel) return;
+    suspendAutoPreview();
     closeRenameDialog();
     closeFeedbackDialog();
+    wsOnHide();
     panel.hidden = true; state.panelOpen = false;
     syncEntryState(); toggleFilter(false);
   }
@@ -3745,8 +3918,9 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   function toggleFav(id) {
     const cur = favList();
     saveCfg({ cwpeFavs: cur.includes(id) ? cur.filter((x) => x !== id) : cur.concat(id) });
-    // 收藏页里取消收藏，这一格必须消失；其余视图（全部 / 我的）成员没变，只原地改星。
-    if (state.libFilter === 'fav') keepScroll(() => refreshGrid());
+    // 合并页里取消收藏：同时属于自己的上传项仍要保留，只有不再属于合并页的格子才重排。
+    const uploads = new Set(uploadedList());
+    if (state.libFilter === 'fav' && !uploads.has(id)) keepScroll(() => refreshGrid());
     else paintStar(id);
     syncLibTabs();
   }
@@ -3776,11 +3950,21 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   }
   function setLibFilter(kind) {
     toggleFilter(false);
-    const next = ['fav', 'up', 'online'].includes(kind) ? kind : 'all';
+    if (kind === 'up') kind = 'fav';   // 旧版「我的」页签并入「收藏/我的」
+    const next = ['fav', 'online', 'workshop'].includes(kind) ? kind : 'all';
     if (next === state.libFilter) return;
     cancelScrollToTop?.();
     state.libFilter = next;
     saveCfg({ cwpeLibTab: next });
+    wsSyncVisible();
+    if (next === 'workshop') {
+      wsOnShow();
+      restorePaneOffset(wallPane(), 0);
+      syncLibTabs(); syncToTop();
+      return;
+    }
+    wsOnHide();
+    if (next !== 'online') cancelOnlineSearch();
     // 切换分类保持按钮位置，不跟随某张壁纸在新列表里的位置。
     const pane = wallPane();
     const offset = pane.scrollTop;
@@ -3837,10 +4021,9 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   }
   function filteredList(favorites) {
     let list = visibleWallpapers();
-    if (state.libFilter === 'fav') list = list.filter(w => favorites.has(w.id));
-    else if (state.libFilter === 'up') {
+    if (state.libFilter === 'fav') {
       const uploads = new Set(uploadedList());
-      list = list.filter(w => uploads.has(w.id));
+      list = list.filter(w => favorites.has(w.id) || uploads.has(w.id));
     }
     const t = state.filterType, r = state.filterRating, q = String(state.query || '').toLowerCase();
     if (t) list = list.filter((w) => w.type === t);
@@ -3857,8 +4040,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       FILTER_RATINGS.find(([v]) => v && v === state.filterRating)?.[1]].filter(Boolean).join(' · ') || '筛选';
     const setn = (sel, n) => { const el = panel.querySelector(sel); if (el) el.textContent = String(n); };
     setn('#cwpe-alln', all.length);
-    setn('#cwpe-favn', all.filter(w => favorites.has(w.id)).length);
-    setn('#cwpe-upn', all.filter(w => uploads.has(w.id)).length);
+    setn('#cwpe-favn', all.filter(w => favorites.has(w.id) || uploads.has(w.id)).length);
     panel.querySelectorAll('.cwpe-libt').forEach((b) => {
       b.setAttribute('aria-pressed', String(b.dataset.lib === state.libFilter));
       if (b.dataset.lib === state.libFilter) b.dataset.on = '1'; else delete b.dataset.on;
@@ -4413,6 +4595,18 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
 
   // ── Wallhaven 壁纸：搜索、翻页、下载到上传库 ───────────────────────────
   let onlineToken = 0;
+  let onlineCtrl = null;
+  let onlineSkeletonTimer = 0;
+  function onlineVisible() {
+    return !!(grid && !panel.hidden && state.pane === 'wall' && state.libFilter === 'online');
+  }
+  /** 取消进行中的 Wallhaven 搜索（切页 / 离开在线库 / 销毁时调用）。 */
+  function cancelOnlineSearch() {
+    onlineToken++;
+    if (onlineSkeletonTimer) { clearTimeout(onlineSkeletonTimer); onlineSkeletonTimer = 0; }
+    if (onlineCtrl) { try { onlineCtrl.abort(); } catch { /* ignore */ } onlineCtrl = null; }
+    if (state.online.loading) state.online.loading = false;
+  }
   async function searchOnline(page) {
     if (!alive()) return;
     const o = state.online;
@@ -4420,11 +4614,21 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     let pg = Math.max(1, Math.floor(Number(page)) || 1);
     if (o.loaded && o.q === q && o.lastPage >= 1 && pg > o.lastPage) pg = o.lastPage;
     const token = ++onlineToken;
+    if (onlineCtrl) { try { onlineCtrl.abort(); } catch { /* ignore */ } }
+    if (onlineSkeletonTimer) { clearTimeout(onlineSkeletonTimer); onlineSkeletonTimer = 0; }
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    onlineCtrl = ctrl;
     if (o.q !== q) { o.items = []; o.loaded = false; o.page = 1; o.lastPage = 1; }
     o.loading = true; o.error = '';
-    if (grid && !panel.hidden && state.pane === 'wall' && state.libFilter === 'online') renderOnlineGrid();
+    // 慢请求才在 120ms 后画一次「正在搜索」骨架；快请求直接一次出最终结果，避免整网格重建两次。
+    onlineSkeletonTimer = setTimeout(() => {
+      onlineSkeletonTimer = 0;
+      if (!alive() || token !== onlineToken || !o.loading) return;
+      if (onlineVisible()) renderOnlineGrid();
+    }, 120);
     try {
-      const res = await fetch(API('/cwpe/wallhaven/search?q=' + encodeURIComponent(q) + '&page=' + pg), { cache: 'no-store' });
+      const res = await fetch(API('/cwpe/wallhaven/search?q=' + encodeURIComponent(q) + '&page=' + pg),
+        ctrl ? { cache: 'no-store', signal: ctrl.signal } : { cache: 'no-store' });
       let out = {};
       try { out = await res.json(); } catch { /* ignore */ }
       if (!alive() || token !== onlineToken) return;
@@ -4435,9 +4639,14 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       o.q = q; o.loaded = true; o.loading = false; o.error = '';
     } catch (err) {
       if (!alive() || token !== onlineToken) return;
+      if (err && err.name === 'AbortError') return;
       o.loading = false; o.error = String((err && err.message) || err);
+    } finally {
+      if (onlineCtrl === ctrl) onlineCtrl = null;
+      if (onlineSkeletonTimer) { clearTimeout(onlineSkeletonTimer); onlineSkeletonTimer = 0; }
     }
-    if (grid && !panel.hidden && state.pane === 'wall' && state.libFilter === 'online') renderOnlineGrid();
+    if (!alive()) return;
+    if (onlineVisible()) renderOnlineGrid();
     else gridDirty = true;
   }
   function renderOnlineGrid() {
@@ -4461,12 +4670,15 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       item.dataset.oid = it.id; item.dataset.url = it.url;
       imp(item, { 'aspect-ratio': '16/9', 'background-color': '#2a2a31' });
       if (it.thumb) {
-        imp(item, {
-          'background-image': 'url("' + API('/cwpe/wallhaven/thumb?url=' + encodeURIComponent(it.thumb)) + '")',
-          'background-size': 'cover', 'background-position': 'center', 'background-repeat': 'no-repeat',
-        });
+        // 懒加载：只给接近视口的卡片取缩略图（沿用本地库的 <img> 方案，不再用 background-image 全量预载）。
+        const pic = document.createElement('img');
+        pic.className = 'cwpe-pic'; pic.loading = 'lazy'; pic.decoding = 'async';
+        pic.alt = ''; pic.draggable = false;
+        pic.addEventListener('error', () => pic.remove());
+        pic.src = API('/cwpe/wallhaven/thumb?url=' + encodeURIComponent(it.thumb));
+        item.appendChild(pic);
       }
-      item.innerHTML = '<div class="meta"><div class="nm">' + esc(it.resolution || ('#' + it.id)) + '</div></div>';
+      item.insertAdjacentHTML('beforeend', '<div class="meta"><div class="nm">' + esc(it.resolution || ('#' + it.id)) + '</div></div>');
       const add = mk('button', 'cwpe-onadd', '下载');
       add.type = 'button'; add.dataset.act = 'online-get';
       add.setAttribute('aria-label', '下载 ' + (it.resolution || it.id));
@@ -4519,7 +4731,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         if (!list.includes(entryId)) saveCfg({ cwpeUploaded: list.concat(entryId) });
       }
       say('已下载：' + title);
-      if (entryId) { state.libFilter = 'up'; saveCfg({ cwpeLibTab: 'up' }); }
+      if (entryId) { state.libFilter = 'fav'; saveCfg({ cwpeLibTab: 'fav' }); }
       await refreshAll();
       if (entryId) selectWallpaper(entryId);
       setTimeout(() => { if (warn && warn.textContent === '已下载：' + title) warn.hidden = true; }, 3000);
@@ -4528,6 +4740,149 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       btn.disabled = false; btn.textContent = '下载';
     }
   }
+  // ── 本地壁纸卡片动态预览：进入视口就自动播放，离屏或隐藏时释放 ──
+  const AUTO_PREVIEW_MAX = 12;
+  const autoPreview = { entries: new Map(), observer: null, active: 0 };
+  function findWallpaper(id) {
+    const list = (state.inventory && state.inventory.wallpapers) || [];
+    for (let i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return null;
+  }
+  function motionKind(w) {
+    if (!w) return '';
+    if (w.type === 'video' && w.media && (!w.mediaExt || /^(mp4|webm)$/i.test(String(w.mediaExt)))) return 'video';
+    if (w.type === 'scene' && w.sceneVideo) return 'video';
+    if (w.type === 'scene' && w.sceneLive && w.sceneLiveSrc) return 'scene';
+    return '';
+  }
+  function previewMotionFrame(w) {
+    const inv = state.inventory || {};
+    const mediaBase = String(inv.sceneMediaBase || BASE).replace(/\/+$/, '') + '/wallpaper-engine/scene-files';
+    const q = new URLSearchParams({
+      type: 'scene', fit: 'cover', sceneFps: '15', muted: 'true',
+      renderDpr: '1', autoq: '0', src: w.sceneLiveSrc, mediaBase,
+    });
+    const f = document.createElement('iframe');
+    f.className = 'cwpe-pic cwpe-motion';
+    f.dataset.motion = 'scene';
+    f.allow = 'autoplay';
+    f.setAttribute('aria-hidden', 'true');
+    f.tabIndex = -1;
+    f.src = API('/wallpaper-engine/scene-live/index.html?' + q.toString());
+    return f;
+  }
+  function makeMotionVideo(w, src) {
+    const v = document.createElement('video');
+    v.className = 'cwpe-pic cwpe-motion';
+    v.dataset.motion = 'video';
+    v.muted = true; v.defaultMuted = true; v.loop = true; v.playsInline = true; v.autoplay = true;
+    v.preload = 'auto'; v.disablePictureInPicture = true;
+    v.setAttribute('aria-hidden', 'true'); v.tabIndex = -1;
+    if (w.preview) v.poster = BASE + w.preview;
+    v.src = src;
+    return v;
+  }
+  function autoPreviewAllowed() {
+    try { return !window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (_) { return true; }
+  }
+  function autoPreviewContextOk() {
+    return !!(panel && !panel.hidden && state.pane === 'wall' && !document.hidden && alive());
+  }
+  function autoPreviewStop(entry) {
+    const el = entry.el;
+    if (!el) return;
+    entry.el = null;
+    autoPreview.active = Math.max(0, autoPreview.active - 1);
+    try {
+      if (el.tagName === 'VIDEO') { el.pause(); el.removeAttribute('src'); el.load(); }
+    } catch (_) { /* ignore */ }
+    el.remove();
+  }
+  function suspendAutoPreview() {
+    for (const entry of autoPreview.entries.values()) autoPreviewStop(entry);
+  }
+  function stopAutoPreviewAll() {
+    if (autoPreview.observer) {
+      try { autoPreview.observer.disconnect(); } catch (_) { /* ignore */ }
+      autoPreview.observer = null;
+    }
+    suspendAutoPreview();
+    autoPreview.entries.clear();
+    autoPreview.active = 0;
+  }
+  function autoPreviewStart(entry) {
+    if (entry.el || entry.failed || !entry.item.isConnected) return;
+    const kind = entry.kind;
+    const el = kind === 'video'
+      ? makeMotionVideo(entry.w, entry.w.type === 'scene' ? BASE + entry.w.sceneVideo : BASE + entry.w.media)
+      : previewMotionFrame(entry.w);
+    const meta = entry.item.querySelector('.meta');
+    if (meta && meta.parentNode === entry.item) entry.item.insertBefore(el, meta); else entry.item.appendChild(el);
+    entry.el = el;
+    autoPreview.active++;
+    if (kind === 'video') {
+      el.addEventListener('error', () => {
+        entry.failed = true;
+        if (entry.el === el) { autoPreviewStop(entry); autoPreviewPump(); }
+      }, { once: true });
+      const p = el.play();
+      if (p && p.catch) p.catch(() => {
+        if (entry.el !== el) return;
+        entry.failed = true;
+        autoPreviewStop(entry);
+        autoPreviewPump();
+      });
+    } else {
+      el.addEventListener('error', () => {
+        entry.failed = true;
+        if (entry.el === el) { autoPreviewStop(entry); autoPreviewPump(); }
+      }, { once: true });
+    }
+  }
+  function autoPreviewPump() {
+    if (!autoPreviewContextOk() || !autoPreviewAllowed()) { suspendAutoPreview(); return; }
+    for (const entry of autoPreview.entries.values()) {
+      if (entry.el && !entry.visible) autoPreviewStop(entry);
+    }
+    for (const entry of autoPreview.entries.values()) {
+      if (autoPreview.active >= AUTO_PREVIEW_MAX) break;
+      if (!entry.visible || entry.el || entry.failed || !entry.item.isConnected) continue;
+      autoPreviewStart(entry);
+    }
+  }
+  function resumeAutoPreview() {
+    if (autoPreviewContextOk()) autoPreviewPump();
+  }
+  function setupAutoPreview() {
+    if (!grid || !autoPreviewAllowed()) return;
+    const entries = new Map();
+    for (const item of grid.children) {
+      if (!item.classList || !item.classList.contains('cwpe-item')) continue;
+      const w = findWallpaper(item.dataset.wid);
+      const kind = motionKind(w);
+      if (!kind) continue;
+      entries.set(item, { item, w, kind, el: null, visible: false, failed: false });
+    }
+    if (!entries.size) return;
+    autoPreview.entries = entries;
+    autoPreview.active = 0;
+    if (!('IntersectionObserver' in window)) {
+      for (const entry of entries.values()) entry.visible = true;
+      autoPreviewPump();
+      return;
+    }
+    const root = wallPane();
+    if (!root) return;
+    const observer = new IntersectionObserver((records) => {
+      for (const record of records) {
+        const entry = autoPreview.entries.get(record.target);
+        if (entry) entry.visible = record.isIntersecting;
+      }
+      autoPreviewPump();
+    }, { root, rootMargin: '60px 0px', threshold: 0.01 });
+    autoPreview.observer = observer;
+    for (const entry of entries.values()) observer.observe(entry.item);
+  }
   let gridDirty = true;
   function refreshGrid() {
     if (!grid) return;
@@ -4535,21 +4890,22 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     // 清单可在后台更新，缩略图等到壁纸页可见再建，重开面板时复用。
     gridDirty = panel.hidden || state.pane !== 'wall';
     if (gridDirty) return;
+    stopAutoPreviewAll();
+    if (state.libFilter === 'workshop') { wsSyncVisible(); return; }
     if (state.libFilter === 'online') { renderOnlineGrid(); return; }
     const favorites = new Set(favList());
     const list = filteredList(favorites);
     const filtering = state.filterType || state.filterRating || state.query;
-    if (!list.length && (state.libFilter !== 'up' || filtering)) {
+    if (!list.length && (state.libFilter !== 'fav' || filtering)) {
       const empty = !state.inventory ? '还没连上壁纸服务'
         : filtering ? '没有符合条件的壁纸'
-        : state.libFilter === 'fav' ? '还没有收藏的壁纸，点缩略图右上角的星标试试'
         : '没有可用壁纸';
       grid.innerHTML = '<div class="cwpe-empty">' + empty + (filtering && state.inventory ?
         '<br><button class="cwpe-tbtn" data-act="clear-filters">清除搜索与筛选</button>' : '') + '</div>';
       return;
     }
     const frag = document.createDocumentFragment();
-    if (state.libFilter === 'up') {
+    if (state.libFilter === 'fav') {
       const upDir = (state.inventory && state.inventory.uploadDir) || '';
       const dirBar = mk('div', 'cwpe-updir');
       dirBar.innerHTML = '<span class="cwpe-updir-label">默认保存位置</span>'
@@ -4563,7 +4919,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       frag.appendChild(up);
     }
     if (!list.length) {
-      const tip = mk('div', 'cwpe-upempty', '还没有上传过壁纸');
+      const tip = mk('div', 'cwpe-upempty', '还没有收藏或上传过壁纸');
       frag.appendChild(tip);
     }
     const curId = state.current && state.current.id;
@@ -4571,15 +4927,18 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       const it = mk('div', 'cwpe-item' + (w.id === curId ? ' cur' : ''));
       it.dataset.wid = w.id;
       imp(it, { 'aspect-ratio': '16/9', 'background-color': '#2a2a31' });
-      if (w.preview) {
-        imp(it, {
-          'background-image': 'url("' + BASE + w.preview + '")', 'background-size': 'cover',
-          'background-position': 'center', 'background-repeat': 'no-repeat',
-        });
-      }
       it.innerHTML = '<div class="meta" style="position:absolute;left:0;right:0;bottom:0;padding:12px 7px 5px;font-size:11px;line-height:1.3;background:linear-gradient(to bottom,rgba(10,10,12,0),rgba(10,10,12,.86));">'
         + '<div class="nm" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all;color:#f0f0f2;">'
         + esc(w.title || w.id) + '</div></div>';
+      if (w.preview) {
+        // 懒加载：只给接近视口的卡片取缩略图，避免整库一起下载。
+        const pic = document.createElement('img');
+        pic.className = 'cwpe-pic'; pic.loading = 'lazy'; pic.decoding = 'async';
+        pic.alt = ''; pic.draggable = false;
+        pic.addEventListener('error', () => pic.remove());
+        pic.src = BASE + w.preview;
+        it.insertBefore(pic, it.firstChild);
+      }
       const pick = mk('button', 'cwpe-pick');
       pick.dataset.act = 'pick';
       pick.setAttribute('aria-label', '使用壁纸：' + (w.title || w.id));
@@ -4595,6 +4954,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     }
     grid.replaceChildren(frag);
     updateHero();
+    setupAutoPreview();
   }
 
   function selectWallpaper(id) {
@@ -4700,7 +5060,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       if (entryId) {
         const list = uploadedList();
         if (!list.includes(entryId)) saveCfg({ cwpeUploaded: list.concat(entryId) });
-        state.libFilter = 'up'; saveCfg({ cwpeLibTab: 'up' });
+        state.libFilter = 'fav'; saveCfg({ cwpeLibTab: 'fav' });
       }
       await refreshAll();
       toggleFilter(false);
@@ -4801,6 +5161,23 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
 
   // ── 生命周期 ────────────────────────────────────────────────────────────
   function onVisibility() {
+    // 工坊轮询只在面板可见、工坊页签激活时跑；隐藏页立刻停，回前台再拉起。
+    if (document.hidden) { suspendAutoPreview(); wsStopTicker(); }
+    else {
+      resumeAutoPreview();
+      if (wsActive()) {
+        wsStartTicker();
+        if (ws.needSearch || (!ws.loaded && !ws.loading)) wsSearch(1);
+      }
+    }
+    if (!document.hidden && playback && state.current) {
+      // 隐藏期间停掉的转码轮询，回前台后接着等（仅当确实有等待中的副本任务）。
+      const h = document.getElementById(LAYER_ID);
+      const pv = h && h.querySelector('video');
+      if (pv && pv.isConnected && /正在生成|排队中/.test(String(state.fpsNote || ''))) {
+        planTranscode(state.current, pv, Number(state.fpsTarget) || 0, playback);
+      }
+    }
     if (!cfg().pauseOnHidden) return;
     const el = document.getElementById(LAYER_ID);
     const v = el && el.querySelector('video');
@@ -5102,9 +5479,1102 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       }, 900);
     });
   }
+  /* ── Steam 创意工坊 ─────────────────────────────────────────── */
+  const WS_BASE = '/wallpaper-engine/workshop';
+  const WS_SORTS = ['trend', 'mostrecent', 'lastupdated', 'totaluniquesubscribers', 'totalfavorited', 'timecreated'];
+  const WS_DAYS = [0, 1, 7, 30, 90, 180, 365];
+  const WS_TYPES = ['', 'scene', 'video', 'web', 'gif'];
+  const WS_TYPE_NAME = { scene: '场景', video: '视频', web: '网页', gif: 'GIF' };
+  const WS_TAGS = ['Anime', 'Game', 'Landscape', 'Nature', 'Sci-Fi', 'Fantasy', 'Cyberpunk', 'Abstract', 'Pixel art', 'Relaxing', 'Music', 'Technology'];
+  const WS_TAG_LABEL = { 'Anime': '动漫', 'Game': '游戏', 'Landscape': '风景', 'Nature': '自然', 'Sci-Fi': '科幻', 'Fantasy': '奇幻', 'Cyberpunk': '赛博朋克', 'Abstract': '抽象', 'Pixel art': '像素', 'Relaxing': '放松', 'Music': '音乐', 'Technology': '科技' };
+  const WS_TASK_LABEL = { queued: '排队中', authenticating: '登录中', downloading: '下载中', installing: '安装中', done: '已完成', failed: '失败' };
+  const wsCache = new Map();
+  const ws = {
+    q: '', sort: 'trend', days: 0, type: '', tags: [],
+    items: [], page: 1, total: 0, hasMore: false, truncated: false, loaded: false, loading: false, error: '',
+    seq: 0, ctrl: null, searchTimer: 0, needSearch: false,
+    tool: null, toolErr: '', toolLoading: false,
+    install: { running: false, phase: '', progress: 0, message: '', startedAt: 0, everRunning: false },
+    progressBusy: false,
+    cred: null, credErr: '', credLoading: false,
+    loginOpen: false, loginTab: 'qr', loginErr: '', loginSubmitting: false,
+    qr: null, qrSeq: 0, qrBusy: false,
+    tasks: [], tasksInit: false, tasksBusy: false, tasksErr: '', tasksSig: '',
+    doneSeen: new Set(), starting: new Set(),
+    notice: '', noticeKind: 'info',
+    ticker: 0, nextTasks: 0, nextQr: 0, nextProgress: 0,
+  };
+
+  function wsEl(id) {
+    return panel ? panel.querySelector('#' + id) : null;
+  }
+  function wsActive() {
+    return !!(alive() && panel && !panel.hidden && state.panelOpen && state.pane === 'wall' && state.libFilter === 'workshop' && !document.hidden);
+  }
+  function wsErrText(err) {
+    const raw = String((err && err.message) || err || '未知错误');
+    if (err && err.status === 404) return '创意工坊服务不可用（后端尚未升级）';
+    if (/^HTTP 404$/.test(raw)) return '创意工坊服务不可用（后端尚未升级）';
+    if (/Failed to fetch|NetworkError|Load failed|ECONNREFUSED/.test(raw)) return '无法连接壁纸服务（127.0.0.1:9327）';
+    return raw;
+  }
+  async function wsRequest(path, opts) {
+    const o = opts || {};
+    const init = { method: o.method || 'GET', cache: 'no-store' };
+    if (o.body !== undefined) {
+      init.headers = { 'Content-Type': 'application/json' };
+      init.body = JSON.stringify(o.body);
+    }
+    let sig = o.signal || null;
+    if (typeof AbortSignal !== 'undefined' && AbortSignal.any) {
+      try { sig = AbortSignal.any([life, sig || new AbortController().signal]); } catch { /* ignore */ }
+    }
+    if (sig) init.signal = sig;
+    let res;
+    try {
+      res = await fetch(API(WS_BASE + path), init);
+    } catch (err) {
+      if (err && err.name === 'AbortError') throw err;
+      throw new Error('无法连接壁纸服务（127.0.0.1:9327）');
+    }
+    const text = await res.text();
+    let data = null;
+    if (text) { try { data = JSON.parse(text); } catch { data = null; } }
+    if (!res.ok) {
+      const msg = data && (data.error || data.message);
+      const e = new Error(msg ? String(msg) : 'HTTP ' + res.status);
+      e.status = res.status;
+      throw e;
+    }
+    return data === null ? {} : data;
+  }
+
+  function wsSyncVisible() {
+    if (!panel) return;
+    const on = state.libFilter === 'workshop';
+    const box = wsEl('cwpe-ws');
+    if (box) box.hidden = !on;
+    if (grid) grid.hidden = on;
+    const lh2 = panel.querySelector('.cwpe-lh2');
+    if (lh2) lh2.hidden = on;
+    if (on) {
+      const fpop = document.getElementById('cwpe-fpop');
+      if (fpop && !fpop.hidden) toggleFilter(false);
+    }
+  }
+  function wsSyncControls() {
+    const sort = wsEl('cwpe-ws-sort'); if (sort) sort.value = ws.sort;
+    const days = wsEl('cwpe-ws-days');
+    if (days) { days.value = String(ws.days); days.disabled = ws.sort !== 'trend'; }
+    const type = wsEl('cwpe-ws-type'); if (type) type.value = ws.type;
+  }
+  function wsHydrateControls() {
+    if (!panel) return;
+    const q = wsEl('cwpe-ws-q');
+    if (q && q.value !== ws.q) q.value = ws.q;
+    wsSyncControls();
+    wsBuildTags();
+    wsRenderMeta();
+    wsRenderAccount();
+    wsRenderTasks();
+    wsRenderLogin();
+    wsRenderNotice();
+    const g = wsEl('cwpe-ws-grid');
+    if (g) {
+      if (ws.loaded || ws.items.length) wsRenderCards(g);
+      else g.replaceChildren();
+    }
+  }
+  function wsBuildTags() {
+    const box = wsEl('cwpe-ws-tags');
+    if (!box) return;
+    const frag = document.createDocumentFragment();
+    for (const name of WS_TAGS) {
+      const on = ws.tags.includes(name);
+      const b = mk('button', 'cwpe-ws-chip', WS_TAG_LABEL[name] || name);
+      b.type = 'button';
+      b.dataset.ws = 'tag'; b.dataset.tag = name;
+      b.dataset.on = on ? '1' : '0';
+      b.setAttribute('aria-pressed', String(on));
+      frag.appendChild(b);
+    }
+    if (ws.tags.length) {
+      const c = mk('button', 'cwpe-ws-chip cwpe-ws-chip--clear', '清除标签');
+      c.type = 'button'; c.dataset.ws = 'clear-tags';
+      frag.appendChild(c);
+    }
+    box.replaceChildren(frag);
+  }
+  function wsRenderNotice() {
+    const box = wsEl('cwpe-ws-notice');
+    if (!box) return;
+    const msg = ws.notice || '';
+    box.hidden = !msg;
+    box.textContent = msg;
+    box.className = 'cwpe-ws-notice' + (msg ? ' cwpe-ws-notice--' + (ws.noticeKind || 'info') : '');
+  }
+  function wsSetNotice(msg, kind) {
+    ws.notice = String(msg || '');
+    ws.noticeKind = kind || 'info';
+    wsRenderNotice();
+  }
+
+  function wsFmtCount(n) {
+    const v = Number(n);
+    if (!Number.isFinite(v) || v <= 0) return '';
+    if (v >= 100000000) return (v / 100000000).toFixed(1).replace(/\.0$/, '') + '亿';
+    if (v >= 10000) return (v / 10000).toFixed(v >= 100000 ? 0 : 1).replace(/\.0$/, '') + '万';
+    return String(Math.round(v));
+  }
+  function wsStatsText(it) {
+    if (!it || typeof it !== 'object') return '';
+    const parts = [];
+    const subs = wsFmtCount(it.subscriptions);
+    if (subs) parts.push('订阅 ' + subs);
+    const favs = wsFmtCount(it.favorited);
+    if (favs) parts.push('收藏 ' + favs);
+    return parts.join(' · ');
+  }
+  function wsCacheTouch(qs) {
+    if (!wsCache.has(qs)) return null;
+    const v = wsCache.get(qs);
+    wsCache.delete(qs);
+    wsCache.set(qs, v);
+    return v;
+  }
+  function wsCachePut(qs, out) {
+    wsCache.set(qs, out);
+    while (wsCache.size > 16) wsCache.delete(wsCache.keys().next().value);
+  }
+  function wsQueryString(page) {
+    const p = new URLSearchParams();
+    const q = String(ws.q || '').trim();
+    if (q) p.set('q', q);
+    if (ws.type) p.set('type', ws.type);
+    p.set('sort', ws.sort || 'trend');
+    if (ws.sort === 'trend' && ws.days > 0) p.set('days', String(ws.days));
+    p.set('page', String(page));
+    for (const t of ws.tags) p.append('tag', t);
+    return p.toString();
+  }
+  function wsApplyPage(out, append) {
+    if (append && ws.items.length) {
+      const seen = new Set(ws.items.map((x) => String(x && x.id)));
+      const add = [];
+      for (const it of out.items) {
+        const k = String(it && it.id);
+        if (k && k !== 'undefined' && k !== 'null' && !seen.has(k)) { seen.add(k); add.push(it); }
+      }
+      ws.items = ws.items.concat(add);
+    } else {
+      ws.items = out.items.slice();
+    }
+    ws.total = out.total || 0;
+    ws.hasMore = !!out.hasMore;
+    ws.truncated = !!out.truncated;
+    ws.loaded = true;
+    ws.page = out.page || ws.page;
+    ws.error = '';
+  }
+  function wsSearchNow() {
+    if (ws.searchTimer) { clearTimeout(ws.searchTimer); ws.searchTimer = 0; }
+    if (wsActive()) wsSearch(1);
+    else ws.needSearch = true;
+  }
+  function wsSearch(page, append) {
+    if (!alive()) return;
+    if (!append) ws.needSearch = false;
+    const pg = Math.max(1, Math.floor(Number(page)) || 1);
+    const qs = wsQueryString(pg);
+    if (ws.ctrl) { try { ws.ctrl.abort(); } catch { /* ignore */ } ws.ctrl = null; }
+    const seq = ++ws.seq;
+    const cached = wsCacheTouch(qs);
+    if (cached) {
+      ws.loading = false;
+      wsApplyPage(cached, !!append);
+      wsRenderResults();
+      return;
+    }
+    const ctrl = new AbortController();
+    ws.ctrl = ctrl;
+    ws.loading = true; ws.error = '';
+    if (!append) {
+      ws.items = []; ws.total = 0; ws.hasMore = false; ws.truncated = false; ws.loaded = false; ws.page = pg;
+    }
+    wsRenderResults();
+    wsRequest('/search?' + qs, { signal: ctrl.signal }).then((data) => {
+      if (!alive() || seq !== ws.seq) return;
+      ws.loading = false;
+      if (ws.ctrl === ctrl) ws.ctrl = null;
+      const out = {
+        items: Array.isArray(data.items) ? data.items : [],
+        total: Math.max(0, Number(data.total) || 0),
+        hasMore: !!data.hasMore,
+        truncated: !!data.truncated,
+        page: Math.max(1, Number(data.page) || pg),
+      };
+      wsCachePut(qs, out);
+      wsApplyPage(out, !!append);
+      if (out.truncated) wsSetNotice('筛选标签组合过多，结果可能不完整。', 'warn');
+      else if (data.degraded) wsSetNotice('Steam 详情接口未返回完整数据，部分条目缺少统计信息（约 10 秒后重试可恢复）。', 'warn');
+      else if (ws.noticeKind === 'warn' && /^(筛选标签组合过多|Steam 详情接口未返回完整数据)/.test(ws.notice)) wsSetNotice('');
+      wsRenderResults();
+    }).catch((err) => {
+      if (!alive() || seq !== ws.seq) return;
+      if (err && err.name === 'AbortError') return;
+      if (ws.ctrl === ctrl) ws.ctrl = null;
+      ws.loading = false;
+      const msg = wsErrText(err);
+      if (append) { wsSetNotice('加载更多失败：' + msg, 'error'); wsRenderResults(); }
+      else { ws.error = msg; wsRenderResults(); }
+    });
+  }
+  function wsRenderMeta() {
+    const box = wsEl('cwpe-ws-meta');
+    if (!box) return;
+    const frag = document.createDocumentFragment();
+    const q = String(ws.q || '').trim();
+    let text = '';
+    let retry = false;
+    let cls = 'cwpe-ws-metatxt';
+    if (!ws.items.length && ws.loading) text = '搜索中…';
+    else if (!ws.items.length && ws.error) {
+      text = /不可用/.test(ws.error) ? ws.error : ('搜索失败：' + ws.error);
+      retry = true; cls += ' cwpe-ws-txt err';
+    } else if (!ws.loaded) text = '输入关键词搜索创意工坊壁纸';
+    else if (!ws.items.length) text = q ? ('没有匹配「' + q + '」的壁纸') : '没有结果';
+    else {
+      const shown = ws.items.length;
+      const total = ws.total || shown;
+      text = total > shown ? ('已显示 ' + shown + ' / 约 ' + total + ' 个结果') : ('共约 ' + total + ' 个结果');
+      if (ws.loading) text += ' · 加载中…';
+    }
+    frag.appendChild(mk('span', cls, text));
+    if (retry) {
+      const b = mk('button', 'cwpe-tbtn cwpe-ws-retry', '重试');
+      b.type = 'button'; b.dataset.ws = 'retry-search';
+      frag.appendChild(b);
+    }
+    box.replaceChildren(frag);
+  }
+  function wsRenderCards(g) {
+    if (!g) return;
+    const frag = document.createDocumentFragment();
+    if (!ws.items.length) {
+      if (ws.loaded && !ws.error) frag.appendChild(mk('div', 'cwpe-empty', '没有结果'));
+      g.replaceChildren(frag);
+      return;
+    }
+    for (const it of ws.items) {
+      if (!it || it.id === undefined || it.id === null) continue;
+      const id = String(it.id);
+      const title = String(it.title || ('物品 ' + id));
+      const type = String(it.type || '');
+      const card = mk('div', 'cwpe-ws-card');
+      card.dataset.wsItem = id;
+      const thumb = mk('div', 'cwpe-ws-thumb');
+      const previewUrl = String(it.previewUrl || '');
+      if (previewUrl) {
+        const img = document.createElement('img');
+        img.className = 'cwpe-pic';
+        img.loading = 'lazy'; img.decoding = 'async'; img.alt = ''; img.draggable = false;
+        img.addEventListener('error', () => {
+          if (img.isConnected) img.remove();
+          if (thumb.isConnected && !thumb.querySelector('.cwpe-ws-nophoto')) thumb.appendChild(mk('span', 'cwpe-ws-nophoto', '无预览'));
+        });
+        img.src = API(WS_BASE + '/preview?u=' + encodeURIComponent(previewUrl));
+        thumb.appendChild(img);
+      } else {
+        thumb.appendChild(mk('span', 'cwpe-ws-nophoto', '无预览'));
+      }
+      if (WS_TYPE_NAME[type]) thumb.appendChild(mk('span', 'cwpe-ws-type', WS_TYPE_NAME[type]));
+      const prog = mk('div', 'cwpe-ws-prog');
+      prog.hidden = true;
+      const bar = mk('div', 'cwpe-ws-prog-bar');
+      bar.appendChild(mk('div', 'cwpe-ws-prog-fill'));
+      prog.appendChild(bar);
+      prog.appendChild(mk('span', 'cwpe-ws-prog-label', ''));
+      thumb.appendChild(prog);
+      card.appendChild(thumb);
+      const info = mk('div', 'cwpe-ws-info');
+      const ttl = mk('div', 'cwpe-ws-title', title);
+      ttl.title = title;
+      info.appendChild(ttl);
+      info.appendChild(mk('div', 'cwpe-ws-stats', wsStatsText(it) || '—'));
+      const foot = mk('div', 'cwpe-ws-foot');
+      const dl = mk('button', 'cwpe-tbtn cwpe-ws-dlbtn', '下载');
+      dl.type = 'button';
+      dl.dataset.ws = 'download';
+      dl.dataset.itemId = id;
+      foot.appendChild(dl);
+      info.appendChild(foot);
+      card.appendChild(info);
+      frag.appendChild(card);
+    }
+    if (ws.hasMore) {
+      const more = mk('button', 'cwpe-tbtn cwpe-ws-more', ws.loading ? '加载中…' : '加载更多');
+      more.type = 'button'; more.dataset.ws = 'more';
+      more.disabled = !!ws.loading;
+      frag.appendChild(more);
+    }
+    g.replaceChildren(frag);
+  }
+  function wsRenderResults() {
+    if (!panel) return;
+    wsRenderMeta();
+    const g = wsEl('cwpe-ws-grid');
+    if (g) wsRenderCards(g);
+    wsRenderTasks();
+    wsSyncCardStates();
+  }
+  function wsDownloaded(id) {
+    const sid = String(id);
+    if ((ws.tasks || []).some((t) => t && t.status === 'done' && String(t.itemId) === sid)) return true;
+    const list = (state.inventory && state.inventory.wallpapers) || [];
+    for (const w of list) {
+      const wid = String((w && w.id) || '');
+      if (wid === 'up-dir-' + sid || wid.endsWith('-up-dir-' + sid)) return true;
+    }
+    return false;
+  }
+  function wsCardState(id) {
+    const sid = String(id);
+    if (wsDownloaded(sid)) return { state: 'done', label: '已下载', disabled: true, progress: null };
+    const task = ws.tasks.find((t) => t && String(t.itemId) === sid && t.status !== 'done' && t.status !== 'failed');
+    if (task) {
+      const st = String(task.status || '');
+      const pct = Math.max(0, Math.min(100, Number(task.progress) || 0));
+      const label = WS_TASK_LABEL[st] || '下载中';
+      const overlay = st === 'downloading' && pct > 0 ? pct + '%' : label;
+      return {
+        state: 'pending',
+        label: st === 'downloading' && pct > 0 ? '下载中 ' + pct + '%' : label,
+        disabled: true,
+        progress: st === 'downloading' || st === 'installing' ? pct : 0,
+        overlay,
+      };
+    }
+    if (ws.starting.has(sid)) return { state: 'pending', label: '入队中…', disabled: true, progress: null };
+    return { state: '', label: '下载', disabled: false, progress: null };
+  }
+  function wsSyncCardStates() {
+    const g = wsEl('cwpe-ws-grid');
+    if (!g) return;
+    for (const card of g.querySelectorAll('.cwpe-ws-card')) {
+      const id = card.dataset.wsItem || '';
+      const btn = card.querySelector('[data-ws="download"]');
+      if (!btn) continue;
+      const st = wsCardState(id);
+      btn.textContent = st.label;
+      btn.disabled = st.disabled;
+      btn.dataset.state = st.state;
+      const prog = card.querySelector('.cwpe-ws-prog');
+      if (prog) {
+        const show = st.progress !== null && st.progress !== undefined;
+        prog.hidden = !show;
+        if (show) {
+          const pct = Math.max(0, Math.min(100, Number(st.progress) || 0));
+          const indet = !(pct > 0 && pct < 100);
+          prog.classList.toggle('cwpe-ws-prog--indet', indet);
+          const fill = prog.querySelector('.cwpe-ws-prog-fill');
+          if (fill) fill.style.width = indet ? '30%' : pct + '%';
+          const label = prog.querySelector('.cwpe-ws-prog-label');
+          if (label) label.textContent = st.overlay || st.label || '';
+        }
+      }
+    }
+  }
+
+  function wsRenderAccount() {
+    const box = wsEl('cwpe-ws-acct');
+    if (!box) return;
+    const frag = document.createDocumentFragment();
+    const addRow = () => { const r = mk('div', 'cwpe-ws-acctrow'); frag.appendChild(r); return r; };
+    const addTxt = (row, text, cls) => { row.appendChild(mk('span', 'cwpe-ws-txt' + (cls ? ' ' + cls : ''), text)); };
+    const addBtn = (row, label, act) => {
+      const b = mk('button', 'cwpe-ws-acctbtn', label);
+      b.type = 'button'; b.dataset.ws = act;
+      row.appendChild(b);
+      return b;
+    };
+    const addBar = (row, pct, indet) => {
+      const bar = mk('div', 'cwpe-ws-taskbar' + (indet ? ' cwpe-ws-taskbar--indet' : ''));
+      const fill = mk('div', 'cwpe-ws-taskfill');
+      const v = Math.max(0, Math.min(100, Number(pct) || 0));
+      fill.style.width = v > 0 ? v + '%' : '30%';
+      bar.appendChild(fill);
+      row.appendChild(bar);
+    };
+    const tr = addRow();
+    const tool = ws.tool;
+    const inst = ws.install;
+    if (!tool && ws.toolErr) {
+      addTxt(tr, '下载工具状态不可用：' + ws.toolErr, 'err');
+      addBtn(tr, '重试', 'tool-refresh');
+    } else if (!tool) addTxt(tr, '正在检查下载工具…', 'pending');
+    else if (inst.running) {
+      addTxt(tr, '正在安装 DepotDownloader… ' + Math.round(Number(inst.progress) || 0) + '%', 'pending');
+      addBar(tr, inst.progress, false);
+    } else if (!tool.supported) {
+      addTxt(tr, '当前平台没有 DepotDownloader 官方构建，无法下载。', 'err');
+    } else if (!tool.installed) {
+      addTxt(tr, '下载工具：未安装', 'warn');
+      addBtn(tr, '直连下载', 'install-direct');
+      addBtn(tr, '国内加速下载', 'install-auto');
+      if (inst.phase === 'failed' && inst.message) addTxt(tr, '安装失败：' + inst.message, 'err');
+    } else {
+      addTxt(tr, '下载工具：已就绪' + (tool.version ? ' (' + tool.version + ')' : ''), 'ok');
+      addBtn(tr, '修复工具', 'repair');
+      if (ws.toolErr) addTxt(tr, '工具状态刷新失败：' + ws.toolErr, 'err');
+    }
+    const cr = addRow();
+    const cred = ws.cred;
+    if (!cred && ws.credErr) {
+      addTxt(cr, '账号状态不可用：' + ws.credErr, 'err');
+      addBtn(cr, '重试', 'cred-refresh');
+    } else if (!cred) addTxt(cr, '正在检查 Steam 登录状态…', 'pending');
+    else {
+      if (cred.configured) {
+        const verified = cred.verified === true;
+        addTxt(cr, (verified ? '已登录 Steam：' : '账号已保存·未验证：') + String(cred.username || ''), verified ? 'ok' : 'warn');
+        addBtn(cr, '清除账号', 'logout');
+        if (cred.lastError) addTxt(cr, '上次登录失败：' + String(cred.lastError), 'err');
+      } else {
+        addTxt(cr, '未登录 Steam', 'warn');
+        addBtn(cr, '扫码登录', 'login-qr');
+        addBtn(cr, '账号密码', 'login-pw');
+      }
+      if (ws.credErr) addTxt(cr, '账号操作失败：' + ws.credErr, 'err');
+    }
+    box.replaceChildren(frag);
+  }
+  async function wsRefreshTool() {
+    if (!alive()) return;
+    ws.toolLoading = true;
+    ws.toolErr = '';
+    wsRenderAccount();
+    try {
+      const t = await wsRequest('/download-tool');
+      if (!alive()) return;
+      ws.tool = (t && typeof t === 'object') ? t : {};
+    } catch (err) {
+      if (!alive()) return;
+      if (err && err.name === 'AbortError') return;
+      ws.toolErr = wsErrText(err);
+    } finally {
+      ws.toolLoading = false;
+    }
+    if (!alive()) return;
+    wsRenderAccount();
+    wsSyncCardStates();
+  }
+  async function wsRefreshCred() {
+    if (!alive()) return;
+    ws.credLoading = true;
+    ws.credErr = '';
+    wsRenderAccount();
+    try {
+      const c = await wsRequest('/credentials');
+      if (!alive()) return;
+      ws.cred = (c && typeof c === 'object') ? c : { configured: false, username: '' };
+    } catch (err) {
+      if (!alive()) return;
+      if (err && err.name === 'AbortError') return;
+      ws.credErr = wsErrText(err);
+    } finally {
+      ws.credLoading = false;
+    }
+    if (!alive()) return;
+    wsRenderAccount();
+    wsSyncCardStates();
+  }
+  async function wsInstallTool(mode, force) {
+    if (!wsActive() || ws.install.running) return;
+    ws.install = { running: true, phase: '', progress: 0, message: '', startedAt: Date.now(), everRunning: false };
+    wsRenderAccount();
+    wsStartTicker();
+    ws.nextProgress = 0;
+    try {
+      await wsRequest('/download-tool/install', { method: 'POST', body: { mode: mode === 'direct' ? 'direct' : 'auto', force: !!force } });
+    } catch (err) {
+      if (!alive()) return;
+      if (err && err.name === 'AbortError') return;
+      const msg = wsErrText(err);
+      if (/已在进行中/.test(msg)) {
+        ws.install.everRunning = true;
+      } else {
+        ws.install = { running: false, phase: 'failed', progress: 0, message: msg, startedAt: 0, everRunning: false };
+        wsRenderAccount();
+        wsSetNotice('下载工具安装失败：' + msg, 'error');
+        return;
+      }
+    }
+    if (!alive()) return;
+    wsRenderAccount();
+  }
+  async function wsPollProgress() {
+    if (!alive() || ws.progressBusy || !ws.install.running) return;
+    ws.progressBusy = true;
+    let done = false;
+    try {
+      const p = await wsRequest('/download-tool/progress');
+      if (!alive()) return;
+      const d = p && typeof p === 'object' ? p : {};
+      const running = d.running === true;
+      const inst = ws.install;
+      if (running) {
+        inst.everRunning = true;
+        inst.phase = String(d.phase || inst.phase || '');
+        inst.progress = Number(d.progress) || 0;
+        inst.message = String(d.message || '');
+        wsRenderAccount();
+        return;
+      }
+      const phase = String(d.phase || '');
+      const terminal = phase === 'done' || phase === 'failed';
+      if (!inst.everRunning && !terminal) {
+        if (Date.now() - (inst.startedAt || 0) < 5000) return;
+        ws.install = { running: false, phase: 'failed', progress: 0, message: '安装未能启动，请重试', startedAt: 0, everRunning: false };
+        wsRenderAccount();
+        wsSetNotice('下载工具安装失败：安装未能启动，请重试', 'error');
+        done = true;
+        return;
+      }
+      ws.install = {
+        running: false,
+        phase: phase || 'done',
+        progress: Number(d.progress) || (phase === 'done' ? 100 : 0),
+        message: String(d.message || ''),
+        startedAt: 0,
+        everRunning: true,
+      };
+      wsRenderAccount();
+      if (phase === 'failed') wsSetNotice('下载工具安装失败：' + (d.message || '未知错误'), 'error');
+      else { wsSetNotice('下载工具安装完成', 'ok'); wsRefreshTool(); }
+      done = true;
+    } catch (err) {
+      if (!alive() || (err && err.name === 'AbortError')) return;
+      // 进度接口瞬断：下一轮继续，超过 5 秒没有跑起来由调用方兜底。
+      const inst = ws.install;
+      if (inst.running && !inst.everRunning && Date.now() - (inst.startedAt || 0) >= 5000) {
+        ws.install = { running: false, phase: 'failed', progress: 0, message: '安装未能启动，请重试', startedAt: 0, everRunning: false };
+        wsRenderAccount();
+        wsSetNotice('下载工具安装失败：安装未能启动，请重试', 'error');
+        done = true;
+      }
+    } finally {
+      ws.progressBusy = false;
+    }
+    if (done && alive()) wsSyncCardStates();
+  }
+
+  function wsQrPending() {
+    const q = ws.qr;
+    if (!q) return false;
+    const st = String(q.status || '');
+    return st === 'pending' || st === 'idle' || st === '';
+  }
+  function wsQrStatusText(qr) {
+    if (!qr) return '正在生成二维码…';
+    const st = String(qr.statusText || '');
+    if (st === 'connecting') return '正在连接 Steam…';
+    let m = /^con(\d+)$/.exec(st);
+    if (m) return '正在连接 Steam…（第 ' + m[1] + ' 次重试）';
+    m = /^retry(\d+)$/.exec(st);
+    if (m) return '连接失败，正在自动重连…（第 ' + m[1] + ' 次）';
+    if (qr.status === 'expired') return String(qr.error || '二维码已失效，请点击“刷新二维码”');
+    if (qr.status === 'error') return String(qr.error || '获取二维码失败，请稍后重试');
+    if (qr.status === 'success') return '扫码成功';
+    if (qr.status === 'pending') return (Array.isArray(qr.qr) && qr.qr.length) ? '等待扫码…' : '正在生成二维码…';
+    return '正在生成二维码…';
+  }
+  function wsRenderLogin() {
+    const dlg = wsEl('cwpe-ws-login');
+    if (!dlg) return;
+    dlg.hidden = !ws.loginOpen;
+    if (!ws.loginOpen) return;
+    const isQr = ws.loginTab === 'qr';
+    for (const b of dlg.querySelectorAll('.cwpe-ws-dlgtab')) {
+      const on = b.getAttribute('data-ws') === (isQr ? 'login-tab-qr' : 'login-tab-pw');
+      b.dataset.on = on ? '1' : '0';
+      b.setAttribute('aria-selected', String(on));
+    }
+    const qrw = dlg.querySelector('#cwpe-ws-qrw'); if (qrw) qrw.hidden = !isQr;
+    const pww = dlg.querySelector('#cwpe-ws-pww'); if (pww) pww.hidden = isQr;
+    const err = dlg.querySelector('#cwpe-ws-loginerr');
+    if (err) { err.hidden = !ws.loginErr; err.textContent = ws.loginErr || ''; }
+    const qr = ws.qr || null;
+    const canvas = dlg.querySelector('#cwpe-ws-qr');
+    if (canvas) {
+      const lines = qr && Array.isArray(qr.qr) ? qr.qr : [];
+      if (!lines.length) {
+        canvas.hidden = true;
+        canvas.width = 0;
+        canvas.height = 0;
+        canvas.dataset.qrSig = '';
+      } else {
+        const rows = lines.length;
+        const cols = lines.reduce((m, l) => Math.max(m, Math.ceil(String(l).length / 2)), 0);
+        const sig = rows + ':' + cols + ':' + lines.join('\n');
+        if (canvas.dataset.qrSig !== sig) {
+          const scale = Math.max(2, Math.min(8, Math.floor(240 / Math.max(1, cols))));
+          canvas.width = cols * scale;
+          canvas.height = rows * scale;
+          const c2d = canvas.getContext('2d');
+          if (c2d) {
+            c2d.fillStyle = '#fff';
+            c2d.fillRect(0, 0, canvas.width, canvas.height);
+            c2d.fillStyle = '#000';
+            for (let y = 0; y < rows; y++) {
+              const line = String(lines[y] || '');
+              for (let x = 0; x < cols; x++) {
+                if (line.slice(x * 2, x * 2 + 2).indexOf('█') !== -1) c2d.fillRect(x * scale, y * scale, scale, scale);
+              }
+            }
+          }
+          canvas.dataset.qrSig = sig;
+        }
+        canvas.hidden = false;
+      }
+    }
+    const st = dlg.querySelector('#cwpe-ws-qrstatus');
+    if (st) st.textContent = wsQrStatusText(qr);
+    const submit = dlg.querySelector('[data-ws="login-submit"]');
+    if (submit) { submit.disabled = !!ws.loginSubmitting; submit.textContent = ws.loginSubmitting ? '登录中…' : '登录'; }
+  }
+  function wsApplyQr(data) {
+    const prev = ws.qr || {};
+    const d = data || {};
+    ws.qr = {
+      status: String(d.status || 'pending'),
+      qr: Array.isArray(d.qr) ? d.qr : (Array.isArray(prev.qr) ? prev.qr : null),
+      username: String(d.username || ''),
+      error: String(d.error || ''),
+      statusText: String(d.statusText || ''),
+    };
+    if (ws.qr.status === 'success') {
+      const who = ws.qr.username;
+      ws.qr = null; ws.loginOpen = false; ws.loginErr = ''; ws.qrBusy = false;
+      wsRenderLogin();
+      wsSetNotice('扫码成功，已登录 Steam' + (who ? '：' + who : ''), 'ok');
+      wsRefreshCred();
+      wsRefreshTool();
+      return;
+    }
+    wsRenderLogin();
+  }
+  async function wsQrStart() {
+    if (!wsActive()) return;
+    const seq = ++ws.qrSeq;
+    ws.qr = { status: 'idle', qr: null, username: '', error: '', statusText: 'connecting' };
+    ws.qrBusy = false;
+    wsRenderLogin();
+    try {
+      const data = await wsRequest('/login/qr/start', { method: 'POST' });
+      if (!alive() || seq !== ws.qrSeq) return;
+      wsApplyQr(data || {});
+    } catch (err) {
+      if (!alive() || seq !== ws.qrSeq) return;
+      if (err && err.name === 'AbortError') return;
+      ws.qr = { status: 'error', qr: null, username: '', error: wsErrText(err), statusText: '' };
+      wsRenderLogin();
+    }
+  }
+  async function wsPollQr() {
+    if (!alive() || ws.qrBusy || !wsQrPending()) return;
+    const seq = ws.qrSeq;
+    ws.qrBusy = true;
+    try {
+      const data = await wsRequest('/login/qr/status');
+      if (!alive() || seq !== ws.qrSeq) return;
+      wsApplyQr(data || {});
+    } catch (err) {
+      if (!alive() || seq !== ws.qrSeq) return;
+      if (err && err.name === 'AbortError') return;
+      ws.qr = { status: 'error', qr: null, username: '', error: wsErrText(err), statusText: '' };
+      wsRenderLogin();
+    } finally {
+      if (seq === ws.qrSeq) ws.qrBusy = false;
+    }
+  }
+  async function wsQrRefresh() {
+    if (!wsActive()) return;
+    ws.qrSeq++; ws.qrBusy = false;
+    try { await wsRequest('/login/qr/cancel', { method: 'POST' }); } catch { /* ignore */ }
+    if (!alive() || !ws.loginOpen || ws.loginTab !== 'qr') return;
+    wsQrStart();
+  }
+  function wsOpenLogin(tab) {
+    if (!wsActive()) return;
+    ws.loginOpen = true;
+    ws.loginTab = tab === 'pw' ? 'pw' : 'qr';
+    ws.loginErr = ''; ws.loginSubmitting = false;
+    ws.qr = null; ws.qrBusy = false; ws.qrSeq++;
+    wsRenderLogin();
+    wsStartTicker();
+    if (ws.loginTab === 'qr') wsQrStart();
+    else setTimeout(() => {
+      if (!alive() || !ws.loginOpen) return;
+      const u = wsEl('cwpe-ws-user');
+      if (u) u.focus({ preventScroll: true });
+    }, 0);
+  }
+  function wsCloseLogin(cancel) {
+    const wasQr = ws.loginOpen && ws.loginTab === 'qr';
+    ws.loginOpen = false;
+    ws.qr = null; ws.qrSeq++; ws.qrBusy = false; ws.loginErr = ''; ws.loginSubmitting = false;
+    wsRenderLogin();
+    if (cancel && wasQr) {
+      try { wsRequest('/login/qr/cancel', { method: 'POST' }).catch(() => {}); } catch { /* ignore */ }
+    }
+  }
+  async function wsSaveCreds() {
+    if (!wsActive() || ws.loginSubmitting) return;
+    const u = wsEl('cwpe-ws-user');
+    const p = wsEl('cwpe-ws-pass');
+    const username = u ? String(u.value || '').trim() : '';
+    const password = p ? String(p.value || '') : '';
+    if (!username) { ws.loginErr = '请填写 Steam 用户名'; wsRenderLogin(); return; }
+    if (!password) { ws.loginErr = '请填写 Steam 密码'; wsRenderLogin(); return; }
+    ws.loginSubmitting = true; ws.loginErr = '';
+    wsRenderLogin();
+    try {
+      const out = await wsRequest('/credentials', { method: 'POST', body: { username, password } });
+      if (!alive()) return;
+      ws.loginSubmitting = false;
+      ws.loginOpen = false;
+      if (p) p.value = '';
+      wsSetNotice('已保存 Steam 账号：' + String((out && out.username) || username), 'ok');
+      wsRenderLogin();
+      wsRefreshCred();
+      wsRefreshTool();
+    } catch (err) {
+      if (!alive()) return;
+      if (err && err.name === 'AbortError') return;
+      ws.loginSubmitting = false;
+      ws.loginErr = wsErrText(err);
+      wsRenderLogin();
+    }
+  }
+  async function wsLogout() {
+    if (!wsActive()) return;
+    wsSetNotice('');
+    try {
+      await wsRequest('/credentials', { method: 'DELETE' });
+      if (!alive()) return;
+      ws.cred = { configured: false, username: '', verified: false };
+      ws.credErr = '';
+      wsSetNotice('已清除已保存的 Steam 账号', 'ok');
+      wsRenderAccount();
+    } catch (err) {
+      if (!alive() || (err && err.name === 'AbortError')) return;
+      wsSetNotice('清除账号失败：' + wsErrText(err), 'error');
+    }
+  }
+
+  function wsRenderTasks() {
+    const box = wsEl('cwpe-ws-dl');
+    if (!box) return;
+    const active = document.activeElement;
+    if (active && active.matches && active.matches('[data-guard-input]')) return false;
+    const gvals = new Map();
+    box.querySelectorAll('.cwpe-ws-task').forEach((row) => {
+      const inp = row.querySelector('[data-guard-input]');
+      if (inp && inp.value) gvals.set(row.dataset.taskId || '', inp.value);
+    });
+    const frag = document.createDocumentFragment();
+    if (ws.tasksErr) frag.appendChild(mk('div', 'cwpe-ws-error', '下载任务状态不可用：' + ws.tasksErr));
+    for (const t of ws.tasks) {
+      if (!t) continue;
+      const id = String(t.id);
+      const st = String(t.status || '');
+      const pct = Math.max(0, Math.min(100, Number(t.progress) || 0));
+      const row = mk('div', 'cwpe-ws-task');
+      row.dataset.taskId = id;
+      const top = mk('div', 'cwpe-ws-tasktop');
+      const title = mk('span', 'cwpe-ws-tasktitle', String(t.title || ('物品 ' + (t.itemId || id))));
+      title.title = title.textContent;
+      top.appendChild(title);
+      let statusTxt = WS_TASK_LABEL[st] || st || '等待中';
+      if (st === 'downloading' && pct > 0) statusTxt += ' ' + pct + '%';
+      top.appendChild(mk('span', 'cwpe-ws-taskstatus', statusTxt));
+      row.appendChild(top);
+      if (st === 'queued' || st === 'authenticating' || st === 'downloading' || st === 'installing') {
+        const bar = mk('div', 'cwpe-ws-taskbar' + (pct > 0 ? '' : ' cwpe-ws-taskbar--indet'));
+        const fill = mk('div', 'cwpe-ws-taskfill');
+        if (pct > 0) fill.style.width = pct + '%';
+        bar.appendChild(fill);
+        row.appendChild(bar);
+      }
+      if (t.errorMsg) row.appendChild(mk('div', 'cwpe-ws-error', String(t.errorMsg)));
+      else if (st === 'failed') row.appendChild(mk('div', 'cwpe-ws-error', '下载失败'));
+      if (t.guard && t.guard.message) {
+        const g = mk('div', 'cwpe-ws-guard');
+        g.appendChild(mk('div', 'cwpe-ws-guardmsg', String(t.guard.message || '需要 Steam Guard 验证码')));
+        const inp = document.createElement('input');
+        inp.className = 'cwpe-ws-input'; inp.type = 'text'; inp.placeholder = 'Steam Guard 验证码';
+        inp.autocomplete = 'one-time-code'; inp.spellcheck = false;
+        inp.setAttribute('data-guard-input', '1');
+        inp.setAttribute('aria-label', 'Steam Guard 验证码');
+        g.appendChild(inp);
+        const gb = mk('button', 'cwpe-tbtn', '提交验证码');
+        gb.type = 'button'; gb.dataset.ws = 'guard'; gb.dataset.taskId = id;
+        g.appendChild(gb);
+        row.appendChild(g);
+      }
+      const acts = mk('div', 'cwpe-ws-taskact');
+      const addAct = (action, label) => {
+        const b = mk('button', 'cwpe-tbtn', label);
+        b.type = 'button'; b.dataset.ws = action; b.dataset.taskId = id;
+        acts.appendChild(b);
+      };
+      if (st === 'failed') { addAct('retry', '重试'); addAct('remove', '移除'); }
+      else if (st === 'done') addAct('remove', '移除');
+      else if (st === 'queued' || st === 'authenticating' || st === 'downloading') addAct('cancel', '取消');
+      else if (st === 'installing') { addAct('cancel', '取消'); }
+      row.appendChild(acts);
+      frag.appendChild(row);
+    }
+    box.replaceChildren(frag);
+    box.hidden = !(ws.tasks.length || ws.tasksErr);
+    if (gvals.size) {
+      box.querySelectorAll('.cwpe-ws-task').forEach((row) => {
+        const v = gvals.get(row.dataset.taskId || '');
+        if (!v) return;
+        const inp = row.querySelector('[data-guard-input]');
+        if (inp) inp.value = v;
+      });
+    }
+    return true;
+  }
+  /** 下载任务签名：覆盖所有展示字段与顺序；签名不变就不重建 DOM、不全卡扫描。 */
+  function wsTasksSig(list) {
+    return list.map((t) => {
+      if (!t) return '';
+      const g_kind = t.guard && t.guard.kind != null ? String(t.guard.kind) : '';
+      const g_msg = t.guard && t.guard.message != null ? String(t.guard.message) : '';
+      return [t.id, t.itemId, t.status, t.progress, t.title, t.errorMsg, t.errorCode, g_kind, g_msg].join('\u0001');
+    }).join('\u0002');
+  }
+  async function wsPollTasks() {
+    if (!alive() || ws.tasksBusy) return;
+    ws.tasksBusy = true;
+    let changed = false;
+    try {
+      const data = await wsRequest('/downloads');
+      if (!alive()) return;
+      const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+      const first = !ws.tasksInit;
+      ws.tasksInit = true;
+      ws.tasks = tasks;
+      const hadErr = !!ws.tasksErr;
+      ws.tasksErr = '';
+      const sig = wsTasksSig(tasks);
+      if (hadErr || sig !== ws.tasksSig) { ws.tasksSig = sig; changed = true; }
+      const fresh = [];
+      for (const t of tasks) {
+        if (!t || t.status !== 'done') continue;
+        const k = String(t.id);
+        if (!ws.doneSeen.has(k)) { ws.doneSeen.add(k); if (!first) fresh.push(t); }
+      }
+      if (fresh.length) {
+        const names = fresh.map((t) => String(t.title || ('#' + t.itemId))).join('、');
+        wsSetNotice('下载完成：' + names + '（已刷新壁纸库）', 'ok');
+        try { await refreshAll(); } catch { /* ignore */ }
+      }
+    } catch (err) {
+      if (!alive()) return;
+      if (err && err.name === 'AbortError') return;
+      const msg = wsErrText(err);
+      if (ws.tasksErr !== msg) { ws.tasksErr = msg; ws.tasksSig = ''; changed = true; }
+    } finally {
+      ws.tasksBusy = false;
+    }
+    if (!alive() || !changed) return;
+    // 输入框聚焦时 wsRenderTasks 不重建；重置签名让下一拍补渲染（保留输入值）。
+    if (!wsRenderTasks()) ws.tasksSig = '';
+    wsSyncCardStates();
+  }
+  async function wsTaskAction(action, id, extra) {
+    if (!wsActive()) return;
+    const num = Number(id);
+    if (!num) return;
+    const body = Object.assign({ id: num }, extra || {});
+    wsSetNotice('');
+    try {
+      await wsRequest('/downloads/' + action, { method: 'POST', body });
+    } catch (err) {
+      if (!alive() || (err && err.name === 'AbortError')) return;
+      wsSetNotice('操作失败：' + wsErrText(err), 'error');
+    }
+    if (alive()) wsPollTasks();
+  }
+  async function wsDownload(itemId) {
+    if (!wsActive()) return;
+    const id = String(itemId || '');
+    if (!/^\d{1,20}$/.test(id)) { wsSetNotice('无效的创意工坊物品 ID', 'error'); return; }
+    if (ws.starting.has(id) || wsDownloaded(id)) return;
+    if (ws.tasks.some((t) => t && String(t.itemId) === id && t.status !== 'done' && t.status !== 'failed')) return;
+    ws.starting.add(id);
+    wsSyncCardStates();
+    wsSetNotice('');
+    const it = ws.items.find((x) => x && String(x.id) === id);
+    const title = String((it && it.title) || ('workshop-' + id));
+    try {
+      await wsRequest('/download', { method: 'POST', body: { itemId: id, title } });
+      if (!alive()) return;
+      wsSetNotice('已加入下载队列：' + title, 'ok');
+    } catch (err) {
+      if (!alive() || (err && err.name === 'AbortError')) return;
+      ws.starting.delete(id);
+      wsSetNotice('下载失败：' + wsErrText(err), 'error');
+      wsSyncCardStates();
+      return;
+    }
+    ws.starting.delete(id);
+    if (!alive()) return;
+    ws.nextTasks = 0;
+    wsPollTasks();
+    wsSyncCardStates();
+  }
+
+  function wsTick() {
+    if (!alive() || !wsActive()) { wsStopTicker(); return; }
+    const now = Date.now();
+    if (now >= ws.nextTasks) {
+      // 只有真正在下载/登录（或等待 Steam Guard 输入）时才快速轮询；排队/安装阶段降频。
+      const busy = ws.tasks.some((t) => t && (t.status === 'downloading' || t.status === 'authenticating'
+        || (t.guard && t.status !== 'done' && t.status !== 'failed')));
+      const slow = ws.tasks.some((t) => t && (t.status === 'queued' || t.status === 'installing'));
+      ws.nextTasks = now + (busy ? 700 : slow ? 2500 : 2000);
+      wsPollTasks();
+    }
+    if (ws.install.running && now >= ws.nextProgress) { ws.nextProgress = now + 500; wsPollProgress(); }
+    if (ws.loginOpen && ws.loginTab === 'qr' && wsQrPending() && now >= ws.nextQr) { ws.nextQr = now + 1500; wsPollQr(); }
+  }
+  function wsStartTicker() {
+    if (!alive() || ws.ticker || !wsActive()) return;
+    ws.nextTasks = 0; ws.nextQr = 0; ws.nextProgress = 0;
+    ws.ticker = setInterval(wsTick, 250);
+    timers.add(ws.ticker);
+    wsTick();
+  }
+  function wsStopTicker() {
+    if (!ws.ticker) return;
+    clearInterval(ws.ticker);
+    timers.delete(ws.ticker);
+    ws.ticker = 0;
+  }
+  function wsOnShow() {
+    if (!alive() || !wsActive()) return;
+    wsHydrateControls();
+    if (ws.needSearch || (!ws.loaded && !ws.loading)) wsSearch(1);
+    if (!ws.tool && !ws.toolLoading) wsRefreshTool();
+    if (!ws.cred && !ws.credLoading) wsRefreshCred();
+    wsStartTicker();
+  }
+  function wsOnHide() {
+    wsStopTicker();
+    if (ws.loginOpen || ws.qr) wsCloseLogin(true);
+    if (ws.ctrl) { try { ws.ctrl.abort(); } catch { /* ignore */ } ws.ctrl = null; }
+    if (ws.loading) { ws.loading = false; ws.needSearch = true; }
+    if (ws.searchTimer) { clearTimeout(ws.searchTimer); ws.searchTimer = 0; ws.needSearch = true; }
+  }
+  function wsDispose() {
+    wsStopTicker();
+    if (ws.searchTimer) { clearTimeout(ws.searchTimer); ws.searchTimer = 0; }
+    if (ws.ctrl) { try { ws.ctrl.abort(); } catch { /* ignore */ } ws.ctrl = null; }
+    ws.qrSeq++;
+  }
+  function onPanelChange(e) {
+    const t = e.target;
+    if (!t || !t.id) return;
+    if (t.id === 'cwpe-ws-sort') {
+      ws.sort = WS_SORTS.includes(t.value) ? t.value : 'trend';
+      wsSyncControls();
+      wsSearchNow();
+    } else if (t.id === 'cwpe-ws-days') {
+      const v = Number(t.value);
+      ws.days = WS_DAYS.includes(v) ? v : 0;
+      wsSearchNow();
+    } else if (t.id === 'cwpe-ws-type') {
+      ws.type = WS_TYPES.includes(t.value) ? t.value : '';
+      wsSearchNow();
+    }
+  }
+  function onWorkshopKeydown(e) {
+    const t = e.target;
+    if (!t || !t.id) return;
+    if (t.id === 'cwpe-ws-q' && e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      wsSearchNow();
+    } else if ((t.id === 'cwpe-ws-user' || t.id === 'cwpe-ws-pass') && e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      wsSaveCreds();
+    }
+  }
+  function onWorkshopClick(el, e) {
+    const act = el.getAttribute('data-ws') || '';
+    if (act === 'tag') {
+      e.preventDefault();
+      const name = el.dataset.tag || '';
+      if (!name) return;
+      ws.tags = ws.tags.includes(name) ? ws.tags.filter((x) => x !== name) : ws.tags.concat(name);
+      wsBuildTags();
+      wsSearch(1);
+      return;
+    }
+    if (act === 'clear-tags') { e.preventDefault(); ws.tags = []; wsBuildTags(); wsSearch(1); return; }
+    if (act === 'retry-search') { wsSearch(1); return; }
+    if (act === 'more') { if (!ws.loading && ws.hasMore) wsSearch(ws.page + 1, true); return; }
+    if (act === 'download') { wsDownload(el.dataset.itemId || ''); return; }
+    if (act === 'install-direct') { wsInstallTool('direct', false); return; }
+    if (act === 'install-auto') { wsInstallTool('auto', false); return; }
+    if (act === 'repair') { wsInstallTool('auto', true); return; }
+    if (act === 'tool-refresh') { wsRefreshTool(); return; }
+    if (act === 'cred-refresh') { wsRefreshCred(); return; }
+    if (act === 'login-qr') { wsOpenLogin('qr'); return; }
+    if (act === 'login-pw') { wsOpenLogin('pw'); return; }
+    if (act === 'login-tab-qr') {
+      if (ws.loginTab !== 'qr') {
+        ws.loginTab = 'qr'; ws.loginErr = ''; ws.qr = null; ws.qrBusy = false; ws.qrSeq++;
+        wsRenderLogin();
+        wsStartTicker();
+        wsQrStart();
+      }
+      return;
+    }
+    if (act === 'login-tab-pw') {
+      ws.loginTab = 'pw'; ws.loginErr = '';
+      wsRenderLogin();
+      const u = wsEl('cwpe-ws-user');
+      if (u) u.focus({ preventScroll: true });
+      return;
+    }
+    if (act === 'login-cancel') { wsCloseLogin(true); return; }
+    if (act === 'qr-refresh') { wsQrRefresh(); return; }
+    if (act === 'login-submit') { wsSaveCreds(); return; }
+    if (act === 'logout') { wsLogout(); return; }
+    if (act === 'cancel' || act === 'retry' || act === 'remove') { wsTaskAction(act, el.dataset.taskId || ''); return; }
+    if (act === 'guard') {
+      const row = el.closest('.cwpe-ws-task');
+      const inp = row ? row.querySelector('[data-guard-input]') : null;
+      const code = inp ? String(inp.value || '').trim() : '';
+      if (!code) {
+        wsSetNotice('请输入 Steam Guard 验证码', 'error');
+        if (inp) inp.focus();
+        return;
+      }
+      wsTaskAction('guard', el.dataset.taskId || '', { code });
+      return;
+    }
+  }
+
   window.__CWPE_DISPOSE__ = () => {
     if (life.aborted) return;
     lifetime.abort();
+    try { wsDispose(); } catch { /* ignore */ }
+    try { cancelOnlineSearch(); } catch { /* ignore */ }
     for (const timer of timers) clearInterval(timer);
     for (const timer of [chromeSettle, switchTimer, glassTimer, tipTimer, updateLabelTimer, contentFrame, searchTimer, persistTimer]) clearTimeout(timer);
     for (const frame of [easeRaf, appearanceFrame, sideFrame, switchFrame, resizeFrame]) cancelAnimationFrame(frame);
@@ -5136,7 +6606,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     state.filterType = c0.cwpeFilterType || '';
     state.filterRating = c0.cwpeFilterRating || '';
     state.query = c0.cwpeFilterQuery || '';
-    state.libFilter = ['fav', 'up', 'online'].includes(c0.cwpeLibTab) ? c0.cwpeLibTab : 'all';
+    const savedLibTab = c0.cwpeLibTab === 'up' ? 'fav' : c0.cwpeLibTab;
+    state.libFilter = ['fav', 'online', 'workshop'].includes(savedLibTab) ? savedLibTab : 'all';
     window.__CWPE_RESTORE_NATIVE__ = enterNative; window.__CWPE_RESTORE_WALLPAPER__ = exitNative;
     window.__CWPE_HARD_TEARDOWN__ = hardTeardown;
     window.__CWPE_CSP_CHIP__ = (on) => { if (on) { showCspChip(); return 'shown'; } hideCspChip(); return 'hidden'; };
@@ -5211,8 +6682,11 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   function startDomGuard() {
     if (guardStarted) return;
     guardStarted = true;
+    let guardBeat = 0;
+    markGlassFlags();   // 首拍立即报告一次；之后每 10 拍（约 30s）兜底，其余靠 DOM 自愈与变更观察
     every(() => {
       if (!document.body || state.native) return;   // 一键原生：别把刚撤掉的按钮和壁纸层补回来
+      guardBeat++;
       if (window.__CWPE_CSP_BLOCKED__) {
         if (!document.querySelector('.cwpe-csp-chip')) showCspChip();
         else autoRepair();   // 胶囊在：若当时 __cwpeHost 还没绑定，这里补发修复请求（内部 30s 节流）
@@ -5221,7 +6695,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         gridDirty = true; buildUi(); syncPlayBtn(); syncTitle();
       }
       ensureNativeEntry();
-      markGlassFlags();
+      if (guardBeat % 10 === 0) markGlassFlags();
       if (state.current && !document.getElementById(LAYER_ID)) render();
       if (!state.current && !window.__CWPE_CSP_BLOCKED__ && cfg().cwpeWallpaper !== false && Date.now() - (window.__cwpeLastRefreshTry || 0) > 6000) {
         window.__cwpeLastRefreshTry = Date.now();

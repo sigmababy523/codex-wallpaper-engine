@@ -19,7 +19,7 @@
  *     老文档（用户在聊天）不动手，只挂「壁纸未加载 · 点此修复」胶囊，点一下走同一条路。
  */
 import { appendFileSync, readFileSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
@@ -38,6 +38,23 @@ const RELOAD_READY_WAIT_MS = 6000; // 重载前最多等首屏导航落地的毫
 const BRIDGE = '__cwpeHost';       // 页面 -> 注入器的回传通道（胶囊点击）
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** 单实例：同一个 injector.mjs 只留一个进程。
+ *  宿主看护和 standalone 心跳看护会各自拉起注入器，多出来的实例同时连页面、
+ *  同时重载，会把 Codex 启动导航打断（ERR_ABORTED，表现为启动报错）。 */
+function killSiblingInjectors() {
+  try {
+    const self = fileURLToPath(import.meta.url);
+    const cmd = `$self='${self.replace(/'/g, "''")}'; `
+      + `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | `
+      + `Where-Object { $_.ProcessId -ne ${process.pid} -and $_.CommandLine -and $_.CommandLine.IndexOf($self) -ge 0 } | `
+      + `ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; $_.ProcessId }`;
+    const out = execFileSync('powershell.exe', ['-NoProfile', '-Command', cmd], { encoding: 'utf8', windowsHide: true, timeout: 8000 });
+    const killed = String(out || '').trim().split(/\s+/).filter(Boolean);
+    if (killed.length) log(`发现重复注入器 pid=${killed.join(',')}，已结束，只保留本进程 ${process.pid}`);
+  } catch { /* 查询失败就照常跑 */ }
+}
+killSiblingInjectors();
 const short = (u) => String(u || '').slice(0, 40);
 
 function log(m) {

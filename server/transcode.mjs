@@ -30,6 +30,29 @@ const jobs = new Map();
 const probeCache = new Map();
 let running = false;
 
+// 目录列举短缓存：播放器一个视频会连发 3–5 个 Range 请求，每个都 readdir 全目录太浪费。
+// 只缓存 3 秒；本模块写入（renameSync）或删除（unlinkSync）产物后立刻失效，
+// 外部删除由 fileFor 里 stat 失败时失效兜底。按目录做 key，上限 16 条防无限增长。
+const DIR_CACHE_TTL_MS = 3000;
+const DIR_CACHE_MAX = 16;
+const dirListings = new Map();
+
+function invalidateDir(dir) {
+  dirListings.delete(dir);
+}
+
+function listDir(dir) {
+  const now = Date.now();
+  const hit = dirListings.get(dir);
+  if (hit && now - hit.at < DIR_CACHE_TTL_MS) return hit.names;
+  let names = [];
+  try { names = existsSync(dir) ? readdirSync(dir) : []; } catch { names = []; }
+  dirListings.delete(dir);
+  dirListings.set(dir, { at: now, names });
+  while (dirListings.size > DIR_CACHE_MAX) dirListings.delete(dirListings.keys().next().value);
+  return names;
+}
+
 function keyOf(mediaUrl, fps, maxw) {
   return createHash('sha1').update(String(mediaUrl) + '|' + String(fps) + '|' + String(maxw || 0) + '|' + ENCODE_VERSION).digest('hex').slice(0, 16);
 }
@@ -123,9 +146,10 @@ async function run(job) {
     await ffmpeg(job, args);
     if (job.cancelled) return;
     renameSync(tmp, out);
+    invalidateDir(OUT_DIR);
     job.state = 'done';
   } finally {
-    try { if (existsSync(tmp)) unlinkSync(tmp); } catch {}
+    try { if (existsSync(tmp)) { unlinkSync(tmp); invalidateDir(OUT_DIR); } } catch {}
   }
 }
 
@@ -181,9 +205,15 @@ export function fileFor(key) {
   if (!/^[0-9a-f]{16}$/.test(String(key))) return null;
   try {
     if (!existsSync(OUT_DIR)) return null;
-    const names = readdirSync(OUT_DIR).filter(n => n.startsWith(key + '-') && !n.endsWith('.part.mp4'));
+    const names = listDir(OUT_DIR).filter(n => n.startsWith(key + '-') && !n.endsWith('.part.mp4'));
     if (!names.length) return null;
     const p = join(OUT_DIR, names[0]);
-    return statSync(p).size > 4096 ? p : null;
+    try {
+      return statSync(p).size > 4096 ? p : null;
+    } catch {
+      // 缓存列表里的文件已被外部删掉：丢掉这次列举，下一次重新读盘。
+      invalidateDir(OUT_DIR);
+      return null;
+    }
   } catch { return null; }
 }
