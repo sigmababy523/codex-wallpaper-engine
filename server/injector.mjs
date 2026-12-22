@@ -34,6 +34,7 @@ const APP_BASE = 'http://127.0.0.1:' + (process.env.CODEXP_WE_PORT || 9327);
 const COLD_DOC_MS = 180000;        // 启动三分钟内的文档可以自动重载（不会打断长对话）
 const REPAIR_COOLDOWN_MS = 300000; // 修过还是被拦 -> 五分钟内不再自动修
 const MAX_AUTO_REPAIRS = 4;        // 单进程最多自动重载几次，兜底防循环
+const RELOAD_READY_WAIT_MS = 6000; // 重载前最多等首屏导航落地的毫秒数
 const BRIDGE = '__cwpeHost';       // 页面 -> 注入器的回传通道（胶囊点击）
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -283,6 +284,22 @@ async function waitReady(ms = 12000) {
 }
 
 /**
+ * 重载前必须等首屏导航落地：文档还在 loading 时 Page.reload 会把
+ * app://-/index.html?restoreLastRoute=1 的首次导航打断（ERR_ABORTED），
+ * Codex 回退到兜底页甚至启动失败。最多等 ms，超时就放弃这一轮。
+ */
+async function waitDocumentComplete(ms = RELOAD_READY_WAIT_MS) {
+  let rs = '';
+  const until = Date.now() + ms;
+  for (;;) {
+    rs = String(await ev('document.readyState', false, 3000) || '');
+    if (rs === 'complete') return { ok: true, rs };
+    if (Date.now() >= until) return { ok: false, rs: rs || 'unknown' };
+    await sleep(250);
+  }
+}
+
+/**
  * 唯一 100% 的修法：先 bypass，再重载。bypass 只对之后创建的文档生效，
  * 所以顺序不能反。重载后必须等新文档真的落地（timeOrigin 变了）再验收，
  * 否则读到的是旧文档的 blocked —— 拿这个假信号再重载就成死循环了。
@@ -305,6 +322,11 @@ async function repairReload(why, { docBornAt = 0, force = false } = {}) {
       return false;
     }
   }
+  const ready = await waitDocumentComplete();
+  if (!ready.ok) {
+    log(`跳过重载（${why}）：首屏仍在加载 readyState=${ready.rs}，交给下一轮探测`);
+    return false;
+  }
   lastReloadAt = Date.now();
   lastRepairAt = Date.now();
   if (!force) autoRepairs++;
@@ -313,7 +335,7 @@ async function repairReload(why, { docBornAt = 0, force = false } = {}) {
   try { await send('Page.setBypassCSP', { enabled: true }, 4000); bypassed = true; }
   catch (err) { log(`修复前开 bypass 失败（照试重载）：${err.message}`); }
 
-  try { await send('Page.reload', { ignoreCache: false }, 8000); }
+  try { await sleep(350); await send('Page.reload', { ignoreCache: false }, 8000); }
   catch (err) { log(`修复重载失败：${err.message}`); return false; }
   log(`已重载修复（${why}，bypass=${bypassed}）`);
 
@@ -548,7 +570,16 @@ async function satInstall(sat) {
 async function satinate(sat) {
   await satInstall(sat);
   if (await satBooted(sat)) { log(`satellite 已在 ${short(sat.url)}`); return; }
-  // 新建窗口是冷文档：bypass + 新文档脚本 + 重载，让客户端在带 bypass 的新文档里起来
+  // 新建窗口是冷文档：bypass + 新文档脚本 + 重载，让客户端在带 bypass 的新文档里起来。
+  // 与主窗口一样，首屏导航没完成时不能重载，否则会把这次导航打断。
+  let rs = '';
+  const until = Date.now() + RELOAD_READY_WAIT_MS;
+  for (;;) {
+    rs = String(await satEval(sat, 'document.readyState', 3000) || '');
+    if (rs === 'complete') break;
+    if (Date.now() >= until) { log(`satellite 跳过重载：首屏仍在加载 readyState=${rs || 'unknown'}`); return; }
+    await sleep(250);
+  }
   await satSend(sat, 'Page.reload', { ignoreCache: false }, 8000).catch((err) => log(`satellite 重载失败：${err.message}`));
 }
 
