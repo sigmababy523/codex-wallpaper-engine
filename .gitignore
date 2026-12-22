@@ -17,13 +17,9 @@ watchdog.ps1
 shot-0*.png
 shot-window.png
 
-# 截图：只保留 README 用的这几张
+# 截图：只保留 README 用的那一张
 shots/*
-!shots/hero.jpg
-!shots/native-vs-glass.jpg
-!shots/wallhaven.jpg
-!shots/glass.jpg
-!shots/look-radius.jpg
+!shots/screenshot.png
 
 # 编辑器和系统
 .vscode/

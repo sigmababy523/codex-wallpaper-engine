@@ -64,10 +64,30 @@ function gateAlive(port) {
 const LOCK_FILE = join(ROOT, 'data', 'supervisor.lock');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** 锁里记的 pid 可能早被别的进程复用（比如浏览器、助手程序），
+ *  只问「这个 pid 还活着吗」会永远待命：宿主机/注入器起不来，壁纸整片消失。
+ *  所以再核对一次它是不是本目录的 supervisor.mjs；查询失败时仍按存活处理，不抢锁。 */
+const LOCK_CHECK = new Map();
+function isSupervisorProcess(pid) {
+  if (pid === process.pid) return true;
+  const hit = LOCK_CHECK.get(pid);
+  if (hit && Date.now() - hit.at < 10000) return hit.ok;
+  let ok = true;
+  try {
+    const raw = ps(`Get-CimInstance Win32_Process -Filter "ProcessId=${pid}" | Select-Object CommandLine | ConvertTo-Json -Compress`, 8000);
+    const list = JSON.parse(raw || '[]');
+    const row = Array.isArray(list) ? list[0] : list;
+    const cl = String((row && row.CommandLine) || '');
+    if (cl) ok = cl.includes(ROOT) && /supervisor\.mjs/.test(cl);
+  } catch { /* 查询失败：保持原判断 */ }
+  LOCK_CHECK.set(pid, { at: Date.now(), ok });
+  return ok;
+}
+
 function lockOwner() {
   try {
     const pid = Number(readFileSync(LOCK_FILE, 'utf8').trim());
-    return pid && alive(pid) ? pid : 0;
+    return pid && alive(pid) && isSupervisorProcess(pid) ? pid : 0;
   } catch { return 0; }
 }
 
