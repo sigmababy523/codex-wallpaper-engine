@@ -281,6 +281,14 @@ html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass main{clip-path: none !important
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass main:is(.main-surface,[data-app-shell-main-surface],[class*="MainContentSurface"]){background: ${mainBgCss} !important;backdrop-filter: none !important;-webkit-backdrop-filter: none !important;}
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is( [class~="bg-surface"][class~="rounded-s-xl-base"], [class~="bg-surface"][class~="inset-y-0"][class~="end-0"] ){background: transparent !important;background-color: transparent !important;background-image: none !important;}
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is( [class~="bg-surface"][class~="rounded-s-xl-base"], [class~="bg-surface"][class~="inset-y-0"][class~="end-0"] )::after{display: none !important;box-shadow: none !important;background: transparent !important;}
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [data-app-shell-surface-backing], html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [data-app-shell-surface-backing]::before, html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [data-app-shell-surface-backing]::after{background: transparent !important;background-color: transparent !important;background-image: none !important;box-shadow: none !important;backdrop-filter: none !important;-webkit-backdrop-filter: none !important;}
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass aside.app-shell-left-panel [class*="threadScroller-"]{scrollbar-width: auto !important;scrollbar-color: auto !important;}
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass aside.app-shell-left-panel [class*="threadScroller-"]::-webkit-scrollbar{width: 10px !important;height: 10px !important;background: transparent !important;}
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass aside.app-shell-left-panel [class*="threadScroller-"]::-webkit-scrollbar-track{background: transparent !important;}
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass aside.app-shell-left-panel [class*="threadScroller-"]::-webkit-scrollbar-thumb{background: rgba(255,255,255,.26) !important;border-radius: 99px !important;border: 3px solid transparent !important;background-clip: content-box !important;}
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass aside.app-shell-left-panel [class*="threadScroller-"]::-webkit-scrollbar-thumb:hover{background: rgba(255,255,255,.42) !important;border: 3px solid transparent !important;background-clip: content-box !important;}
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass aside.app-shell-left-panel [class*="threadScroller-"]::-webkit-scrollbar-button{display: none !important;width: 0 !important;height: 0 !important;}
+html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass aside.app-shell-left-panel [class*="threadScroller-"]::-webkit-scrollbar-corner{background: transparent !important;}
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is([class*="shiftWithTranscript-"])::before, html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass :is([class*="shiftWithTranscript-"])::after{background: transparent !important;background-image: none !important;}
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [class*="app-shell-content-fade"]{background: transparent !important;background-image: none !important;backdrop-filter: none !important;-webkit-backdrop-filter: none !important;}
 html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass [data-sticky]::before{background: transparent !important;background-image: none !important;box-shadow: none !important;}
@@ -2432,6 +2440,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     ['aside.app-shell-left-panel', 'clear', null, null],
     ['[class*="app-shell-left-panel-width"]', 'clear', null, null],
     ['[class~="bg-surface"]', 'clear', null, (el) => el.classList.contains('rounded-s-xl-base') || (el.classList.contains('inset-y-0') && el.classList.contains('end-0'))],
+    ['[data-app-shell-surface-backing]', 'clear', null, null],
     ['[class*="app-shell-content-fade"]', 'clear', null, null],
     ['[class*="surface-nr8PSS"], [class*="background-uNUrfY"][class*="surface-"]', 'clear', null, null],
     ['[class*="background-uNUrfY"][class*="fade-"]', 'clear', null, null],

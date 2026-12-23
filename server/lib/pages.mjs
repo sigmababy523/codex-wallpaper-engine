@@ -12,6 +12,7 @@
 const MAIN_SHELL = /^(app:\/\/-\/index\.html|file:\/\/.*?(\/|\\)index\.html)/i;
 const LOCAL_WEB = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i;
 const SECONDARY = /detached-window|avatar-overlay|(^|[/?&=])pet([/?&=]|$)|overlay/i;
+const NEVER_HOST = /avatar-overlay|(^|[/?&=])pet([/?&=]|$)/i;
 const NEVER = /^(devtools:|chrome-extension:|chrome:|about:|data:|blob:)/i;
 
 /**
@@ -28,6 +29,11 @@ export function rankCodexPages(list) {
   for (const t of Array.isArray(list) ? list : []) {
     if (!t || t.type !== 'page' || typeof t.url !== 'string' || !t.webSocketDebuggerUrl) continue;
     if (NEVER.test(t.url)) continue;
+    // 头像/宠物浮层永远不是壁纸宿主：否则它先于主窗出现时会被当成主窗注入，
+    // 页面 fetch 被 CSP 挡住后在左下角留下「壁纸未加载」胶囊。它们也不该当 satellite。
+    let hostUrl = t.url;
+    try { hostUrl = decodeURIComponent(t.url); } catch { /* keep raw */ }
+    if (NEVER_HOST.test(hostUrl)) continue;
     let score = 0;
     if (SECONDARY.test(t.url)) score = 0;
     else if (MAIN_SHELL.test(t.url)) score = 100;
