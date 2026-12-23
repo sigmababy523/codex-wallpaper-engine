@@ -35,6 +35,7 @@ import { renameUploadMeta } from './upload-meta.mjs';
 import { acceptFeedback } from './feedback.mjs';
 import { searchWallhaven, fetchThumb, downloadWallhaven } from './wallhaven.mjs';
 import { installWorkshopProxyFetch, runWorkshopProxyScoped } from './workshop-proxy.mjs';
+import { startAutoPreview } from './auto-preview.mjs';
 const PORT_ROOT = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(PORT_ROOT, '..', 'data');
 const CACHE_DIR = join(PORT_ROOT, '..', 'cache');
@@ -819,6 +820,7 @@ async function main() {
     process.exit(1);
   });
 
+  let autoPreview = null;
   server.listen(PORT, HOST, () => {
     console.log(`[cwpe] wallpaper host listening on http://${HOST}:${PORT}/wallpaper-engine`);
     // 像普通桌面应用一样在后台准备更新：只下载到临时目录，不安装；
@@ -826,10 +828,17 @@ async function main() {
     if (process.env.CWPE_DISABLE_AUTO_UPDATE !== '1') {
       setTimeout(() => { void autoPrepareUpdate(join(PORT_ROOT, '..')); }, 4000).unref();
     }
+    if (process.env.CWPE_DISABLE_AUTO_PREVIEW !== '1') {
+      autoPreview = startAutoPreview({
+        base: `http://${HOST}:${PORT}`,
+        cacheDir: process.env.DSH_WE_CACHE_DIR || CACHE_DIR,
+      });
+    }
   });
 
   const shutdown = () => {
     console.log('[cwpe] shutting down');
+    try { autoPreview?.stop(); } catch { /* ignore */ }
     transcode.stopAll();
     try { ctx.teardown(); } catch (err) { console.error('[cwpe] teardown error:', err && err.message); }
     server.close(() => process.exit(0));

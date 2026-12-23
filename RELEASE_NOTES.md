@@ -2,6 +2,12 @@
 
 按版本倒序排列。安装包与历史版本见 [Releases](https://github.com/sigmababy523/codex-wallpaper-engine/releases)。
 
+## 2.3.2 · 本地壁纸动图预览
+
+- 本地壁纸库改用项目自带的 preview.gif 预览，不再挂实时视频或 WebGL 页面：不再黑屏、不用等首帧，滚动到卡片就直接播放，没有 GIF 时自动回退静态图。
+- 新增后台自动生成预览：新识别到缺少 preview.gif 的 Scene / Video / Web 壁纸时，自动用本机 Edge 或 Chrome 渲染一段短 GIF 并写回项目目录，无需 ffmpeg 或额外下载。
+- 自动生成任务只在有缺失预览时工作，限制并发，空闲与退出时释放浏览器；新预览生成后，卡片重建会自动换上新 GIF。
+
 ## 2.3.1 · 优化稳定性
 
 - 修复重启 Codex 时偶发启动报错：注入器等首屏导航完成后再重载，不再打断冷启动。

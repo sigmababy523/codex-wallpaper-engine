@@ -708,8 +708,6 @@ html.cwpe-glasspanels .cwpe-panel{background: linear-gradient(180deg, rgba(255,2
 .cwpe-tut-primary:hover{background: #3a7cf0 !important;}
 /* ── 壁纸库懒加载图 & Steam 创意工坊 ─────────────────────────── */
 .cwpe-item .cwpe-pic{position:absolute !important;inset:0 !important;width:100% !important;height:100% !important;object-fit:cover !important;display:block !important;z-index:0 !important;pointer-events:none !important;border:0 !important;margin:0 !important;padding:0 !important;background:transparent !important;}
-.cwpe-item .cwpe-motion{background:transparent !important;}
-.cwpe-item video.cwpe-motion{background:#000 !important;}
 #cwpe-grid[hidden], .cwpe-lh2[hidden]{display:none !important;}
 .cwpe-ws{display:flex !important;flex-direction:column !important;gap:9px !important;margin-top:8px !important;min-width:0 !important;}
 .cwpe-ws[hidden], .cwpe-ws-dl[hidden], .cwpe-ws-dialog[hidden], .cwpe-ws-notice[hidden], .cwpe-ws-prog[hidden], #cwpe-ws-qr[hidden], .cwpe-ws-qrw[hidden], .cwpe-ws-pww[hidden], #cwpe-ws-loginerr[hidden]{display:none !important;}
@@ -3166,7 +3164,6 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   let panelEvents;
   function showPane(name) {
     if (!panel) return;
-    suspendAutoPreview();
     if (name && !panel.querySelector('[data-pane="' + name + '"]')) name = 'look';
     state.pane = name;
     toggleFilter(false);
@@ -3176,7 +3173,6 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     }
     for (const p of panel.querySelectorAll('[data-pane]')) p.hidden = p.getAttribute('data-pane') !== name;
     syncPane(name);
-    if (name === 'wall') resumeAutoPreview();
     if (toTop) toTop.dataset.on = name === 'wall' && wallPane().scrollTop > 320 ? '1' : '0';
   }
   function syncPane(name) {
@@ -3800,7 +3796,6 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   }
   function closePanel() {
     if (!panel) return;
-    suspendAutoPreview();
     closeRenameDialog();
     closeFeedbackDialog();
     wsOnHide();
@@ -4740,148 +4735,27 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       btn.disabled = false; btn.textContent = '下载';
     }
   }
-  // ── 本地壁纸卡片动态预览：进入视口就自动播放，离屏或隐藏时释放 ──
-  const AUTO_PREVIEW_MAX = 12;
-  const autoPreview = { entries: new Map(), observer: null, active: 0 };
-  function findWallpaper(id) {
-    const list = (state.inventory && state.inventory.wallpapers) || [];
-    for (let i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
-    return null;
+  // 本地卡片和创意工坊一样用原生动图：直接取 WE 项目里的 preview.gif。
+  // 没有 GIF 的条目才回退静态缩略图；不再挂实时 <video>/<iframe>，避免首帧黑屏和卡顿。
+  // 后台自动生成 GIF 有延迟：miss 只记住 20 秒，之后重建卡片会再试一次。
+  const localGifMiss = new Map();
+  const LOCAL_GIF_MISS_MS = 20000;
+  function localGifToken(w) {
+    if (!w || w.type === 'image') return '';
+    if (w.sceneLiveSrc) return String(w.sceneLiveSrc);
+    const raw = String(w.media || w.webLiveSrc || '');
+    const m = raw.match(/\/(?:media|scene-files)\/([^/?#]+)/);
+    return m ? m[1] : '';
   }
-  function motionKind(w) {
-    if (!w) return '';
-    if (w.type === 'video' && w.media && (!w.mediaExt || /^(mp4|webm)$/i.test(String(w.mediaExt)))) return 'video';
-    if (w.type === 'scene' && w.sceneVideo) return 'video';
-    if (w.type === 'scene' && w.sceneLive && w.sceneLiveSrc) return 'scene';
-    return '';
-  }
-  function previewMotionFrame(w) {
-    const inv = state.inventory || {};
-    const mediaBase = String(inv.sceneMediaBase || BASE).replace(/\/+$/, '') + '/wallpaper-engine/scene-files';
-    const q = new URLSearchParams({
-      type: 'scene', fit: 'cover', sceneFps: '15', muted: 'true',
-      renderDpr: '1', autoq: '0', src: w.sceneLiveSrc, mediaBase,
-    });
-    const f = document.createElement('iframe');
-    f.className = 'cwpe-pic cwpe-motion';
-    f.dataset.motion = 'scene';
-    f.allow = 'autoplay';
-    f.setAttribute('aria-hidden', 'true');
-    f.tabIndex = -1;
-    f.src = API('/wallpaper-engine/scene-live/index.html?' + q.toString());
-    return f;
-  }
-  function makeMotionVideo(w, src) {
-    const v = document.createElement('video');
-    v.className = 'cwpe-pic cwpe-motion';
-    v.dataset.motion = 'video';
-    v.muted = true; v.defaultMuted = true; v.loop = true; v.playsInline = true; v.autoplay = true;
-    v.preload = 'auto'; v.disablePictureInPicture = true;
-    v.setAttribute('aria-hidden', 'true'); v.tabIndex = -1;
-    if (w.preview) v.poster = BASE + w.preview;
-    v.src = src;
-    return v;
-  }
-  function autoPreviewAllowed() {
-    try { return !window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (_) { return true; }
-  }
-  function autoPreviewContextOk() {
-    return !!(panel && !panel.hidden && state.pane === 'wall' && !document.hidden && alive());
-  }
-  function autoPreviewStop(entry) {
-    const el = entry.el;
-    if (!el) return;
-    entry.el = null;
-    autoPreview.active = Math.max(0, autoPreview.active - 1);
-    try {
-      if (el.tagName === 'VIDEO') { el.pause(); el.removeAttribute('src'); el.load(); }
-    } catch (_) { /* ignore */ }
-    el.remove();
-  }
-  function suspendAutoPreview() {
-    for (const entry of autoPreview.entries.values()) autoPreviewStop(entry);
-  }
-  function stopAutoPreviewAll() {
-    if (autoPreview.observer) {
-      try { autoPreview.observer.disconnect(); } catch (_) { /* ignore */ }
-      autoPreview.observer = null;
+  function localGifUrl(w) {
+    const token = localGifToken(w);
+    if (!token) return '';
+    const missedAt = localGifMiss.get(token);
+    if (missedAt) {
+      if (Date.now() - missedAt < LOCAL_GIF_MISS_MS) return '';
+      localGifMiss.delete(token);
     }
-    suspendAutoPreview();
-    autoPreview.entries.clear();
-    autoPreview.active = 0;
-  }
-  function autoPreviewStart(entry) {
-    if (entry.el || entry.failed || !entry.item.isConnected) return;
-    const kind = entry.kind;
-    const el = kind === 'video'
-      ? makeMotionVideo(entry.w, entry.w.type === 'scene' ? BASE + entry.w.sceneVideo : BASE + entry.w.media)
-      : previewMotionFrame(entry.w);
-    const meta = entry.item.querySelector('.meta');
-    if (meta && meta.parentNode === entry.item) entry.item.insertBefore(el, meta); else entry.item.appendChild(el);
-    entry.el = el;
-    autoPreview.active++;
-    if (kind === 'video') {
-      el.addEventListener('error', () => {
-        entry.failed = true;
-        if (entry.el === el) { autoPreviewStop(entry); autoPreviewPump(); }
-      }, { once: true });
-      const p = el.play();
-      if (p && p.catch) p.catch(() => {
-        if (entry.el !== el) return;
-        entry.failed = true;
-        autoPreviewStop(entry);
-        autoPreviewPump();
-      });
-    } else {
-      el.addEventListener('error', () => {
-        entry.failed = true;
-        if (entry.el === el) { autoPreviewStop(entry); autoPreviewPump(); }
-      }, { once: true });
-    }
-  }
-  function autoPreviewPump() {
-    if (!autoPreviewContextOk() || !autoPreviewAllowed()) { suspendAutoPreview(); return; }
-    for (const entry of autoPreview.entries.values()) {
-      if (entry.el && !entry.visible) autoPreviewStop(entry);
-    }
-    for (const entry of autoPreview.entries.values()) {
-      if (autoPreview.active >= AUTO_PREVIEW_MAX) break;
-      if (!entry.visible || entry.el || entry.failed || !entry.item.isConnected) continue;
-      autoPreviewStart(entry);
-    }
-  }
-  function resumeAutoPreview() {
-    if (autoPreviewContextOk()) autoPreviewPump();
-  }
-  function setupAutoPreview() {
-    if (!grid || !autoPreviewAllowed()) return;
-    const entries = new Map();
-    for (const item of grid.children) {
-      if (!item.classList || !item.classList.contains('cwpe-item')) continue;
-      const w = findWallpaper(item.dataset.wid);
-      const kind = motionKind(w);
-      if (!kind) continue;
-      entries.set(item, { item, w, kind, el: null, visible: false, failed: false });
-    }
-    if (!entries.size) return;
-    autoPreview.entries = entries;
-    autoPreview.active = 0;
-    if (!('IntersectionObserver' in window)) {
-      for (const entry of entries.values()) entry.visible = true;
-      autoPreviewPump();
-      return;
-    }
-    const root = wallPane();
-    if (!root) return;
-    const observer = new IntersectionObserver((records) => {
-      for (const record of records) {
-        const entry = autoPreview.entries.get(record.target);
-        if (entry) entry.visible = record.isIntersecting;
-      }
-      autoPreviewPump();
-    }, { root, rootMargin: '60px 0px', threshold: 0.01 });
-    autoPreview.observer = observer;
-    for (const entry of entries.values()) observer.observe(entry.item);
+    return BASE + '/wallpaper-engine/scene-files/' + encodeURIComponent(token) + '/preview.gif';
   }
   let gridDirty = true;
   function refreshGrid() {
@@ -4890,7 +4764,6 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     // 清单可在后台更新，缩略图等到壁纸页可见再建，重开面板时复用。
     gridDirty = panel.hidden || state.pane !== 'wall';
     if (gridDirty) return;
-    stopAutoPreviewAll();
     if (state.libFilter === 'workshop') { wsSyncVisible(); return; }
     if (state.libFilter === 'online') { renderOnlineGrid(); return; }
     const favorites = new Set(favList());
@@ -4930,13 +4803,23 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       it.innerHTML = '<div class="meta" style="position:absolute;left:0;right:0;bottom:0;padding:12px 7px 5px;font-size:11px;line-height:1.3;background:linear-gradient(to bottom,rgba(10,10,12,0),rgba(10,10,12,.86));">'
         + '<div class="nm" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all;color:#f0f0f2;">'
         + esc(w.title || w.id) + '</div></div>';
-      if (w.preview) {
+      const gifUrl = localGifUrl(w);
+      if (w.preview || gifUrl) {
         // 懒加载：只给接近视口的卡片取缩略图，避免整库一起下载。
         const pic = document.createElement('img');
         pic.className = 'cwpe-pic'; pic.loading = 'lazy'; pic.decoding = 'async';
         pic.alt = ''; pic.draggable = false;
-        pic.addEventListener('error', () => pic.remove());
-        pic.src = BASE + w.preview;
+        let fallbackTried = !gifUrl;
+        pic.addEventListener('error', () => {
+          if (!fallbackTried) {
+            fallbackTried = true;
+            const token = localGifToken(w);
+            if (token) localGifMiss.set(token, Date.now());
+            if (w.preview) { pic.src = BASE + w.preview; return; }
+          }
+          pic.remove();
+        });
+        pic.src = gifUrl || (BASE + w.preview);
         it.insertBefore(pic, it.firstChild);
       }
       const pick = mk('button', 'cwpe-pick');
@@ -4954,7 +4837,6 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     }
     grid.replaceChildren(frag);
     updateHero();
-    setupAutoPreview();
   }
 
   function selectWallpaper(id) {
@@ -5162,9 +5044,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   // ── 生命周期 ────────────────────────────────────────────────────────────
   function onVisibility() {
     // 工坊轮询只在面板可见、工坊页签激活时跑；隐藏页立刻停，回前台再拉起。
-    if (document.hidden) { suspendAutoPreview(); wsStopTicker(); }
+    if (document.hidden) { wsStopTicker(); }
     else {
-      resumeAutoPreview();
       if (wsActive()) {
         wsStartTicker();
         if (ws.needSearch || (!ws.loaded && !ws.loading)) wsSearch(1);
