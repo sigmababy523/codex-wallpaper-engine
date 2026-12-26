@@ -98,6 +98,19 @@ mkdirSync(OUT, { recursive: true });
 // ── 程序本体 ────────────────────────────────────────────────────────────────
 await copyTree(join(ROOT, 'server'), join(OUT, 'server'));
 console.log(`[build] first-party JS payload: ${scriptBytes} bytes`);
+// 反馈渠道配置不进仓库（.gitignore），但发布包必须自带，否则用户点「提建议」只会拿到 503 not-configured。
+const feedbackFile = join(OUT, 'server', 'feedback.json');
+if (!existsSync(feedbackFile)) {
+  console.error('[build] 缺少 server/feedback.json：发布包必须自带反馈渠道配置，否则「提建议」无法使用。');
+  console.error('        先放好有效的 feedback.json 再打包（该文件不进 git）。');
+  process.exit(1);
+}
+const feedbackCfg = JSON.parse(readFileSync(feedbackFile, 'utf8'));
+if (!feedbackCfg || !feedbackCfg.provider) {
+  console.error('[build] server/feedback.json 缺少 provider，反馈渠道不可用。');
+  process.exit(1);
+}
+console.log(`[build] feedback channel: ${feedbackCfg.provider}`);
 const notesMd = readFileSync(join(ROOT, 'RELEASE_NOTES.md'), 'utf8');
 const notesSection = notesMd.split(/^## /m).find((s) => s.startsWith(`${VERSION} `)) || '';
 const notesText = notesSection.split('\n').slice(1).join('\n')
