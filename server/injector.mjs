@@ -159,6 +159,7 @@ let lastReloadAt = 0;
 let lastRepairAt = 0;      // 上次「bypass + 重载」的时间戳
 let lastRepairFailed = 0;  // 上次「重载了但照样被拦」的时间戳
 let lastRepairDocBorn = 0; // 上次重载「造出来的」那个文档的 bornAt
+let lastSwapAt = 0;        // 上次「就地换客户端」的时间戳
 let curTargetId = '';      // 当前连着的 CDP target（Codex 换实例就会变）
 let firstAttach = false;   // 这个 target 的第一次接入 = 用户刚点开 Codex
 let autoRepairs = 0;
@@ -226,6 +227,26 @@ async function injectNow(tag) {
   }
   log(`${tag} -> ${p.mode}${text ? ' ' + text.slice(0, 40) : ''}`);
   return true;
+}
+
+/**
+ * 页面还好好活着时换客户端：就地重注，绝不重载页面。
+ * Codex 的渲染器重载后会重新向宿主等启动握手（appServices.startup.whenReady），
+ * 这一步在已有窗口里经常迟迟不回，主界面就卡在启动图形上，只能重启 Codex。
+ * 已加载的文档里旧客户端有释放钩子，重注就是一次干净的换班。
+ */
+async function swapClient(why, prevKey) {
+  const p = clientPayload();
+  const want = (p && p.key) || '';
+  lastSwapAt = Date.now();
+  log(`客户端已更新（页面 ${prevKey || '无 key'} -> 磁盘 ${want}）：就地换新，不重载页面（${why}）`);
+  const ok = await injectNow('客户端就地换新');
+  if (!ok) return false;
+  const st = await waitReady(8000) || await readState();
+  const good = !!(st && st.booted && !st.blocked && (!want || st.key === want));
+  if (good) log(`客户端换新完成：页面 ${st.key || '?'}（未重载页面）`);
+  else log(`客户端换新后状态异常：${JSON.stringify(st || {}).slice(0, 160)}`);
+  return good;
 }
 
 async function installBridge() {
@@ -322,6 +343,13 @@ async function waitDocumentComplete(ms = RELOAD_READY_WAIT_MS) {
  * 否则读到的是旧文档的 blocked —— 拿这个假信号再重载就成死循环了。
  */
 async function repairReload(why, { docBornAt = 0, force = false } = {}) {
+  // 主界面正常（客户端已在、没被 CSP 挡）时没有要修的东西：重载 Codex 渲染器有风险
+  // —— 渲染器重载后要重新等宿主启动握手，迟迟不回就卡在启动图形上，只能重启 Codex。
+  const now = await readState().catch(() => null);
+  if (now && now.booted && !now.blocked) {
+    log(`跳过重载（${why}）：页面主界面正常（客户端已在），重载会打断宿主启动握手`);
+    return false;
+  }
   if (Date.now() - lastReloadAt < 8000) return false;
   if (!force) {
     // 防自触发：只对「我们刚重载出来的那个文档」死心 —— 用 bornAt 精确比对。
@@ -422,10 +450,10 @@ async function prepare() {
   if (!st) { log('页面状态读不到（文档还在导航），交给探测循环'); return; }
   if (st.booted && !st.blocked) {
     // 客户端换了（升级插件、改模板）：老客户端一直活着就不会重注，改了半天看不到效果。
-    const want = payloadCache && payloadCache.key;
-    if (want && st.key && st.key !== want) {
-      log(`客户端已更新（页面 ${st.key} -> 磁盘 ${want}）：重载换新`);
-      await repairReload('客户端更新', { docBornAt: st.docBornAt || 0, force: true });
+    // 就地换新，不重载：重载 Codex 渲染器会让启动握手卡住，主界面不显示（更新后必现的那个）。
+    const want = clientPayload().key;
+    if (want && st.key !== want) {
+      await swapClient('更新后首轮准备', st.key);
       return;
     }
     log(`客户端已在（bypass=${bypassed}）`);
@@ -566,10 +594,10 @@ async function satEval(sat, expression, timeoutMs = 8000) {
   } catch (err) { return 'ERR ' + err.message; }
 }
 
-async function satBooted(sat) {
+async function satState(sat) {
   const raw = await satEval(sat, STATE_EXPR, 5000);
-  if (typeof raw !== 'string') return false;
-  try { const st = JSON.parse(raw); return !!(st && st.booted && !st.blocked); } catch { return false; }
+  if (typeof raw !== 'string') return null;
+  try { return JSON.parse(raw); } catch { return null; }
 }
 
 async function satInstall(sat) {
@@ -586,7 +614,21 @@ async function satInstall(sat) {
 
 async function satinate(sat) {
   await satInstall(sat);
-  if (await satBooted(sat)) { log(`satellite 已在 ${short(sat.url)}`); return; }
+  const st = await satState(sat);
+  const p = clientPayload();
+  const want = (p && p.key) || '';
+  if (st && st.booted && !st.blocked) {
+    if (want && st.key !== want) {
+      // 更新后其它窗口，同样就地换新，不重载（重载会把窗口的启动握手打断）。
+      log(`satellite 客户端已更新（${st.key || '无 key'} -> ${want}）：就地换新，不重载窗口`);
+      const out = await satEval(sat, p.code, p.mode === 'legacy' ? 25000 : 12000);
+      const t = String(out ?? '');
+      log(t.startsWith('EXC ') || t.startsWith('ERR ') ? `satellite 换新失败：${t.slice(0, 160)}` : `satellite 已就地换新 ${short(sat.url)}`);
+      return;
+    }
+    log(`satellite 已在 ${short(sat.url)}`);
+    return;
+  }
   // 新建窗口是冷文档：bypass + 新文档脚本 + 重载，让客户端在带 bypass 的新文档里起来。
   // 与主窗口一样，首屏导航没完成时不能重载，否则会把这次导航打断。
   let rs = '';
@@ -638,9 +680,10 @@ async function syncSatellites() {
       if (m.method === 'Page.loadEventFired') {
         // 导航后 binding 不存活，新文档脚本仍在；补 binding + 兜底注入
         satSend(sat, 'Runtime.addBinding', { name: BRIDGE }, 4000).catch(() => {});
-        satBooted(sat).then(async (ok) => {
-          if (ok) return;
+        satState(sat).then(async (st) => {
           const p = clientPayload();
+          const want = (p && p.key) || '';
+          if (st && st.booted && !st.blocked && (!want || st.key === want)) return;
           const out = await satEval(sat, p.code, p.mode === 'legacy' ? 25000 : 12000);
           const t = String(out ?? '');
           log(t.startsWith('EXC ') || t.startsWith('ERR ') ? `satellite 补注入失败：${t.slice(0, 160)}` : `satellite 补注入 ${short(page.url)}`);
@@ -672,6 +715,12 @@ async function probeAndRepair() {
     lastBlockedNote = '';
     if (st.bridge !== 'function') installBridge().catch(() => {});
     if (st.chip) ev('window.__CWPE_CSP_CHIP__ && window.__CWPE_CSP_CHIP__(false)', false, 4000).catch(() => {});
+    // 健康页面上的客户端版本落后（更新后连接晚到、换新没赶上）：就地换新补一次，节流 15s。
+    const want = clientPayload().key;
+    if (want && st.key !== want && Date.now() - lastSwapAt > 15000) {
+      log(`probe: 页面客户端版本落后（${st.key || '无 key'} -> ${want}）`);
+      await swapClient('probe 补换新', st.key);
+    }
     return true;
   }
 

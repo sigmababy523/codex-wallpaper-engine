@@ -3630,9 +3630,12 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         return;
       }
       if (st && version && st.current === version) {
-        if (btn) { btn.disabled = false; btn.textContent = `已更新到 v${version}，正在刷新…`; }
+        // 更新装好了就地交班：注入器会把这一页的客户端换新，绝不整页刷新 ——
+        // Codex 渲染器重载后要重新等宿主启动握手，迟迟不回时主界面就卡在启动图形上。
+        updateBusy = false;
         updateWatchSeq++;
-        setTimeout(() => { if (alive()) location.reload(); }, 800);
+        if (btn) { btn.disabled = false; btn.textContent = `已更新到 v${version}`; btn.title = '新版本已安装，壁纸引擎已就地换新'; }
+        try { await syncUpdateStatus(); } catch { /* ignore */ }
         return;
       }
       if (Date.now() - began > 15 * 60 * 1000) {
@@ -5139,7 +5142,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
           return;
         }
       } catch { /* ignore */ }
-      b.textContent = '正在重载…'; location.reload();
+      b.textContent = '壁纸未加载，请重启 Codex 后再试';
     });
     document.body.appendChild(b);
     cspChip = b;
