@@ -47,11 +47,12 @@ const resetClient = `
 
 /**
  * @param {string} source wallpaper-page.js 的全文
- * @param {{assetKey?: string}} [opts] assetKey 写进页面，注入器用它判断「页面里是不是这一版」
+ * @param {{assetKey?: string, lang?: 'zh' | 'en'}} [opts] assetKey 写进页面，注入器用它判断「页面里是不是这一版」
  * @returns {string} 可直接执行的表达式
  */
-export function buildPayload(source, { assetKey = '' } = {}) {
+export function buildPayload(source, { assetKey = '', lang = 'zh' } = {}) {
   if (typeof source !== 'string' || !source.trim()) throw new Error('empty client source');
+  const uiLang = lang === 'en' ? 'en' : 'zh';
   return `(() => {
   try {
     const key = ${JSON.stringify(String(assetKey))};
@@ -70,6 +71,7 @@ export function buildPayload(source, { assetKey = '' } = {}) {
     window.__CWPE_ASSET_KEY__ = key;
     window.__CWPE_INJECT_TS__ = Date.now();
     window.__CWPE_INJECT_ERROR__ = null;
+    window.__CWPE_LANG__ = ${JSON.stringify(uiLang)};
 ${source}
   } catch (e) {
     window.__CWPE_INJECT_ERROR__ = String((e && e.stack) || e);
@@ -82,13 +84,15 @@ ${source}
  * 它依赖页面能 fetch 到宿主（只在 CSP bypass 已生效的文档里可用），
  * 存在的意义是「源码文件坏了也别把整个注入链断掉」。
  */
-export function buildLegacyLoader(base) {
+export function buildLegacyLoader(base, lang = 'zh') {
+  const uiLang = lang === 'en' ? 'en' : 'zh';
   return `(async () => {
   try {
     const res = await fetch(${JSON.stringify(String(base) + '/wallpaper-engine/client.js')} + '?_=' + Date.now(), { cache: 'no-store' });
     if (!res.ok) return 'HTTP ' + res.status;
     const src = await res.text();
     ${resetClient}
+    window.__CWPE_LANG__ = ${JSON.stringify(uiLang)};
     (0, eval)(src);
     return 'ok ' + src.length;
   } catch (e) {

@@ -7,6 +7,7 @@
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import { systemProxyUrl } from './system-proxy.mjs';
+import { ui } from './i18n.mjs';
 
 const API_SEARCH = 'https://wallhaven.cc/api/v1/search';
 const UA = 'CodexWallpaper (wallhaven)';
@@ -50,7 +51,7 @@ async function fetchDirect(url, timeoutMs, outerSignal) {
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const buf = Buffer.from(await res.arrayBuffer());
-    if (!buf.length) throw new Error('空响应');
+    if (!buf.length) throw new Error(ui('空响应', 'Empty response'));
     return buf;
   } finally {
     clearTimeout(timer);
@@ -135,7 +136,7 @@ async function searchWallhavenUncached(query, page) {
   if (q) params.set('q', q);
   const buf = await getBuffer(API_SEARCH + '?' + params.toString(), 15000);
   let json;
-  try { json = JSON.parse(buf.toString('utf8')); } catch { throw new Error('Wallhaven 返回了无法解析的内容'); }
+  try { json = JSON.parse(buf.toString('utf8')); } catch { throw new Error(ui('Wallhaven 返回了无法解析的内容', 'Wallhaven returned unparseable content')); }
   const data = Array.isArray(json && json.data) ? json.data : [];
   const items = data.map((it) => ({
     id: String(it.id || ''),
@@ -206,16 +207,16 @@ function thumbPut(url, buf, ctype) {
 }
 export async function fetchThumb(rawUrl) {
   const url = safeAssetUrl(rawUrl);
-  if (!url) throw new Error('无效的图片地址');
+  if (!url) throw new Error(ui('无效的图片地址', 'Invalid image URL'));
   const hit = thumbGet(url);
   if (hit) return hit;
   let waiting = thumbInflight.get(url);
   if (!waiting) {
     waiting = (async () => {
       const buf = await getBuffer(url, 20000);
-      if (buf.length > MAX_THUMB) throw new Error('缩略图过大');
+      if (buf.length > MAX_THUMB) throw new Error(ui('缩略图过大', 'Thumbnail is too large'));
       const ctype = sniffImage(buf);
-      if (!ctype) throw new Error('不是有效的图片');
+      if (!ctype) throw new Error(ui('不是有效的图片', 'Not a valid image'));
       thumbPut(url, buf, ctype);
       return thumbCache.get(url);
     })().finally(() => { thumbInflight.delete(url); });
@@ -226,12 +227,12 @@ export async function fetchThumb(rawUrl) {
 
 export async function downloadWallhaven(rawUrl, host, port, title) {
   const url = safeAssetUrl(rawUrl);
-  if (!url) throw new Error('无效的图片地址');
+  if (!url) throw new Error(ui('无效的图片地址', 'Invalid image URL'));
   const buf = await getBuffer(url, 90000);
-  if (!buf.length) throw new Error('图片为空');
-  if (buf.length > MAX_IMAGE) throw new Error('图片过大（上限 50MB）');
+  if (!buf.length) throw new Error(ui('图片为空', 'Image is empty'));
+  if (buf.length > MAX_IMAGE) throw new Error(ui('图片过大（上限 50MB）', 'Image is too large (max 50MB)'));
   const ctype = sniffImage(buf);
-  if (ctype !== 'image/jpeg' && ctype !== 'image/png') throw new Error('只支持 JPG / PNG 图片');
+  if (ctype !== 'image/jpeg' && ctype !== 'image/png') throw new Error(ui('只支持 JPG / PNG 图片', 'Only JPG / PNG images are supported'));
   const clean = String(title || '').trim().slice(0, 60) || 'wallhaven';
   return new Promise((resolve, reject) => {
     const req = http.request({

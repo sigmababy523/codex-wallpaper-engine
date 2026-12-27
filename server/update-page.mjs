@@ -1,11 +1,81 @@
 // 更新进度页：点「立即更新」后由服务端在默认浏览器打开，独立于 Codex 页面显示下载/安装/重启进度。
-export function updatePageHtml() {
+// 页面语言在服务端生成时确定：英文界面用全英文页面，中文界面用全中文页面。
+import { getUiLanguage } from './i18n.mjs';
+
+function pageText(lang) {
+  if (lang === 'en') {
+    return {
+      title: 'Codex Wallpaper Engine · Update',
+      heading: 'Codex Wallpaper Engine',
+      subPre: 'Current version ',
+      subMid: ' → Target version ',
+      connecting: 'Connecting to the wallpaper service…',
+      noteInitial: "The wallpaper service restarts briefly during the update. You don't need to close Codex.",
+      retry: 'Retry update',
+      start: 'Start update',
+      startFailed: 'Could not start the update: ',
+      unknownError: 'Unknown error',
+      cannotConnect: 'Could not reach the wallpaper service. Please try again later.',
+      failed: 'Update failed: ',
+      failedNote: 'Check your network and try again. The downloaded part resumes automatically.',
+      downloading: 'Downloading v',
+      downloadingNote: "Once the download finishes, the update installs and the wallpaper service restarts automatically. You don't need to close Codex.",
+      installing: 'Installing v',
+      restarting: 'Restarting the wallpaper service…',
+      installingNote: 'Almost done. Please keep this page open.',
+      updated: 'Updated to v',
+      doneNote: 'Update complete. You can close this page.',
+      available: 'Version v',
+      availableTail: ' is available',
+      latest: 'You are on the latest version',
+      latestNote: 'No update needed. You can close this page.',
+      waiting: 'Waiting for the wallpaper service to restart…',
+      waitingNote: 'The service restarts briefly during the update. Please wait.',
+      unreachable: 'The wallpaper service is temporarily unreachable',
+      unreachableNote: 'Make sure the wallpaper service is running, then refresh this page.',
+    };
+  }
+  return {
+    title: 'Codex 壁纸引擎 · 更新',
+    heading: 'Codex 壁纸引擎',
+    subPre: '当前版本 ',
+    subMid: ' → 目标版本 ',
+    connecting: '正在连接壁纸服务…',
+    noteInitial: '更新期间壁纸服务会短暂重启，不需要关闭 Codex。',
+    retry: '重试更新',
+    start: '开始更新',
+    startFailed: '无法开始更新：',
+    unknownError: '未知错误',
+    cannotConnect: '无法连接壁纸服务，请稍后再试',
+    failed: '更新失败：',
+    failedNote: '请检查网络后重试，已下载的部分会自动续传。',
+    downloading: '正在下载 v',
+    downloadingNote: '下载完成后会自动安装并重启壁纸服务，不需要关闭 Codex。',
+    installing: '正在安装 v',
+    restarting: '正在重启壁纸服务…',
+    installingNote: '马上就好，请不要关闭此页面。',
+    updated: '已更新到 v',
+    doneNote: '更新完成，可以直接关闭此页面。',
+    available: '有新版本 v',
+    availableTail: ' 可用',
+    latest: '当前已是最新版本',
+    latestNote: '不需要更新，可以直接关闭此页面。',
+    waiting: '正在等待壁纸服务重启…',
+    waitingNote: '更新过程中服务会短暂重启，请稍候。',
+    unreachable: '壁纸服务暂时连不上',
+    unreachableNote: '请确认壁纸服务已启动，然后刷新本页面。',
+  };
+}
+
+export function updatePageHtml(lang = getUiLanguage()) {
+  const htmlLang = lang === 'en' ? 'en' : 'zh-CN';
+  const t = pageText(lang === 'en' ? 'en' : 'zh');
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="${htmlLang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Codex 壁纸引擎 · 更新</title>
+<title>${t.title}</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -35,17 +105,18 @@ export function updatePageHtml() {
 </head>
 <body>
 <div class="wrap">
-  <h1>Codex 壁纸引擎</h1>
-  <p class="sub">当前版本 <b id="cur">…</b> → 目标版本 <b id="lat">…</b></p>
+  <h1>${t.heading}</h1>
+  <p class="sub">${t.subPre}<b id="cur">…</b>${t.subMid}<b id="lat">…</b></p>
   <div class="notes" id="notes" hidden></div>
-  <div class="msg" id="msg">正在连接壁纸服务…</div>
+  <div class="msg" id="msg">${t.connecting}</div>
   <div class="bar"><div class="fill" id="fill"></div></div>
   <div class="meta" id="meta"></div>
-  <p class="note" id="note">更新期间壁纸服务会短暂重启，不需要关闭 Codex。</p>
-  <div class="actions"><button id="retry" hidden>重试更新</button></div>
+  <p class="note" id="note">${t.noteInitial}</p>
+  <div class="actions"><button id="retry" hidden>${t.retry}</button></div>
 </div>
 <script>
 (function () {
+  var T = ${JSON.stringify(t)};
   var cur = document.getElementById('cur');
   var lat = document.getElementById('lat');
   var msg = document.getElementById('msg');
@@ -84,9 +155,9 @@ export function updatePageHtml() {
       busy = false;
       retry.disabled = false;
       if (!out || !out.ok) {
-        setMsg('无法开始更新：' + ((out && (out.message || out.error)) || '未知错误'), 'err');
+        setMsg(T.startFailed + ((out && (out.message || out.error)) || T.unknownError), 'err');
         retry.hidden = false;
-        retry.textContent = '重试更新';
+        retry.textContent = T.retry;
         return;
       }
       retry.hidden = true;
@@ -94,7 +165,7 @@ export function updatePageHtml() {
     }).catch(function () {
       busy = false;
       retry.disabled = false;
-      setMsg('无法连接壁纸服务，请稍后再试', 'err');
+      setMsg(T.cannotConnect, 'err');
       retry.hidden = false;
     });
   }
@@ -105,49 +176,49 @@ export function updatePageHtml() {
     if (st.state === 'error') {
       fill.style.width = '0';
       meta.textContent = '';
-      setMsg('更新失败：' + (st.message || '未知错误'), 'err');
-      note.textContent = '请检查网络后重试，已下载的部分会自动续传。';
+      setMsg(T.failed + (st.message || T.unknownError), 'err');
+      note.textContent = T.failedNote;
       retry.hidden = false;
-      retry.textContent = '重试更新';
+      retry.textContent = T.retry;
       return;
     }
     if (st.state === 'downloading') {
       var pct = Math.max(0, Math.min(100, Number(st.percent) || 0));
       fill.style.width = pct + '%';
-      setMsg('正在下载 v' + (st.version || target) + ' … ' + pct + '%');
+      setMsg(T.downloading + (st.version || target) + ' … ' + pct + '%');
       meta.textContent = st.total ? fmt(st.received) + ' / ' + fmt(st.total) : '';
-      note.textContent = '下载完成后会自动安装并重启壁纸服务，不需要关闭 Codex。';
+      note.textContent = T.downloadingNote;
       retry.hidden = true;
       return;
     }
     if (st.state === 'installing' || st.state === 'restarting') {
       fill.style.width = '100%';
-      setMsg(st.state === 'installing' ? '正在安装 v' + (st.version || target) + '…' : '正在重启壁纸服务…');
+      setMsg(st.state === 'installing' ? T.installing + (st.version || target) + '…' : T.restarting);
       meta.textContent = '';
-      note.textContent = '马上就好，请不要关闭此页面。';
+      note.textContent = T.installingNote;
       retry.hidden = true;
       return;
     }
     if (target && st.current === target) {
       fill.style.width = '100%';
-      setMsg('已更新到 v' + target, 'ok');
+      setMsg(T.updated + target, 'ok');
       meta.textContent = '';
-      note.textContent = '更新完成，可以直接关闭此页面。';
+      note.textContent = T.doneNote;
       retry.hidden = true;
       return;
     }
     if (st.current && target && st.current !== target) {
       fill.style.width = '0';
-      setMsg('有新版本 v' + target + ' 可用');
+      setMsg(T.available + target + T.availableTail);
       meta.textContent = '';
       note.textContent = '';
       retry.hidden = false;
-      retry.textContent = '开始更新';
+      retry.textContent = T.start;
       return;
     }
-    setMsg('当前已是最新版本');
+    setMsg(T.latest);
     fill.style.width = '100%';
-    note.textContent = '不需要更新，可以直接关闭此页面。';
+    note.textContent = T.latestNote;
     retry.hidden = true;
   }
   var timer = null;
@@ -161,11 +232,11 @@ export function updatePageHtml() {
     }).catch(function () {
       fails++;
       var wasRunning = document.getElementById('fill').style.width;
-      setMsg('正在等待壁纸服务重启…');
-      note.textContent = '更新过程中服务会短暂重启，请稍候。';
+      setMsg(T.waiting);
+      note.textContent = T.waitingNote;
       if (fails > 300) {
-        setMsg('壁纸服务暂时连不上', 'err');
-        note.textContent = '请确认壁纸服务已启动，然后刷新本页面。';
+        setMsg(T.unreachable, 'err');
+        note.textContent = T.unreachableNote;
         return;
       }
       timer = setTimeout(poll, 1500);

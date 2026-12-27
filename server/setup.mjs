@@ -16,6 +16,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { codexMain, killCodex, portOpen, ps, waitPort } from './lib/win.mjs';
+import { ui } from './i18n.mjs';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT_HOST = Number(process.env.CODEXP_WE_PORT || 9327);
@@ -25,7 +26,7 @@ const PKG = 'OpenAI.Codex_2p2nqsd0c76g0';
 /** 1. 注册任务 + 回环豁免。要求管理员权限。 */
 function stepTasks(root = ROOT) {
   const installer = join(root, 'server', 'setup', 'install-tasks.ps1');
-  if (!existsSync(installer)) return { ok: false, detail: '找不到 server\\setup\\install-tasks.ps1' };
+  if (!existsSync(installer)) return { ok: false, detail: ui('找不到 server\\setup\\install-tasks.ps1', 'Missing server\\setup\\install-tasks.ps1') };
   try {
     execFileSync(ps_exe(), ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', installer, '-Root', root], {
       windowsHide: true, timeout: 120000,
@@ -35,9 +36,9 @@ function stepTasks(root = ROOT) {
   }
   // 回环豁免单独复核：注册脚本可能因为权限或路径问题跳过它，缺了它页面拿不到数据。
   const listed = ps('CheckNetIsolation.exe LoopbackExempt -s 2>&1 | Out-String');
-  if (listed.toLowerCase().includes(PKG.toLowerCase())) return { ok: true, detail: '计划任务已注册，回环豁免已在' };
+  if (listed.toLowerCase().includes(PKG.toLowerCase())) return { ok: true, detail: ui('计划任务已注册，回环豁免已在', 'Scheduled task registered; loopback exemption already present') };
   ps(`CheckNetIsolation.exe LoopbackExempt -a -n=${PKG}`);
-  return { ok: true, detail: '计划任务已注册，已补上回环豁免' };
+  return { ok: true, detail: ui('计划任务已注册，已补上回环豁免', 'Scheduled task registered; loopback exemption added') };
 }
 
 function ps_exe() {
@@ -61,12 +62,12 @@ async function stepStack(root = ROOT) {
     }
   }
   const ok = await waitPort(PORT_HOST, 30);
-  return { ok, detail: ok ? `壁纸宿主就绪（${PORT_HOST}）` : `壁纸宿主没起来（${PORT_HOST}）` };
+  return { ok, detail: ok ? ui(`壁纸宿主就绪（${PORT_HOST}）`, `Wallpaper host ready (${PORT_HOST})`) : ui(`壁纸宿主没起来（${PORT_HOST}）`, `Wallpaper host did not start (${PORT_HOST})`) };
 }
 
 /** 3. 带端口启动 Codex。已有端口就直接返回。 */
 async function stepCodex(root = ROOT) {
-  if (await portOpen(PORT_CDP)) return { ok: true, detail: `Codex 已带调试端口在跑（${PORT_CDP}）` };
+  if (await portOpen(PORT_CDP)) return { ok: true, detail: ui(`Codex 已带调试端口在跑（${PORT_CDP}）`, `Codex is already running with the debug port (${PORT_CDP})`) };
   try {
     const out = execFileSync(process.execPath, [join(root, 'server', 'launch-codex.mjs'), '--force'], {
       encoding: 'utf8', timeout: 90000, cwd: join(root, 'server'),
@@ -104,14 +105,14 @@ async function stepVerify(seconds = 30) {
         };
         sock.onerror = () => { clearTimeout(timer); resolve(false); };
       });
-      if (booted) return { ok: true, detail: '注入成功：页面里已经有壁纸客户端' };
+      if (booted) return { ok: true, detail: ui('注入成功：页面里已经有壁纸客户端', 'Injection succeeded: the wallpaper client is now in the page') };
     } catch { /* ignore */ }
   }
   return {
     ok: false,
     detail: sawPage
-      ? '页面在，但客户端没进来（看 injector.log）'
-      : 'CDP 上没有 app:// 页面 —— Codex 可能停在登录/加载页，登录后注入器会自动补上',
+      ? ui('页面在，但客户端没进来（看 injector.log）', 'The page is there, but the client did not load (check injector.log)')
+      : ui('CDP 上没有 app:// 页面 —— Codex 可能停在登录/加载页，登录后注入器会自动补上', 'No app:// page on CDP — Codex may be on the login/loading page; the injector will fill in after login'),
   };
 }
 
@@ -121,21 +122,21 @@ if (isMain) {
   const verifyOnly = process.argv.includes('--verify');
   const noStart = process.argv.includes('--no-start');   // 安装窗口里取消勾选「启动 Codex」时用
   const say = (s) => console.log(s);
-  const line = (r) => console.log(`  ${r.ok ? '[ok]' : '[失败]'} ${r.detail}`);
+  const line = (r) => console.log(`  ${r.ok ? '[ok]' : ui('[失败]', '[failed]')} ${r.detail}`);
   let failed = 0;
 
   if (!verifyOnly) {
-    say('1/4 注册开机自启 + 本地回环豁免');
+    say(ui('1/4 注册开机自启 + 本地回环豁免', '1/4 Register auto-start + local loopback exemption'));
     const r1 = stepTasks(ROOT); line(r1); if (!r1.ok) { process.exit(1); }
   }
-  say('2/4 启动后台服务（supervisor / 宿主 / 注入器）');
+  say(ui('2/4 启动后台服务（supervisor / 宿主 / 注入器）', '2/4 Start background services (supervisor / host / injector)'));
   const r2 = await stepStack(ROOT); line(r2); if (!r2.ok) failed++;
   if (!failed && !noStart) {
-    say('3/4 启动 Codex（带调试端口）');
+    say(ui('3/4 启动 Codex（带调试端口）', '3/4 Start Codex (with debug port)'));
     const r3 = await stepCodex(ROOT); line(r3); if (!r3.ok) failed++;
   }
   if (!failed && !noStart) {
-    say('4/4 自检注入结果');
+    say(ui('4/4 自检注入结果', '4/4 Verify injection'));
     const r4 = await stepVerify(); line(r4); if (!r4.ok) failed++;
   }
   process.exit(failed ? 2 : 0);

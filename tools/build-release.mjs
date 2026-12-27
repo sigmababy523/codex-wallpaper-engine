@@ -111,11 +111,24 @@ if (!feedbackCfg || !feedbackCfg.provider) {
   process.exit(1);
 }
 console.log(`[build] feedback channel: ${feedbackCfg.provider}`);
-const notesMd = readFileSync(join(ROOT, 'RELEASE_NOTES.md'), 'utf8');
-const notesSection = notesMd.split(/^## /m).find((s) => s.startsWith(`${VERSION} `)) || '';
-const notesText = notesSection.split('\n').slice(1).join('\n')
-  .replace(/^[-*]\s+/gm, '• ').replace(/\*\*(.+?)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1').trim().slice(0, 4000);
-writeFileSync(join(OUT, 'server', 'version.json'), JSON.stringify({ version: VERSION, notes: notesText }));
+/** 取 RELEASE_NOTES 里当前版本的段落，转成面板直接显示的纯文本（与 server/updates.mjs 的清理规则一致）。 */
+function currentNotes(md) {
+  md = md.replace(/\r\n?/g, '\n');
+  const section = md.split(/^## /m).find((s) => s.startsWith(`${VERSION} `)) || '';
+  return section.split('\n').slice(1).join('\n')
+    .replace(/^[-*]\s+/gm, '• ').replace(/\*\*(.+?)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1').trim().slice(0, 4000);
+}
+const notesText = currentNotes(readFileSync(join(ROOT, 'RELEASE_NOTES.md'), 'utf8'));
+// 英文说明：文件或当前版本段缺失时 notesEn 留空，由服务端回退中文。
+let notesEnText = '';
+const notesEnFile = join(ROOT, 'RELEASE_NOTES.en.md');
+if (existsSync(notesEnFile)) {
+  notesEnText = currentNotes(readFileSync(notesEnFile, 'utf8'));
+  if (!notesEnText) console.warn(`[build] !! RELEASE_NOTES.en.md 缺少 ${VERSION} 的发布说明，notesEn 留空`);
+} else {
+  console.warn('[build] !! 缺少 RELEASE_NOTES.en.md，notesEn 留空');
+}
+writeFileSync(join(OUT, 'server', 'version.json'), JSON.stringify({ version: VERSION, notes: notesText, notesEn: notesEnText }));
 ensureScriptBom(join(OUT, 'server', 'setup'));
 
 // ── 入口与许可 ──────────────────────────────────────────────────────────────

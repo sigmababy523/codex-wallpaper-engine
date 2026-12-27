@@ -1,6 +1,14 @@
 # 更新说明
 
-按版本倒序排列。安装包与历史版本见 [Releases](https://github.com/sigmababy523/codex-wallpaper-engine/releases)。
+按版本倒序排列。安装包与历史版本见 [Releases](https://github.com/sigmababy523/codex-wallpaper-engine/releases)。英文说明见 [RELEASE_NOTES.en.md](RELEASE_NOTES.en.md)。
+
+## 2.4.0 · 简体中文 / English 双语界面
+
+- 安装程序新增 **简体中文 / English** 语言选择；安装、卸载界面跟随所选语言。
+- 英文完整界面：客户端面板、独立更新页、安装 / 卸载界面与更新说明都提供英文，安装时选择 English 后客户端以英文显示。
+- 更新提示与发布说明按语言推送：英文界面收到英文说明，中文界面保持原有中文说明。
+- 中文界面与原有使用习惯不变。
+- 整理部分界面文案，中英文表述保持一致。
 
 ## 2.3.5 · 修复更新后主界面不显示
 

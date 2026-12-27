@@ -1,0 +1,51 @@
+Codex Wallpaper Engine · User Guide and Disclaimer
+
+This is a personal hobby project, made purely out of passion.
+
+
+1. No affiliation or technical support
+
+This project is not affiliated with OpenAI, Codex, Wallpaper Engine, or any of their affiliates, and has not been authorized, endorsed, sponsored, or supported by them. The interfaces and page structures used by the project are all local calls to publicly visible content, and the project contains no official code or resources.
+
+The author is an ordinary user, not a developer of these products, and has no internal channels. If you run into problems, the only way to solve them is to read logs and code on your own. Please do not report issues with this tool to the official channels of the above products.
+
+
+2. Completely free, with no profit
+
+This project charges no fees, has no ads, no donation links, no referral revenue, no paid versions, and no commercial licenses. It does not collect, upload, or sell any user data. The author receives no income or benefit from this project.
+
+If you obtained this installer through a paid channel, it did not come from the author. Please request a refund directly.
+
+
+3. Provided "as is"
+
+The software is provided "as is", without warranty of any kind, express or implied, including the warranties of merchantability and fitness for a particular purpose.
+
+Installing and running this software makes the following changes:
+  - Registers a scheduled task to start with Windows (CodexPP-Supervisor);
+  - Adds a local loopback exemption for Codex (otherwise the page cannot access 127.0.0.1);
+  - Injects a wallpaper and glassmorphism style layer into the Codex page;
+  - Optionally downloads a Node.js runtime into the installation directory.
+
+You assume full responsibility for any consequences of using this software, including but not limited to UI abnormalities, Codex failing to start, lost settings, system slowdown, or account risk. The author accepts no liability.
+You can uninstall at any time if you are not satisfied. Uninstalling removes the task and program files.
+
+
+4. Wallpaper assets must be yours
+
+Wallpapers come from your own Wallpaper Engine Workshop subscriptions, and copyright belongs to the original creators. This project only reads files already on your computer and does not provide, bundle, or distribute any wallpaper resources.
+Please make sure you have the appropriate rights to the assets you use. It works without connecting to Wallpaper Engine as well: you can upload your own images or videos in the panel.
+
+
+5. Code license
+
+The source code is released under the MIT License. The full text is in the LICENSE file in the installation directory.
+Third-party components: dsh-plugin-wallpaper-engine and its subpackages (MIT), Node.js (MIT). Their copyright belongs to their respective authors.
+
+
+6. You may
+
+Use, modify, and redistribute this project freely. When redistributing, please retain this statement and the LICENSE, and do not repackage it as a paid product or claim official authorization.
+
+
+Click "Next" to continue, which means you have read and accepted the statements above.

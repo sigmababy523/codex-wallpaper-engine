@@ -36,6 +36,7 @@ import { acceptFeedback } from './feedback.mjs';
 import { searchWallhaven, fetchThumb, downloadWallhaven } from './wallhaven.mjs';
 import { installWorkshopProxyFetch, runWorkshopProxyScoped } from './workshop-proxy.mjs';
 import { startAutoPreview } from './auto-preview.mjs';
+import { ui } from './i18n.mjs';
 const PORT_ROOT = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(PORT_ROOT, '..', 'data');
 const CACHE_DIR = join(PORT_ROOT, '..', 'cache');
@@ -402,18 +403,18 @@ async function main() {
       const body = await readBody(req);
       const reset = body && body.reset === true;
       const dir = reset ? defaultUploadDir() : String((body && body.dir) || '').trim();
-      if (!dir) { sendJson(res, { ok: false, error: '请输入有效的目录路径' }, 400); return; }
+      if (!dir) { sendJson(res, { ok: false, error: ui('请输入有效的目录路径', 'Please enter a valid directory path') }, 400); return; }
       let out;
       try {
         out = await postSelfJson('/wallpaper-engine/upload-dir', { dir, migrate: !(body && body.migrate === false) });
       } catch (err) {
-        sendJson(res, { ok: false, error: '切换保存位置失败：' + String((err && err.message) || err) }, 502);
+        sendJson(res, { ok: false, error: ui('切换保存位置失败：', 'Failed to change the save location: ') + String((err && err.message) || err) }, 502);
         return;
       }
       let parsed = {};
       try { parsed = JSON.parse(out.text || '{}'); } catch { /* ignore */ }
       if (out.status < 200 || out.status >= 300) {
-        sendJson(res, { ok: false, error: parsed.error || ('切换保存位置失败（HTTP ' + out.status + '）') }, out.status || 500);
+        sendJson(res, { ok: false, error: parsed.error || ui('切换保存位置失败（HTTP ' + out.status + '）', 'Failed to change the save location (HTTP ' + out.status + ')') }, out.status || 500);
         return;
       }
       const target = parsed.uploadDir || dir;
@@ -437,7 +438,7 @@ async function main() {
         } catch { /* ignore */ }
       }
       if (!dir) dir = join(DATA_DIR, 'uploads');
-      if (!dir) { sendJson(res, { ok: false, error: '还没有上传目录' }, 400); return; }
+      if (!dir) { sendJson(res, { ok: false, error: ui('还没有上传目录', 'No upload directory yet') }, 400); return; }
       try {
         const out = await renameUploadMeta(dir, body && body.id, body && body.title);
         sendJson(res, Object.assign({ ok: true }, out));
@@ -456,7 +457,7 @@ async function main() {
       const ctype = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
       const ext = UPLOAD_MIME_EXT[ctype];
       if (!ext) {
-        sendJson(res, { error: '不支持的格式：' + (ctype || '空') + '（仅支持 JPG / PNG 图片和 MP4 视频）' }, 415);
+        sendJson(res, { error: ui('不支持的格式：' + (ctype || '空') + '（仅支持 JPG / PNG 图片和 MP4 视频）', 'Unsupported format: ' + (ctype || 'empty') + ' (only JPG / PNG images and MP4 videos are supported)') }, 415);
         return;
       }
       const isVideo = ext === 'mp4';
@@ -465,7 +466,7 @@ async function main() {
       const saved = await new Promise((resolveP) => {
         const ws = createWriteStream(tmpAbs);
         let size = 0, failed = false, ended = false;
-        let timer = setTimeout(() => fail(408, '上传超时'), 60000);
+        let timer = setTimeout(() => fail(408, ui('上传超时', 'Upload timed out')), 60000);
         const cleanup = () => { try { unlinkSync(tmpAbs); } catch { /* ignore */ } };
         function fail(code, error) {
           if (failed) return;
@@ -479,14 +480,14 @@ async function main() {
           }
           resolveP(null);
         }
-        const bump = () => { clearTimeout(timer); timer = setTimeout(() => fail(408, '上传超时'), 60000); };
-        ws.on('error', () => fail(500, '上传写入失败'));
+        const bump = () => { clearTimeout(timer); timer = setTimeout(() => fail(408, ui('上传超时', 'Upload timed out')), 60000); };
+        ws.on('error', () => fail(500, ui('上传写入失败', 'Failed to write the upload')));
         req.on('data', (chunk) => {
           if (failed) return;
           bump();
           size += chunk.length;
           if (size > maxBytes) {
-            fail(413, '文件过大（' + (isVideo ? '视频上限 100MB' : '图片上限 50MB') + '）');
+            fail(413, ui('文件过大（' + (isVideo ? '视频上限 100MB' : '图片上限 50MB') + '）', 'File is too large (' + (isVideo ? 'video limit 100MB' : 'image limit 50MB') + ')'));
             return;
           }
           if (!ws.write(chunk)) req.pause();
@@ -498,20 +499,20 @@ async function main() {
           clearTimeout(timer);
           ws.end(() => resolveP({ size }));
         });
-        req.on('close', () => { if (!ended && !failed) fail(400, '上传中断'); });
-        req.on('error', () => fail(400, '上传中断'));
+        req.on('close', () => { if (!ended && !failed) fail(400, ui('上传中断', 'Upload interrupted')); });
+        req.on('error', () => fail(400, ui('上传中断', 'Upload interrupted')));
       });
       if (!saved) return;
       let bad = '';
       if (isVideo) {
         const info = mediaProbe.getMediaInfo(tmpAbs);
-        if (!info) bad = '无法读取这个 MP4 的视频信息（请使用常规 MP4，如 H.264 编码）';
-        else if (!(Number(info.duration) > 0)) bad = '无法读取这个视频的时长（请使用常规 MP4）';
-        else if (info.duration > UPLOAD_LIMITS.videoSeconds + 0.05) bad = '视频时长超出上限（' + info.duration.toFixed(1) + ' 秒，最多 ' + UPLOAD_LIMITS.videoSeconds + ' 秒）';
-        else if (info.codec && !UPLOAD_VIDEO_CODECS.has(String(info.codec).toLowerCase())) bad = '不支持的视频编码：' + info.codec + '（请导出为 H.264 / H.265 / VP9 / AV1 的 MP4）';
-        else if ((Number(info.width) || 0) > UPLOAD_LIMITS.videoWidth || (Number(info.height) || 0) > UPLOAD_LIMITS.videoHeight) bad = '视频分辨率超出上限（最多 ' + UPLOAD_LIMITS.videoWidth + '×' + UPLOAD_LIMITS.videoHeight + '）';
+        if (!info) bad = ui('无法读取这个 MP4 的视频信息（请使用常规 MP4，如 H.264 编码）', 'Cannot read video info from this MP4 (please use a standard MP4, e.g. H.264)');
+        else if (!(Number(info.duration) > 0)) bad = ui('无法读取这个视频的时长（请使用常规 MP4）', 'Cannot read the duration of this video (please use a standard MP4)');
+        else if (info.duration > UPLOAD_LIMITS.videoSeconds + 0.05) bad = ui('视频时长超出上限（' + info.duration.toFixed(1) + ' 秒，最多 ' + UPLOAD_LIMITS.videoSeconds + ' 秒）', 'Video duration exceeds the limit (' + info.duration.toFixed(1) + 's, max ' + UPLOAD_LIMITS.videoSeconds + 's)');
+        else if (info.codec && !UPLOAD_VIDEO_CODECS.has(String(info.codec).toLowerCase())) bad = ui('不支持的视频编码：' + info.codec + '（请导出为 H.264 / H.265 / VP9 / AV1 的 MP4）', 'Unsupported video codec: ' + info.codec + ' (please export an MP4 with H.264 / H.265 / VP9 / AV1)');
+        else if ((Number(info.width) || 0) > UPLOAD_LIMITS.videoWidth || (Number(info.height) || 0) > UPLOAD_LIMITS.videoHeight) bad = ui('视频分辨率超出上限（最多 ' + UPLOAD_LIMITS.videoWidth + '×' + UPLOAD_LIMITS.videoHeight + '）', 'Video resolution exceeds the limit (max ' + UPLOAD_LIMITS.videoWidth + '×' + UPLOAD_LIMITS.videoHeight + ')');
       } else if (!imageMagicOk(tmpAbs, ext)) {
-        bad = '文件内容不是有效的 ' + (ext === 'png' ? 'PNG' : 'JPG') + ' 图片';
+        bad = ui('文件内容不是有效的 ' + (ext === 'png' ? 'PNG' : 'JPG') + ' 图片', 'File content is not a valid ' + (ext === 'png' ? 'PNG' : 'JPG') + ' image');
       }
       if (bad) { try { unlinkSync(tmpAbs); } catch { /* ignore */ } sendJson(res, { error: bad }, 415); return; }
       let upRes;
@@ -534,11 +535,11 @@ async function main() {
         });
       } catch (err) {
         try { unlinkSync(tmpAbs); } catch { /* ignore */ }
-        sendJson(res, { error: '保存上传失败：' + String((err && err.message) || err) }, 500);
+        sendJson(res, { error: ui('保存上传失败：', 'Failed to save the upload: ') + String((err && err.message) || err) }, 500);
         return;
       }
       try { unlinkSync(tmpAbs); } catch { /* ignore */ }
-      let json = { error: '保存上传失败' };
+      let json = { error: ui('保存上传失败', 'Failed to save the upload') };
       try { json = JSON.parse(upRes.text || '{}'); } catch { /* ignore */ }
       sendJson(res, json, upRes.status >= 200 && upRes.status < 300 ? 200 : (upRes.status || 500));
     },
@@ -552,7 +553,7 @@ async function main() {
         const out = await searchWallhaven(q.get('q') || '', Number(q.get('page')) || 1);
         sendJson(res, Object.assign({ ok: true }, out));
       } catch (err) {
-        sendJson(res, { ok: false, error: 'Wallhaven 搜索失败：' + String((err && err.message) || err) }, 502);
+        sendJson(res, { ok: false, error: ui('Wallhaven 搜索失败：', 'Wallhaven search failed: ') + String((err && err.message) || err) }, 502);
       }
     },
   });
@@ -581,7 +582,7 @@ async function main() {
         const out = await downloadWallhaven(body && body.url, HOST, PORT, body && body.title);
         sendJson(res, out.json, out.status >= 200 && out.status < 300 ? 200 : (out.status || 502));
       } catch (err) {
-        sendJson(res, { ok: false, error: '下载失败：' + String((err && err.message) || err) }, 502);
+        sendJson(res, { ok: false, error: ui('下载失败：', 'Download failed: ') + String((err && err.message) || err) }, 502);
       }
     },
   });

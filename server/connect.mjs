@@ -12,6 +12,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { dirname, join, normalize, resolve, sep } from 'node:path';
+import { ui } from './i18n.mjs';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 
@@ -188,7 +189,7 @@ export function connect(input) {
     return {
       ok: false,
       error: 'not-a-steam-library',
-      hint: '请选 Steam 库根目录（含 steamapps 文件夹），或 steamapps\\workshop\\content\\431960。',
+      hint: ui('请选 Steam 库根目录（含 steamapps 文件夹），或 steamapps\\workshop\\content\\431960。', 'Pick the Steam library root (the folder containing steamapps), or steamapps\\workshop\\content\\431960.'),
     };
   }
   const weDir = join(root, 'steamapps', 'common', 'wallpaper_engine');
@@ -199,7 +200,7 @@ export function connect(input) {
     return {
       ok: false,
       error: 'empty-library',
-      hint: '这个库里没找到 Wallpaper Engine，也没有已订阅的壁纸（workshop/content/431960）。',
+      hint: ui('这个库里没找到 Wallpaper Engine，也没有已订阅的壁纸（workshop/content/431960）。', 'Wallpaper Engine was not found in this library, and there are no subscribed wallpapers (workshop/content/431960).'),
       root,
     };
   }
@@ -227,7 +228,7 @@ export function pickFolder(description) {
       resolveP({ ok: false, error: 'unsupported-platform' });
       return;
     }
-    const desc = String(description || '选择 Steam 库文件夹（包含 steamapps）').replace(/'/g, "''");
+    const desc = String(description || ui('选择 Steam 库文件夹（包含 steamapps）', 'Select the Steam library folder (contains steamapps)')).replace(/'/g, "''");
     const ps = [
       'Add-Type -AssemblyName System.Windows.Forms | Out-Null',
       '$d = New-Object System.Windows.Forms.FolderBrowserDialog',

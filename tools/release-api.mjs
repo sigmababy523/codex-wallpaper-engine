@@ -1,12 +1,15 @@
 /**
  * release-api.mjs — 建 GitHub Release 并传附件（同 push-api.mjs，走 REST 而非 git 传输）。
  *
- *   node tools/release-api.mjs              # 用 package.json 的 version + release\ 里同版本的两个附件
+ *   node tools/release-api.mjs              # 用 package.json 的 version + release\ 里同版本的 setup.exe
  *   node tools/release-api.mjs --draft      # 先存草稿
  *
- * 前置：~/.git-credentials 第一行 https://user:token@github.com；release\cwpe-<ver>-win64.zip 与 -setup.exe 已由 build-release.mjs 打好。
+ * 正文来自 RELEASE_NOTES.md（纯中文，兼容 2.3.5 及更早客户端）；英文说明来自 RELEASE_NOTES.en.md，
+ * 作为 cwpe-<ver>-notes.json 附件上传，2.4.0+ 服务端按界面语言读取；已存在的 release 不改正文。
+ *
+ * 前置：~/.git-credentials 第一行 https://user:token@github.com；release\cwpe-<ver>-setup.exe 已由 build-release.mjs 打好。
  */
-import { readFileSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,9 +39,22 @@ async function call(url, method, body, extraHeaders) {
   return json;
 }
 
-const notes = readFileSync(join(ROOT, 'RELEASE_NOTES.md'), 'utf8')
-  .split(/^## /m).find(section => section.startsWith(`${VER} `))?.trim();
-if (!notes) throw new Error(`缺少 ${VER} 的发布说明`);
+/** 取更新说明文件里当前版本段落的正文（去掉「## 版本 · 标题」行：标题已含版本号）。 */
+function releaseNotesBody(file) {
+  if (!existsSync(file)) return '';
+  const section = readFileSync(file, 'utf8').split(/^## /m).find(s => s.startsWith(`${VER} `));
+  return section ? section.split('\n').slice(1).join('\n').trim() : '';
+}
+
+const notes = releaseNotesBody(join(ROOT, 'RELEASE_NOTES.md'));
+if (!notes) throw new Error(`缺少 ${VER} 的中文发布说明`);
+// 英文段缺失时不写 en 区块，服务端 releaseNotes(body, lang) 会回退到中文。
+const notesEn = releaseNotesBody(join(ROOT, 'RELEASE_NOTES.en.md'));
+if (!notesEn) console.log(`[release] RELEASE_NOTES.en.md 缺少 ${VER} 的英文说明，正文只带中文`);
+
+// Release 正文保持纯中文，2.3.5 及更早客户端会原样显示它；英文说明作为独立附件随 release 上传，
+// 2.4.0+ 服务端在英文界面下读取 cwpe-<ver>-notes.json，避免旧客户端露出语言标记。
+const body = notes;
 
 // 远端 main 的 sha：本地 HEAD 可能因为 API 推送而和远端不同（parent 不一样），target_commitish 必须是 GitHub 认识的提交。
 let target = '';
@@ -53,21 +69,29 @@ try {
   console.log(`release ${TAG} 已存在: ${rel.html_url}`);
 } catch {
   rel = await call(`${API}/releases`, 'POST', {
-    tag_name: TAG, target_commitish: target || undefined, name: `Codex 壁纸引擎 ${VER}`, body: notes, draft: DRAFT, prerelease: false,
+    tag_name: TAG, target_commitish: target || undefined, name: `Codex Wallpaper Engine ${VER} / Codex 壁纸引擎`, body, draft: DRAFT, prerelease: false,
   });
   console.log(`created release ${rel.html_url}`);
 }
 
-// 只传一个 exe：安装窗口里自带「卸载」，不用再发便携 zip。
-const assets = [`cwpe-${VER}-setup.exe`];
+// 安装窗口里自带「卸载」，不用再发便携 zip；英文说明另传一个小附件。
+const assets = [{ name: `cwpe-${VER}-setup.exe`, path: join(ROOT, 'release', `cwpe-${VER}-setup.exe`), type: 'application/octet-stream' }];
+if (notesEn) {
+  assets.push({
+    name: `cwpe-${VER}-notes.json`, type: 'application/json',
+    data: Buffer.from(JSON.stringify({ zh: notes, en: notesEn }, null, 2), 'utf8'),
+  });
+}
 const have = new Set((rel.assets || []).map((a) => a.name));
-for (const name of assets) {
-  const p = join(ROOT, 'release', name);
-  if (!existsSync(p)) { console.log(`skip ${name}（release 目录里没有）`); continue; }
+for (const item of assets) {
+  const name = item.name;
   if (have.has(name)) { console.log(`skip ${name}（已存在）`); continue; }
-  const buf = readFileSync(p);
-  const ctype = name.endsWith('.zip') ? 'application/zip' : 'application/octet-stream';
-  const up = await call(`${UPLOADS}/${rel.id}/assets?name=${encodeURIComponent(name)}`, 'POST', buf, { 'Content-Type': ctype });
-  console.log(`uploaded ${name} (${(statSync(p).size / 1048576).toFixed(1)}MB) -> ${up.browser_download_url}`);
+  let buf = item.data;
+  if (!buf) {
+    if (!existsSync(item.path)) { console.log(`skip ${name}（release 目录里没有）`); continue; }
+    buf = readFileSync(item.path);
+  }
+  const up = await call(`${UPLOADS}/${rel.id}/assets?name=${encodeURIComponent(name)}`, 'POST', buf, { 'Content-Type': item.type });
+  console.log(`uploaded ${name} (${(buf.length / 1048576).toFixed(2)}MB) -> ${up.browser_download_url}`);
 }
 console.log(`release page: https://github.com/${OWNER}/${REPO}/releases/tag/${TAG}`);

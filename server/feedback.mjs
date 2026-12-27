@@ -9,7 +9,7 @@ const MAX_CHARS = 1000;
 const TIMEOUT_MS = 15000;
 // FormSubmit 从国内提交要 1~2 分钟才回执，单独放宽（回执慢不等于没发出去）。
 const SLOW_TIMEOUT_MS = 180000;
-const DEFAULT_SUBJECT = 'CodexWallpaper 使用者建议';
+const DEFAULT_SUBJECT = 'Codex Wallpaper Engine feedback';
 
 function pick(name) {
   const v = process.env[name];

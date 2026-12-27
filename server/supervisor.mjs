@@ -13,6 +13,7 @@ import { execFileSync, execSync, spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { codexMain, hasImage, portOpen, ps } from './lib/win.mjs';
+import { ui } from './i18n.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -220,7 +221,7 @@ function hintOnce(pid) {
   if (hintedPid === pid) return;
   hintedPid = pid;
   log(`codex pid=${pid} 无调试端口且已运行超过 ${GRACE_SECONDS}s —— 只提示不重启`);
-  const msg = [
+  const msg = ui([
     'Codex 正在运行，但没有开调试端口，壁纸注入不进去。',
     '',
     '修法一（装过 Codex++）：点 Codex++ 界面的「重启 Codex」。',
@@ -228,10 +229,19 @@ function hintOnce(pid) {
     '',
     '虚拟账号模式下会自动走 Codex++ 那条路：它启动 Codex 时除了调试端口还带',
     '--ignore-certificate-errors-spki-list，缺了它 Codex 会掉回登录页。',
-  ].join('\n');
+  ].join('\n'), [
+    'Codex is running, but its debug port is off, so the wallpaper cannot be injected.',
+    '',
+    'Fix 1 (if Codex++ is installed): click "Restart Codex" in the Codex++ window.',
+    'Fix 2: close Codex, then double-click the "Codex Wallpaper" desktop icon to reopen it.',
+    '',
+    'Virtual-account mode goes through Codex++: when it launches Codex it also passes',
+    '--ignore-certificate-errors-spki-list; without it Codex falls back to the login page.',
+  ].join('\n'));
+  const title = ui('Codex++ 壁纸引擎', 'Codex++ Wallpaper Engine');
   try {
     spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command',
-      `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('${msg.replace(/'/g, "''")}','Codex++ 壁纸引擎')`],
+      `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('${msg.replace(/'/g, "''")}','${title.replace(/'/g, "''")}')`],
     { detached: true, stdio: 'ignore', windowsHide: true }).unref();
   } catch { /* ignore */ }
 }

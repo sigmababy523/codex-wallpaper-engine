@@ -39,6 +39,7 @@ import {
   activateCodex, codexMain, codexPlus, codexProcess, findCodexAlias, findCodexLauncher,
   isElevated, killCodex, launchViaCodexPlus, portOpen, waitPort,
 } from './lib/win.mjs';
+import { ui } from './i18n.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -208,10 +209,10 @@ async function reportAuth() {
   await new Promise((r) => setTimeout(r, 6000));
   const health = await authBanner();
   if (health === 'no-auth') {
-    console.log('注意：Codex 里出现「账户身份验证不可用」——虚拟登录态没带上，点 Codex++ 的「重启 Codex」重开一次即可。');
+    console.log(ui('注意：Codex 里出现「账户身份验证不可用」——虚拟登录态没带上，点 Codex++ 的「重启 Codex」重开一次即可。', 'Note: "Account authentication unavailable" appeared in Codex — the virtual login state was not carried over. Click "Restart Codex" in Codex++ once.'));
     return false;
   }
-  if (health === 'ok') console.log('虚拟账号登录态正常。');
+  if (health === 'ok') console.log(ui('虚拟账号登录态正常。', 'Virtual account login state is OK.'));
   return true;
 }
 
@@ -243,12 +244,12 @@ if (CHECK) {
 }
 
 if (!exe) {
-  console.log('找不到 Codex 安装（Get-AppxPackage 里没有 OpenAI.Codex）。先装一次 Codex 桌面版。');
+  console.log(ui('找不到 Codex 安装（Get-AppxPackage 里没有 OpenAI.Codex）。先装一次 Codex 桌面版。', 'Codex installation not found (no OpenAI.Codex in Get-AppxPackage). Install the Codex desktop app first.'));
   process.exit(1);
 }
 await ensureSupervisor();
 if (cdp) {
-  console.log(`Codex 已经带着调试端口在跑（${PORT}），注入器能连上，不用再启动。`);
+  console.log(ui(`Codex 已经带着调试端口在跑（${PORT}），注入器能连上，不用再启动。`, `Codex is already running with the debug port (${PORT}); the injector can connect, no need to start it again.`));
   process.exit(0);
 }
 
@@ -261,35 +262,35 @@ let ok = false;
 if (plus.running) {
   // 1) 先等：Codex 刚退出时 Codex++ 会自己接管重起（先裸拉一个再带参数重起），别抢在它前面动手。
   if (await waitPort(PORT, main ? 12 : 6)) {
-    console.log(`Codex 已经带着调试端口在跑（${PORT}），不用再启动。`);
+    console.log(ui(`Codex 已经带着调试端口在跑（${PORT}），不用再启动。`, `Codex is already running with the debug port (${PORT}); no need to start it again.`));
     process.exit(0);
   }
 
   // 2) 再点：Codex++ 窗口里的「重启 Codex」（Codex 没跑时是「启动 Codex」）。
   //    这是虚拟账号模式下唯一能重建登录态的入口；UIA 按钮名随状态变，脚本里两种都认。
   const clicked = launchViaCodexPlus();
-  console.log('让 Codex++ 重启 Codex：' + clicked.detail);
+  console.log(ui('让 Codex++ 重启 Codex：', 'Asking Codex++ to restart Codex: ') + clicked.detail);
   if (clicked.ok && await waitPort(PORT, 30)) {
-    console.log(`已由 Codex++ 拉起，调试端口 ${PORT} 就绪，注入器会自动接管。`);
+    console.log(ui(`已由 Codex++ 拉起，调试端口 ${PORT} 就绪，注入器会自动接管。`, `Started by Codex++; debug port ${PORT} is ready and the injector will take over.`));
     await reportAuth();
     process.exit(0);
   }
 
   if (main) {
-    console.log('Codex 在跑，但没有调试端口，Codex++ 也没把它接管回来。');
-    console.log('点 Codex++ 窗口里的「重启 Codex」一次即可 —— 虚拟账号模式的登录态和证书参数只在它自己的启动流程里重建。');
+    console.log(ui('Codex 在跑，但没有调试端口，Codex++ 也没把它接管回来。', 'Codex is running without a debug port, and Codex++ did not take it over.'));
+    console.log(ui('点 Codex++ 窗口里的「重启 Codex」一次即可 —— 虚拟账号模式的登录态和证书参数只在它自己的启动流程里重建。', 'Click "Restart Codex" in the Codex++ window once — virtual-account login state and certificate arguments are only rebuilt in its own launch flow.'));
     if (!FORCE) process.exit(3);
-    console.log('（--force）现在关掉现有 Codex，用保留下来的 spki 参数自行启动…');
+    console.log(ui('（--force）现在关掉现有 Codex，用保留下来的 spki 参数自行启动…', '(--force) Closing the existing Codex now and launching it with the preserved spki arguments…'));
     killCodex();
     await new Promise((r) => setTimeout(r, 2500));
   }
-  console.log('Codex++ 没把 Codex 带起来，回退到自行启动（若提示登录态不可用，点一次「重启 Codex」）。');
+  console.log(ui('Codex++ 没把 Codex 带起来，回退到自行启动（若提示登录态不可用，点一次「重启 Codex」）。', 'Codex++ did not start Codex; falling back to a direct launch (if login state is unavailable, click "Restart Codex" once).'));
 } else if (main) {
   if (!FORCE) {
-    console.log('Codex 正在运行，但没有调试端口（不是本工具启动的）。关掉它再启动，或加 --force 让本工具重启它。');
+    console.log(ui('Codex 正在运行，但没有调试端口（不是本工具启动的）。关掉它再启动，或加 --force 让本工具重启它。', 'Codex is running without a debug port (not started by this tool). Close it and start again, or add --force to let this tool restart it.'));
     process.exit(3);
   }
-  console.log(`先关掉现有的 Codex…（参数来源：${argSource}）`);
+  console.log(ui(`先关掉现有的 Codex…（参数来源：${argSource}）`, `Closing the existing Codex first… (argument source: ${argSource})`));
   killCodex();
   await new Promise((r) => setTimeout(r, 1500));
 }
@@ -298,19 +299,19 @@ if (!ok) {
   // 首选：AppX 激活接口（等同点图标，参数照样带上）。这条路径下 Codex 是「本体实例」，
   // 之后用户点原来的图标只会把窗口叫到前面，不会另起一个，也不会弹 host 连接错误。
   const act = activateCodex(args.join(' '));
-  console.log('激活：' + act.detail);
+  console.log(ui('激活：', 'Activating: ') + act.detail);
   let vbs = '';
   if (!act.ok) {
-    console.log('AppX 激活没有成功，回退直接启动：' + exe);
+    console.log(ui('AppX 激活没有成功，回退直接启动：', 'AppX activation failed; falling back to a direct launch: ') + exe);
     try {
       if (elevated) {
-        console.log('（当前是管理员身份 —— 走 explorer 降权启动，避免 Codex 连不上自己的 host 服务）');
+        console.log(ui('（当前是管理员身份 —— 走 explorer 降权启动，避免 Codex 连不上自己的 host 服务）', '(Running as administrator — launching through explorer with reduced privileges so Codex can reach its host service)'));
         vbs = launchViaExplorer(exe, args);
       } else {
         spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: false }).unref();
       }
     } catch (err) {
-      console.log('启动失败：' + (err && err.message || err));
+      console.log(ui('启动失败：', 'Failed to start: ') + (err && err.message || err));
       process.exit(1);
     }
   }
@@ -319,10 +320,10 @@ if (!ok) {
 }
 
 if (ok) {
-  console.log(`已启动，调试端口 ${PORT} 就绪，注入器会自动接管。`);
+  console.log(ui(`已启动，调试端口 ${PORT} 就绪，注入器会自动接管。`, `Started; debug port ${PORT} is ready and the injector will take over.`));
   if (plus.virtualAccount) await reportAuth();
   process.exit(0);
 }
-console.log(`Codex 起来了，但 ${PORT} 端口还没就绪（可能被杀软/策略拦了）。稍等几秒或重启一次。`);
+console.log(ui(`Codex 起来了，但 ${PORT} 端口还没就绪（可能被杀软/策略拦了）。稍等几秒或重启一次。`, `Codex started, but port ${PORT} is not ready yet (it may be blocked by antivirus or policy). Wait a few seconds or restart once.`));
 process.exit(4);
 

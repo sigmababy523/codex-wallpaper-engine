@@ -1,5 +1,7 @@
 # Codex 壁纸引擎（cwpe）
 
+简体中文 | [English](#english)
+
 把 Wallpaper Engine 接进 Codex 桌面版：订阅的动态壁纸铺在窗口底层，侧栏、消息气泡和输入框透出壁纸，圆角、模糊、透明度都能调。
 
 ![Codex 壁纸引擎界面示意](shots/hero.jpg)
@@ -34,7 +36,7 @@
 | 画面 | 上一张 / 暂停 / 下一张、裁剪、鼠标视差、视频帧率与画质、场景画质、壁纸属性 |
 | 外观 | 铺壁纸 / 玻璃填充 / 圆角开关；一键原生；玻璃透明色、透明度、雾化、保真度；消息气泡和输入框单独设置；四组圆角 |
 | 壁纸库 | 类型与分级筛选、收藏、上传、重命名、刷新、移除 |
-| 其他 | 深色 / 浅色背景提示、自动检查更新、后台下载更新、更新说明弹窗、文字反馈 |
+| 其他 | 简体中文 / English 界面与安装语言选择、更新提示与说明双语、深色 / 浅色背景提示、自动检查更新、后台下载更新、更新说明弹窗、文字反馈 |
 
 ![原生外观与液态玻璃对比](shots/native-vs-glass.jpg)
 
@@ -44,16 +46,17 @@
 
 ## 下载与安装
 
-[下载最新版](https://github.com/sigmababy523/codex-wallpaper-engine/releases/latest) · [完整更新说明](RELEASE_NOTES.md)
+[下载最新版](https://github.com/sigmababy523/codex-wallpaper-engine/releases/latest) · [完整更新说明](RELEASE_NOTES.md) · [English release notes](RELEASE_NOTES.en.md)
 
-- 单个安装包，约 6 MB；安装和卸载都在里面。
+- 单个安装包，约 8 MB；安装和卸载都在里面。
+- 安装程序提供 **简体中文 / English** 语言选择：安装与卸载向导跟随所选语言；选择 English 后，客户端面板、内置更新页、更新提示和发布说明都以英文显示（英文说明暂取不到时回退中文）。
 - 支持 Windows 10/11 x64，需先安装 Codex 桌面版（MSIX）。
 - 安装时自动检测 Node 22+，没有会自动下载；可勾选开机自启、安装后启动 Codex 和桌面快捷方式。
 - 默认安装到 `C:\Program Files\CodexWallpaper`。
 
 ## 开始使用
 
-1. 双击安装包，按向导完成安装。
+1. 双击安装包，选择安装语言（简体中文 / English），按向导完成安装。
 2. 启动 Codex，点击顶栏右侧的壁纸入口。
 3. 选择 Steam 目录 → 刷新 → 连接壁纸库 → 选一张壁纸。
 
@@ -81,3 +84,15 @@
 源代码以 [MIT](LICENSE) 发布。本项目与 OpenAI、Codex、Wallpaper Engine 无关联，未获其授权；不收费、无广告，不收集账号信息；「提建议」只转发你填写的正文。
 
 壁纸素材来自你自己的 Wallpaper Engine 库、你的上传或 Wallhaven 公开搜索。
+
+## English
+
+**Codex Wallpaper Engine (cwpe)** puts your Wallpaper Engine wallpapers behind the Codex desktop app, with adjustable glass transparency, blur and corner radius. No wallpaper files are bundled.
+
+[Download the latest release](https://github.com/sigmababy523/codex-wallpaper-engine/releases/latest) · [English release notes](RELEASE_NOTES.en.md)
+
+- One installer for Windows 10/11 x64 (Codex desktop app required). Choose **English** in the installer; the panel, update page and release notes then use English (English notes fall back to Chinese if they cannot be fetched).
+- Run the installer, start Codex, click the wallpaper button on the right side of the top bar, then choose your Steam folder → Refresh → Connect library → pick a wallpaper.
+- For full documentation, see the Chinese section above.
+
+Source code: [MIT](LICENSE). Not affiliated with OpenAI, Codex or Wallpaper Engine.

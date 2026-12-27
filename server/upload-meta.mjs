@@ -9,6 +9,7 @@
  */
 import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { ui } from './i18n.mjs';
 
 const ID_RE = /^up-[a-z0-9-]+$/i;
 const MEDIA_EXT = ['jpg', 'jpeg', 'png', 'mp4'];
@@ -29,10 +30,10 @@ function hasMediaFile(dir, id) {
 async function renameNow(dir, id, rawTitle) {
   const uploadId = String(id || '').trim();
   if (!ID_RE.test(uploadId) || uploadId.startsWith('up-dir-')) {
-    throw Object.assign(new Error('只能重命名单个上传的图片或视频'), { code: 'EINVAL' });
+    throw Object.assign(new Error(ui('只能重命名单个上传的图片或视频', 'Only a single uploaded image or video can be renamed')), { code: 'EINVAL' });
   }
   const title = normalizeTitle(rawTitle);
-  if (!title) throw Object.assign(new Error('名称不能为空'), { code: 'EINVAL' });
+  if (!title) throw Object.assign(new Error(ui('名称不能为空', 'Name cannot be empty')), { code: 'EINVAL' });
 
   const metaPath = join(dir, '.meta.json');
   let meta = {};
@@ -42,14 +43,14 @@ async function renameNow(dir, id, rawTitle) {
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
       meta = parsed;
     } catch {
-      throw Object.assign(new Error('上传元数据文件损坏，未修改名称'), { code: 'EMETA' });
+      throw Object.assign(new Error(ui('上传元数据文件损坏，未修改名称', 'Upload metadata file is corrupted; the name was not changed')), { code: 'EMETA' });
     }
   }
 
   const existing = meta[uploadId];
   if (existing === undefined) {
     if (!hasMediaFile(dir, uploadId)) {
-      throw Object.assign(new Error('找不到这张上传壁纸'), { code: 'ENOENT' });
+      throw Object.assign(new Error(ui('找不到这张上传壁纸', 'This uploaded wallpaper was not found')), { code: 'ENOENT' });
     }
     meta[uploadId] = { title };
   } else if (typeof existing === 'string') {

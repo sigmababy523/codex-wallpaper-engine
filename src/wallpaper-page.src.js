@@ -27,6 +27,12 @@
   const STYLE_ID = 'cwpe-style';
   const CHAT_STYLE_ID = 'cwpe-chat';
   const SPEC = 'html.cwpe-glass.cwpe-glass.cwpe-glass.cwpe-glass ';
+  // 界面语言由服务端注入时写入 window.__CWPE_LANG__（'en' | 'zh'，缺省按中文）
+  const LANG_EN = window.__CWPE_LANG__ === 'en';
+  if (document.documentElement) document.documentElement.classList.toggle('cwpe-lang-en', LANG_EN);
+  /** 界面文案：zh 为中文原文，en 为英文。 */
+  const T = (zh, en) => (LANG_EN ? en : zh);
+  const TYPE_LABEL = { scene: T('场景', 'Scene'), video: T('视频', 'Video'), image: T('图片', 'Image'), web: T('网页', 'Web'), gif: 'GIF' };
 
   const state = {
     inventory: null, settings: {}, current: null, playing: true, visible: true,
@@ -35,6 +41,7 @@
     pane: 'wall',     // 面板当前页签：wall / look / radius
     native: false,    // true = 硬撤（CLI 逃生口）：壁纸层/按钮全没了，只留小胶囊
     fpsTarget: 0,     // 壁纸帧率上限（0 = 跟显示器）
+    fpsBusy: false,   // 转码/取帧任务是否仍在等待（用于回前台续轮询，避免依赖提示文案）
     libFilter: 'all', // 壁纸库筛选：'all' | 'fav'（收藏+我的） | 'online' | 'workshop'
     filterType: '',   // 'scene' | 'video' | 'image' | 'web' | ''
     filterRating: '', // 'Everyone' | 'Questionable' | 'Mature' | ''
@@ -409,6 +416,10 @@ html.cwpe-glass .cwpe-peek-motion > .contents > .cwpe-peek{
 .cwpe-head .sp{flex: 1 !important;}
 .cwpe-check{font:500 12px/28px "Segoe UI","Microsoft YaHei UI",sans-serif;color:var(--cwpe-muted);background:transparent;border:0;padding:0 4px;cursor:pointer;}
 .cwpe-check:hover{color:var(--cwpe-text);}
+/* English labels are wider than the Chinese originals: keep header controls on one line and give row labels room. */
+html.cwpe-lang-en #cwpe-name,html.cwpe-lang-en .cwpe-head .cwpe-check,html.cwpe-lang-en .cwpe-lh1 .cwpe-sec{white-space:nowrap !important;}
+html.cwpe-lang-en #cwpe-name,html.cwpe-lang-en .cwpe-head .cwpe-check{flex:none !important;}
+html.cwpe-lang-en .cwpe-crow:not(.cwpe-crow-toggle):not(.cwpe-crow-seg){grid-template-columns:124px minmax(0,1fr) 44px 20px !important;}
 .cwpe-ver{font:500 11px/28px "Segoe UI","Microsoft YaHei UI",sans-serif;color:var(--cwpe-muted);font-variant-numeric:tabular-nums;white-space:nowrap;flex:0 0 auto;}
 .cwpe-dl svg{width:15px !important;height:15px !important;display:block !important;}
 .cwpe-dl[hidden]{display:none !important;}
@@ -854,10 +865,10 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     const el = panel && panel.querySelector('#cwpe-paltip');
     if (!el) return;
     let text;
-    if (!autoColorOn()) text = '已关闭：玻璃用下面选的颜色';
+    if (!autoColorOn()) text = T('已关闭：玻璃用下面选的颜色', "Off — using the glass color selected below");
     else {
       const p = autoPalette();
-      text = p ? ('壁纸主色：玻璃 ' + p.glass + ' · 强调 ' + p.accent) : '正在从壁纸取色…';
+      text = p ? (T('壁纸主色：玻璃 ', "Wallpaper colors: glass ") + p.glass + T(' · 强调 ', " · accent ") + p.accent) : T('正在从壁纸取色…', "Sampling colors from the wallpaper…");
     }
     if (el.textContent !== text) el.textContent = text;
   }
@@ -1346,8 +1357,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   }
 
   // ── 面板行：滑杆/开关的数据表 + 建块与同步 ────────────────────────────────
-  const WALL_ROWS = [['cwpeParallaxDepth', '视差幅度', 0, 120, 'px'], ['cwpeParallaxSmooth', '视差平滑', 0, 95, '%']];
-  const CHAT_ROWS = [['cwpeMsgAlpha', '玻璃透明度', 0, 96, '%'], ['cwpeMsgBlur', '雾化', 0, 30, 'px']];
+  const WALL_ROWS = [['cwpeParallaxDepth', T('视差幅度', "Parallax amount"), 0, 120, 'px'], ['cwpeParallaxSmooth', T('视差平滑', "Parallax smoothing"), 0, 95, '%']];
+  const CHAT_ROWS = [['cwpeMsgAlpha', T('玻璃透明度', "Glass opacity"), 0, 96, '%'], ['cwpeMsgBlur', T('雾化', "Blur"), 0, 30, 'px']];
   const BOX_OF = { wall: '#cwpe-wallbox', look: '#cwpe-lookbox', glass: '#cwpe-glassbox', radius: '#cwpe-radiusbox' };
   const boxHost = (name) => (panel ? $(BOX_OF[name], panel) : null);
 
@@ -1405,11 +1416,11 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   }
 
   // ── 外观页：全局 / 对话 / 面板，三组折叠，逐项向下展开 ────────────────────────
-  const MODE_OPTIONS = [['native', '原生'], ['glass', '液态玻璃']];
+  const MODE_OPTIONS = [['native', T('原生', "Native")], ['glass', T('液态玻璃', "Liquid glass")]];
   const GLASS_SWATCHES = ['#ffffff', '#d9e6f5', '#a8d8ff', '#ffd6e7', '#ffe0b2', '#c8f7d4', '#d8c8ff'];
-  const GLOBAL_ROWS = [['glassAlpha', '玻璃透明度', 0, 100, '%'], ['glassBlur', '雾化', 0, 40, 'px'], ['cwpeGlassFidelity', '保真度', 0, 100, '%']];
-  const COMPOSER_ROWS = [['cwpeComposerAlpha', '输入框透明度', 0, 100, '%'], ['cwpeComposerBlur', '输入框雾化', 0, 60, 'px']];
-  const RADIUS_ROWS = [['cwpeRadiusSidebar', '侧栏圆角', 0, 60, 'px'], ['cwpeRadiusComposer', '输入框圆角', 0, 60, 'px'], ['cwpeMsgRadius', '消息圆角', 0, 40, 'px']];
+  const GLOBAL_ROWS = [['glassAlpha', T('玻璃透明度', "Glass opacity"), 0, 100, '%'], ['glassBlur', T('雾化', "Blur"), 0, 40, 'px'], ['cwpeGlassFidelity', T('保真度', "Fidelity"), 0, 100, '%']];
+  const COMPOSER_ROWS = [['cwpeComposerAlpha', T('输入框透明度', "Composer opacity"), 0, 100, '%'], ['cwpeComposerBlur', T('输入框雾化', "Composer blur"), 0, 60, 'px']];
+  const RADIUS_ROWS = [['cwpeRadiusSidebar', T('侧栏圆角', "Sidebar radius"), 0, 60, 'px'], ['cwpeRadiusComposer', T('输入框圆角', "Composer radius"), 0, 60, 'px'], ['cwpeMsgRadius', T('消息圆角', "Message radius"), 0, 40, 'px']];
 
   function group(host, key, title) {
     const d = mk('section', 'cwpe-group');
@@ -1505,9 +1516,9 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   /** 外观页：只放开关。滑杆在「玻璃」，圆角在「圆角」。 */
   function buildAppearance() {
     box('look', (host) => {
-      const g = group(host, 'global', '全局');
+      const g = group(host, 'global', T('全局', "General"));
       const modeRow = mk('div', 'cwpe-crow cwpe-crow-seg');
-      modeRow.appendChild(mk('span', null, '模式'));
+      modeRow.appendChild(mk('span', null, T('模式', "Mode")));
       const seg = mk('div', 'cwpe-seg'); seg.id = 'cwpe-mode-seg';
       for (const [val, name] of MODE_OPTIONS) {
         const b = mk('button', null, name);
@@ -1516,16 +1527,16 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         seg.appendChild(b);
       }
       modeRow.appendChild(seg); g.appendChild(modeRow);
-      addRangeRows(g, [['wallDim', '壁纸变暗', 0, 100, '%']], () => applyWallDim());
+      addRangeRows(g, [['wallDim', T('壁纸变暗', "Wallpaper dimming"), 0, 100, '%']], () => applyWallDim());
 
-      const d = group(host, 'chat', '对话');
-      addToggleRow(d, 'cwpeGlassMsgs', '消息气泡玻璃', applyAll);
-      addToggleRow(d, 'cwpeGlassComposer', '输入框玻璃', applyAll);
+      const d = group(host, 'chat', T('对话', "Chat"));
+      addToggleRow(d, 'cwpeGlassMsgs', T('消息气泡玻璃', "Message bubble glass"), applyAll);
+      addToggleRow(d, 'cwpeGlassComposer', T('输入框玻璃', "Composer glass"), applyAll);
 
-      const p = group(host, 'panels', '面板');
-      addToggleRow(p, 'cwpeGlassSidebar', '侧边栏玻璃', applyAll);
-      addToggleRow(p, 'cwpeGlassTitlebar', '标题栏玻璃', applyAll);
-      addToggleRow(p, 'cwpeGlassPanels', '面板玻璃', applyAll);
+      const p = group(host, 'panels', T('面板', "Panels"));
+      addToggleRow(p, 'cwpeGlassSidebar', T('侧边栏玻璃', "Sidebar glass"), applyAll);
+      addToggleRow(p, 'cwpeGlassTitlebar', T('标题栏玻璃', "Title bar glass"), applyAll);
+      addToggleRow(p, 'cwpeGlassPanels', T('面板玻璃', "Panel glass"), applyAll);
       syncBadges();
     });
   }
@@ -1533,15 +1544,15 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   /** 玻璃页：颜色 + 所有调节滑杆。 */
   function buildGlassPane() {
     box('glass', (host) => {
-      const col = group(host, 'color', '玻璃颜色');
-      addToggleRow(col, 'cwpeAutoColor', '跟随壁纸取色', () => { refreshPalette(state.current); applyAll(); });
+      const col = group(host, 'color', T('玻璃颜色', "Glass color"));
+      addToggleRow(col, 'cwpeAutoColor', T('跟随壁纸取色', "Sample color from wallpaper"), () => { refreshPalette(state.current); applyAll(); });
       const palTip = mk('div', 'cwpe-paltip'); palTip.id = 'cwpe-paltip';
       col.appendChild(palTip);
       const sw = mk('div', 'cwpe-swatches');
       for (const color of GLASS_SWATCHES) {
         const b = mk('button', 'cwpe-swatch');
         b.type = 'button'; b.dataset.color = color; b.style.background = color;
-        b.title = '玻璃颜色 ' + color;
+        b.title = T('玻璃颜色 ', "Glass color ") + color;
         b.setAttribute('aria-label', b.title);
         b.addEventListener('click', () => { saveCfg({ cwpeGlassColor: color, cwpeAutoColor: false }); applyAll(); });
         sw.appendChild(b);
@@ -1549,28 +1560,28 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       const clear = mk('button', 'cwpe-swatch');
       clear.type = 'button'; clear.dataset.color = 'transparent';
       clear.style.background = 'repeating-conic-gradient(#c9c9cf 0% 25%, #ffffff 0% 50%) 50% / 8px 8px';
-      clear.title = '玻璃颜色 透明';
+      clear.title = T('玻璃颜色 透明', "Glass color transparent");
       clear.setAttribute('aria-label', clear.title);
       clear.addEventListener('click', () => { saveCfg({ cwpeGlassColor: 'transparent', cwpeAutoColor: false }); applyAll(); });
       sw.appendChild(clear);
-      const pick = mk('label', 'cwpe-swatch-pick'); pick.title = '自定义颜色';
+      const pick = mk('label', 'cwpe-swatch-pick'); pick.title = T('自定义颜色', "Custom color");
       const custom = mk('input', 'cwpe-swatch-input');
       custom.type = 'color'; custom.dataset.key = 'cwpeGlassColor';
-      custom.setAttribute('aria-label', '自定义玻璃颜色');
+      custom.setAttribute('aria-label', T('自定义玻璃颜色', "Custom glass color"));
       custom.addEventListener('input', () => { saveCfg({ cwpeGlassColor: custom.value, cwpeAutoColor: false }, true); applyAll(); });
       pick.appendChild(custom); sw.appendChild(pick); col.appendChild(sw);
 
-      addRangeRows(group(host, 'tone', '浓度与雾化'), GLOBAL_ROWS, applyAll);
-      addRangeRows(group(host, 'msg', '消息'), CHAT_ROWS, applyAll);
-      addRangeRows(group(host, 'composer', '输入框'), COMPOSER_ROWS, applyAll);
+      addRangeRows(group(host, 'tone', T('浓度与雾化', "Strength & blur")), GLOBAL_ROWS, applyAll);
+      addRangeRows(group(host, 'msg', T('消息', "Messages")), CHAT_ROWS, applyAll);
+      addRangeRows(group(host, 'composer', T('输入框', "Composer")), COMPOSER_ROWS, applyAll);
     });
   }
 
   /** 圆角页：总开关 + 三个圆角。 */
   function buildRadiusPane() {
     box('radius', (host) => {
-      const g = group(host, 'radius', '圆角');
-      addToggleRow(g, 'cwpeRadius', '改圆角', applyAll);
+      const g = group(host, 'radius', T('圆角', "Corners"));
+      addToggleRow(g, 'cwpeRadius', T('改圆角', "Adjust corners"), applyAll);
       addRangeRows(g, RADIUS_ROWS, applyAll);
     });
   }
@@ -1603,8 +1614,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     paintRange(input);
     const out = mk('output', null, String(start) + unit);
     const reset = mk('button', 'cwpe-reset', '↺');
-    reset.type = 'button'; reset.title = '重置为推荐值 ' + (BEST[key] ?? '') + unit;
-    reset.setAttribute('aria-label', '重置' + name);
+    reset.type = 'button'; reset.title = T('重置为推荐值 ', "Reset to recommended ") + (BEST[key] ?? '') + unit;
+    reset.setAttribute('aria-label', T('重置', "Reset ") + name);
     reset.addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation();
       const v = BEST[key] ?? Math.round((min + max) / 2);
@@ -1634,8 +1645,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     row.append(mk('span', null, name), boxEl); host.appendChild(row);
   }
   // ── 壁纸页：帧率 + 播放控制 + 视差 + 清单 ──────────────────────────────────
-  const FPS_OPTIONS = [['pause', '暂停'], ['15', '15'], ['30', '30'], ['60', '60'], ['max', '显示器']];
-  const QUALITY_OPTIONS = [['0', '原画'], ['2560', '1440p'], ['1920', '1080p'], ['1280', '720p']];
+  const FPS_OPTIONS = [['pause', T('暂停', "Paused")], ['15', '15'], ['30', '30'], ['60', '60'], ['max', T('显示器', "Monitor")]];
+  const QUALITY_OPTIONS = [['0', T('原画', "Original")], ['2560', '1440p'], ['1920', '1080p'], ['1280', '720p']];
   /** 配置里的值 → 我们自己的帧率上限（0 = 不限，跟显示器刷新）。 */
   function fpsTargetFrom(v) {
     if (!v || v === 'pause' || v === 'max') return 0;
@@ -1670,8 +1681,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     if (state.current && state.current.type === 'video' && n !== prevTarget) render();
   }
   function buildFpsRow(host) {
-    segRow(host, '帧率', FPS_OPTIONS, 'fps', (val) => applyWallpaperFps(val));
-    segRow(host, '画质', QUALITY_OPTIONS, 'quality', (val) => applyWallpaperQuality(val));
+    segRow(host, T('帧率', "Frame rate"), FPS_OPTIONS, 'fps', (val) => applyWallpaperFps(val));
+    segRow(host, T('画质', "Quality"), QUALITY_OPTIONS, 'quality', (val) => applyWallpaperQuality(val));
     const note = mk('div', 'cwpe-fps-note');
     note.id = 'cwpe-fps-note'; note.hidden = true;
     host.appendChild(note);
@@ -1703,10 +1714,10 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   }
 
   // ── 场景壁纸画质：抗锯齿 + 渲染倍率（引擎默认 off/1×，桌面上就是硬锯齿边）────────
-  const SCENE_AA_OPTIONS = [['off', '关'], ['fxaa', 'FXAA'], ['msaa2', 'MSAA 2×'], ['msaa4', 'MSAA 4×']];
-  const SCENE_DPR_OPTIONS = [['0', '原生'], ['1.25', '1.25×'], ['1.5', '1.5×'], ['2', '2×']];
-  const SCENE_POST_OPTIONS = [['high', '高'], ['medium', '中'], ['low', '低'], ['off', '关']];
-  const SCENE_TEX_OPTIONS = [['0', '自动'], ['1', '全'], ['0.5', '半']];
+  const SCENE_AA_OPTIONS = [['off', T('关', "Off")], ['fxaa', 'FXAA'], ['msaa2', 'MSAA 2×'], ['msaa4', 'MSAA 4×']];
+  const SCENE_DPR_OPTIONS = [['0', T('原生', "Native")], ['1.25', '1.25×'], ['1.5', '1.5×'], ['2', '2×']];
+  const SCENE_POST_OPTIONS = [['high', T('高', "High")], ['medium', T('中', "Medium")], ['low', T('低', "Low")], ['off', T('关', "Off")]];
+  const SCENE_TEX_OPTIONS = [['0', T('自动', "Auto")], ['1', T('全', "Full")], ['0.5', T('半', "Half")]];
   function sceneAA() {
     const v = String(cfg().cwpeSceneAA || 'msaa4');
     return ['off', 'fxaa', 'msaa2', 'msaa4'].includes(v) ? v : 'msaa4';
@@ -1734,10 +1745,10 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     syncSceneRow();
   }
   function buildSceneRow(host) {
-    segRow(host, '抗锯齿', SCENE_AA_OPTIONS, 'aa', (val) => applySceneQuality('aa', val));
-    segRow(host, '渲染倍率', SCENE_DPR_OPTIONS, 'sdpr', (val) => applySceneQuality('dpr', val));
-    segRow(host, '后处理', SCENE_POST_OPTIONS, 'post', (val) => applySceneQuality('post', val));
-    segRow(host, '纹理', SCENE_TEX_OPTIONS, 'tex', (val) => applySceneQuality('tex', val));
+    segRow(host, T('抗锯齿', "Anti-aliasing"), SCENE_AA_OPTIONS, 'aa', (val) => applySceneQuality('aa', val));
+    segRow(host, T('渲染倍率', "Render scale"), SCENE_DPR_OPTIONS, 'sdpr', (val) => applySceneQuality('dpr', val));
+    segRow(host, T('后处理', "Post-processing"), SCENE_POST_OPTIONS, 'post', (val) => applySceneQuality('post', val));
+    segRow(host, T('纹理', "Textures"), SCENE_TEX_OPTIONS, 'tex', (val) => applySceneQuality('tex', val));
   }
   function syncSceneRow() {
     const scene = panel && panel.querySelector('#cwpe-scene-card');
@@ -1843,7 +1854,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
 
   function buildPropsRow(host) {
     const det = mk('section', 'cwpe-props-wrap'); det.id = 'cwpe-props-wrap';
-    const sum = mk('div', 'cwpe-opthead cwpe-props-sum', '壁纸属性'); sum.id = 'cwpe-props-sum';
+    const sum = mk('div', 'cwpe-opthead cwpe-props-sum', T('壁纸属性', "Wallpaper properties")); sum.id = 'cwpe-props-sum';
     det.appendChild(sum);
     const quick = mk('div', 'cwpe-props-quick'); quick.id = 'cwpe-props-quick'; quick.hidden = true;
     const quickCard = mk('div', 'cwpe-card'); quickCard.id = 'cwpe-quick-card'; quickCard.hidden = true;
@@ -1858,7 +1869,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     const v = def.value;
     if (def.ptype === 'bool' || typeof v === 'boolean') {
       const on = v === true;
-      const b = mk('button', 'cwpe-chip', on ? '开' : '关');
+      const b = mk('button', 'cwpe-chip', on ? T('开', "On") : T('关', "Off"));
       b.type = 'button'; b.dataset.on = on ? '1' : '0';
       b.addEventListener('click', () => { saveProp(def, !on); syncPropsRow(); });
       row.appendChild(b);
@@ -1921,7 +1932,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       }
       for (const h of hot) {
         const on = h.def.value === true;
-        const b = mk('button', 'cwpe-chip', h.label + (on ? '：开' : '：关'));
+        const b = mk('button', 'cwpe-chip', h.label + (on ? T('：开', ": on") : T('：关', ": off")));
         b.type = 'button'; b.dataset.on = on ? '1' : '0'; b.title = h.def.name;
         b.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); saveProp(h.def, !on); syncPropsRow(); });
         quick.appendChild(b);
@@ -1931,15 +1942,15 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       if (qc) qc.hidden = hot.length === 0;
     }
     if (!list.length) {
-      boxEl.appendChild(mk('div', 'cwpe-props-tip', propsState.loading ? '读取壁纸属性…' : '这张壁纸没有可调属性'));
-      if (sum) sum.textContent = '壁纸属性';
+      boxEl.appendChild(mk('div', 'cwpe-props-tip', propsState.loading ? T('读取壁纸属性…', "Loading wallpaper properties…") : T('这张壁纸没有可调属性', "This wallpaper has no adjustable properties")));
+      if (sum) sum.textContent = T('壁纸属性', "Wallpaper properties");
       return;
     }
     for (const def of list) {
       const line = propLine(def);
       if (line) boxEl.appendChild(line);
     }
-    if (sum) sum.textContent = '壁纸属性 · ' + list.length + ' 项';
+    if (sum) sum.textContent = T('壁纸属性 · ', "Wallpaper properties · ") + list.length + T(' 项', " items");
   }
 
   function syncFpsRow() {
@@ -1979,17 +1990,17 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
 
   function buildWallBox() {
     box('wall', (host) => {
-      sect(host, '画面');
+      sect(host, T('画面', "Playback & display"));
       const view = card(host);
       view.id = 'cwpe-fps';
       buildFpsRow(view);
-      const sceneSect = sect(host, '场景画质'); sceneSect.id = 'cwpe-scene-sect';
+      const sceneSect = sect(host, T('场景画质', "Scene quality")); sceneSect.id = 'cwpe-scene-sect';
       const scene = card(host); scene.id = 'cwpe-scene-card';
       buildSceneRow(scene);
       buildPropsRow(host);
-      sect(host, '视差');
+      sect(host, T('视差', "Parallax"));
       const par = card(host);
-      addToggleRow(par, 'cwpeParallax', '跟随指针', (key, on) => {
+      addToggleRow(par, 'cwpeParallax', T('跟随指针', "Follow pointer"), (key, on) => {
         resetPointer();
         if (!on) {
           stopEase();
@@ -2566,7 +2577,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       if (alive() && !hostWasDown) {
         hostWasDown = true;
         const warn = panel && panel.querySelector('#cwpe-warn');
-        if (warn) { warn.hidden = false; warn.textContent = '壁纸服务暂时不可达，正在等待恢复…'; }
+        if (warn) { warn.hidden = false; warn.textContent = T('壁纸服务暂时不可达，正在等待恢复…', "Wallpaper service temporarily unreachable — waiting for it to recover…"); }
       }
     }
     });
@@ -2611,7 +2622,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     }
     if (state.slides.timer) { clearInterval(state.slides.timer); timers.delete(state.slides.timer); state.slides.timer = 0; }
     state.slides.images = []; state.slides.index = 0;
-    state.fpsNote = '';
+    state.fpsNote = ''; state.fpsBusy = false;
     if (!el) return;
     for (const child of Array.from(el.children)) {
       if (child.id === 'cwpe-plate') continue;
@@ -2819,7 +2830,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     if (!alive() || signal.aborted || !video.isConnected) return;
     const known = transcodeUrl(w, fps, maxw);
     if (known) {
-      state.fpsNote = '已切到 ' + fps + 'fps' + (maxw ? ' / ' + maxw + 'w' : '') + ' 副本'; syncFpsRow();
+      state.fpsNote = T('已切到 ', "Switched to the ") + fps + 'fps' + (maxw ? ' / ' + maxw + 'w' : '') + T(' 副本', " copy"); state.fpsBusy = false; syncFpsRow();
       swapToTranscoded(video, known, signal);
       return;
     }
@@ -2845,8 +2856,9 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       const st = await getJson(run.query, signal);
       if (!current()) return;
       if (st && st.state === 'skipped') {
-        state.fpsNote = '源 ' + (st.sourceFps || '?') + 'fps'
-          + (st.sourceWidth ? ' / ' + st.sourceWidth + 'w' : '') + '，不用转码，直接用原片';
+        state.fpsNote = T('源 ', "Source ") + (st.sourceFps || '?') + 'fps'
+          + (st.sourceWidth ? ' / ' + st.sourceWidth + 'w' : '') + T('，不用转码，直接用原片', ", using the original without transcoding");
+        state.fpsBusy = false;
         syncFpsRow();
         return;
       }
@@ -2854,16 +2866,16 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         const url = BASE + st.url;
         const map = state.transcodeReady || (state.transcodeReady = {});
         map[transcodeKey(w, cap, maxw)] = url;
-        state.fpsNote = '已切到 ' + cap + 'fps' + (maxw ? ' / ' + maxw + 'w' : '') + ' 副本'; syncFpsRow();
+        state.fpsNote = T('已切到 ', "Switched to the ") + cap + 'fps' + (maxw ? ' / ' + maxw + 'w' : '') + T(' 副本', " copy"); state.fpsBusy = false; syncFpsRow();
         swapToTranscoded(video, url, signal);
         return;
       }
       if (st && st.state === 'failed') {
-        state.fpsNote = '抽帧失败（' + String(st.error || '').slice(0, 40) + '），继续用原片'; syncFpsRow();
+        state.fpsNote = T('抽帧失败（', "Frame extraction failed (") + String(st.error || '').slice(0, 40) + T('），继续用原片', "); continuing with the original"); state.fpsBusy = false; syncFpsRow();
         return;
       }
       const secs = Math.round((st && st.elapsedMs ? st.elapsedMs : 0) / 1000);
-      state.fpsNote = (st && st.queued ? '排队中… ' : '正在生成 ' + cap + 'fps 副本… ') + (secs ? secs + 's' : ''); syncFpsRow();
+      state.fpsNote = (st && st.queued ? T('排队中… ', "Queueing… ") : T('正在生成 ', "Generating ") + cap + T('fps 副本… ', "fps copy… ")) + (secs ? secs + 's' : ''); state.fpsBusy = true; syncFpsRow();
       retry(2500);
     } catch {
       retry(4000);
@@ -2935,144 +2947,134 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   };
   const wallPane = () => panel && panel.querySelector('.cwpe-pane[data-pane="wall"]');
 
-  function buildUi() {
-    if (panel?.isConnected) return;
-    // 重建前先清掉上一套同名节点：重建路径（原生切换、守卫补建）会把引用置空再重建，
-    // 不清就会留下两套面板，一个开一个关，看起来像点了自己跳回去。
-    closeCropEditor();
-    for (const n of $$('.cwpe-panel, .cwpe-fab, #cwpe-tip, #cwpe-fpop')) n.remove();
-    panel = mk('div', 'cwpe-panel');
-    panel.id = 'cwpe-panel';
-    panel.setAttribute('role', 'region');
-    panel.setAttribute('aria-labelledby', 'cwpe-name');
-    panel.hidden = !state.panelOpen;
-    panel.innerHTML = `
-      <div class="cwpe-head"><span class="cwpe-dot" id="cwpe-dot"></span><span id="cwpe-name">壁纸引擎</span><span class="sp"></span>
-        <span class="cwpe-ver" id="cwpe-ver" aria-label="当前版本"></span>
-        <button class="cwpe-check" data-act="update" aria-live="polite">检查更新</button>
-        <button class="cwpe-check" data-act="feedback" aria-label="提供建议" title="提供建议">提建议</button>
-        <button class="cwpe-tbtn cwpe-dl" data-act="install-update" aria-label="安装更新" title="安装更新" hidden>${ICON.dl}</button>
-        <button class="cwpe-tbtn" data-act="close" aria-label="关闭壁纸面板" title="关闭">✕</button></div>
-      <div class="cwpe-tabs" role="group" aria-label="壁纸设置">
-        <button class="cwpe-tab" data-tab="wall">壁纸</button>
-        <button class="cwpe-tab" data-tab="look">外观</button>
-        <button class="cwpe-tab" data-tab="glass">玻璃</button>
-        <button class="cwpe-tab" data-tab="radius">圆角</button>
+  function panelHtml() {
+    return `
+      <div class="cwpe-head"><span class="cwpe-dot" id="cwpe-dot"></span><span id="cwpe-name">${T('壁纸引擎', 'Wallpaper Engine')}</span><span class="sp"></span>
+        <span class="cwpe-ver" id="cwpe-ver" aria-label="${T('当前版本', 'Current version')}"></span>
+        <button class="cwpe-check" data-act="update" aria-live="polite">${T('检查更新', 'Check for updates')}</button>
+        <button class="cwpe-check" data-act="feedback" aria-label="${T('提供建议', 'Send feedback')}" title="${T('提供建议', 'Send feedback')}">${T('提建议', 'Feedback')}</button>
+        <button class="cwpe-tbtn cwpe-dl" data-act="install-update" aria-label="${T('安装更新', 'Install update')}" title="${T('安装更新', 'Install update')}" hidden>${ICON.dl}</button>
+        <button class="cwpe-tbtn" data-act="close" aria-label="${T('关闭壁纸面板', 'Close wallpaper panel')}" title="${T('关闭', 'Close')}">✕</button></div>
+      <div class="cwpe-tabs" role="group" aria-label="${T('壁纸设置', 'Wallpaper settings')}">
+        <button class="cwpe-tab" data-tab="wall">${T('壁纸', 'Wallpaper')}</button>
+        <button class="cwpe-tab" data-tab="look">${T('外观', 'Appearance')}</button>
+        <button class="cwpe-tab" data-tab="glass">${T('玻璃', 'Glass')}</button>
+        <button class="cwpe-tab" data-tab="radius">${T('圆角', 'Corners')}</button>
       </div>
       <div class="cwpe-unote" id="cwpe-unote" hidden>
         <div class="cwpe-unote-head">
-          <span class="cwpe-unote-title">新版本 <span id="cwpe-unote-ver"></span> 更新内容</span>
-          <button class="cwpe-tbtn cwpe-unote-btn" id="cwpe-unote-install" data-act="install-update" title="安装更新" hidden>安装更新</button>
+          <span class="cwpe-unote-title">${T('新版本 ', "What's new in ")}<span id="cwpe-unote-ver"></span>${T(' 更新内容', '')}</span>
+          <button class="cwpe-tbtn cwpe-unote-btn" id="cwpe-unote-install" data-act="install-update" title="${T('安装更新', 'Install update')}" hidden>${T('安装更新', 'Install update')}</button>
         </div>
         <div class="cwpe-unote-body" id="cwpe-unote-body"></div>
       </div>
       <div class="cwpe-pane" data-pane="wall">
         <div class="cwpe-hint" role="note">
-          <span class="cwpe-hint-txt">壁纸偏暗时请选深色背景，偏亮时选浅色背景，读字更清楚。</span>
+          <span class="cwpe-hint-txt">${T('壁纸偏暗时请选深色背景，偏亮时选浅色背景，读字更清楚。', 'Choose a dark background for darker wallpapers and a light background for brighter ones, so text stays easy to read.')}</span>
           <span class="cwpe-hint-btns">
-            <button class="cwpe-tbtn" data-act="theme" data-theme="dark" aria-pressed="false">深色背景</button>
-            <button class="cwpe-tbtn" data-act="theme" data-theme="light" aria-pressed="false">浅色背景</button>
+            <button class="cwpe-tbtn" data-act="theme" data-theme="dark" aria-pressed="false">${T('深色背景', 'Dark background')}</button>
+            <button class="cwpe-tbtn" data-act="theme" data-theme="light" aria-pressed="false">${T('浅色背景', 'Light background')}</button>
           </span>
         </div>
         <div class="cwpe-nowrow">
         <div class="cwpe-hero" id="cwpe-hero" data-empty="1"></div>
         <div class="cwpe-toolbar">
           <div class="cwpe-transport">
-            <button class="cwpe-icon" data-act="prev" title="上一个">${ICON.prev}</button>
-            <button class="cwpe-icon cwpe-icon-main" data-act="play" id="cwpe-play" title="播放 / 暂停">${ICON.pause}</button>
-            <button class="cwpe-icon" data-act="next" title="下一个">${ICON.next}</button>
+            <button class="cwpe-icon" data-act="prev" title="${T('上一个', 'Previous')}">${ICON.prev}</button>
+            <button class="cwpe-icon cwpe-icon-main" data-act="play" id="cwpe-play" title="${T('播放 / 暂停', 'Play / pause')}">${ICON.pause}</button>
+            <button class="cwpe-icon" data-act="next" title="${T('下一个', 'Next')}">${ICON.next}</button>
           </div>
           <div class="cwpe-actions">
-            <button class="cwpe-tbtn" data-act="refresh">刷新</button>
-            <button class="cwpe-tbtn" data-act="connlib">连接库</button>
-            <button class="cwpe-tbtn" data-act="crop" title="选择壁纸显示范围（图片 / 视频）">裁剪</button>
+            <button class="cwpe-tbtn" data-act="refresh">${T('刷新', 'Refresh')}</button>
+            <button class="cwpe-tbtn" data-act="connlib">${T('连接库', 'Connect library')}</button>
+            <button class="cwpe-tbtn" data-act="crop" title="${T('选择壁纸显示范围（图片 / 视频）', 'Choose the visible area (images / videos)')}">${T('裁剪', 'Crop')}</button>
           </div>
         </div>
         </div>
-        <details class="cwpe-adjust"><summary>播放与画面</summary>
+        <details class="cwpe-adjust"><summary>${T('播放与画面', 'Playback &amp; display')}</summary>
           <div class="cwpe-wallbox" id="cwpe-wallbox"></div>
         </details>
         <div class="cwpe-lib-head" id="cwpe-lib-sect">
-          <div class="cwpe-lh1"><span class="cwpe-sec">壁纸库</span>
+          <div class="cwpe-lh1"><span class="cwpe-sec">${T('壁纸库', 'Library')}</span>
             <div class="cwpe-lhtabs">
-              <button class="cwpe-libt" data-lib="all">wallpaper<i class="cwpe-libn" id="cwpe-alln">0</i></button>
-              <button class="cwpe-libt" data-lib="fav" title="收藏和我的壁纸">收藏/我的<i class="cwpe-libn" id="cwpe-favn">0</i></button>
-              <button class="cwpe-libt" data-lib="online" title="Wallhaven 壁纸">Wallhaven</button>
-              <button class="cwpe-libt" data-lib="workshop" title="Steam 创意工坊">创意工坊</button>
+              <button class="cwpe-libt" data-lib="all">${T('全部', 'All')}<i class="cwpe-libn" id="cwpe-alln">0</i></button>
+              <button class="cwpe-libt" data-lib="fav" title="${T('收藏和我的壁纸', 'Favorites and uploads')}">${T('收藏/我的', 'Favorites / Mine')}<i class="cwpe-libn" id="cwpe-favn">0</i></button>
+              <button class="cwpe-libt" data-lib="online" title="${T('Wallhaven 壁纸', 'Wallhaven wallpapers')}">Wallhaven</button>
+              <button class="cwpe-libt" data-lib="workshop" title="${T('Steam 创意工坊', 'Steam Workshop')}">${T('创意工坊', 'Workshop')}</button>
             </div>
           </div>
           <div class="cwpe-lh2">
-            <label class="cwpe-search"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="5.2" cy="5.2" r="3.6"/><path d="M8 8l2.6 2.6"/></svg><input id="cwpe-q" type="search" placeholder="搜索壁纸" autocomplete="off" spellcheck="false"></label>
-            <button class="cwpe-filtertxt" data-act="filter" id="cwpe-filterbtn" title="筛选" aria-haspopup="menu" aria-expanded="false">筛选<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.4 3.8L5 6.4l2.6-2.6"/></svg></button>
+            <label class="cwpe-search"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="5.2" cy="5.2" r="3.6"/><path d="M8 8l2.6 2.6"/></svg><input id="cwpe-q" type="search" placeholder="${T('搜索壁纸', 'Search wallpapers')}" autocomplete="off" spellcheck="false"></label>
+            <button class="cwpe-filtertxt" data-act="filter" id="cwpe-filterbtn" title="${T('筛选', 'Filter')}" aria-haspopup="menu" aria-expanded="false">${T('筛选', 'Filter')}<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.4 3.8L5 6.4l2.6-2.6"/></svg></button>
           </div>
         </div>
         <div class="cwpe-grid" id="cwpe-grid"></div>
         <div class="cwpe-ws" id="cwpe-ws" hidden>
           <div class="cwpe-ws-acct" id="cwpe-ws-acct" aria-live="polite"></div>
-          <label class="cwpe-search"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="5.2" cy="5.2" r="3.6"/><path d="M8 8l2.6 2.6"/></svg><input id="cwpe-ws-q" type="search" placeholder="搜索创意工坊壁纸…" autocomplete="off" spellcheck="false" aria-label="搜索创意工坊壁纸"></label>
+          <label class="cwpe-search"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="5.2" cy="5.2" r="3.6"/><path d="M8 8l2.6 2.6"/></svg><input id="cwpe-ws-q" type="search" placeholder="${T('搜索创意工坊壁纸…', 'Search Workshop wallpapers…')}" autocomplete="off" spellcheck="false" aria-label="${T('搜索创意工坊壁纸', 'Search Workshop wallpapers')}"></label>
           <div class="cwpe-ws-filters">
-            <select class="cwpe-ws-select" id="cwpe-ws-sort" title="排序方式" aria-label="排序方式">
-              <option value="trend">趋势</option>
-              <option value="mostrecent">最新发布</option>
-              <option value="lastupdated">最近更新</option>
-              <option value="totaluniquesubscribers">最多订阅</option>
-              <option value="totalfavorited">最多收藏</option>
-              <option value="timecreated">创建时间</option>
+            <select class="cwpe-ws-select" id="cwpe-ws-sort" title="${T('排序方式', 'Sort by')}" aria-label="${T('排序方式', 'Sort by')}">
+              <option value="trend">${T('趋势', 'Trending')}</option>
+              <option value="mostrecent">${T('最新发布', 'Newest')}</option>
+              <option value="lastupdated">${T('最近更新', 'Recently updated')}</option>
+              <option value="totaluniquesubscribers">${T('最多订阅', 'Most subscribed')}</option>
+              <option value="totalfavorited">${T('最多收藏', 'Most favorited')}</option>
+              <option value="timecreated">${T('创建时间', 'Date created')}</option>
             </select>
-            <select class="cwpe-ws-select" id="cwpe-ws-days" title="时间范围（仅趋势排序生效）" aria-label="时间范围">
-              <option value="0">全部时间</option>
-              <option value="1">今天</option>
-              <option value="7">一周</option>
-              <option value="30">一月</option>
-              <option value="90">三月</option>
-              <option value="180">半年</option>
-              <option value="365">一年</option>
+            <select class="cwpe-ws-select" id="cwpe-ws-days" title="${T('时间范围（仅趋势排序生效）', 'Time range (trending only)')}" aria-label="${T('时间范围', 'Time range')}">
+              <option value="0">${T('全部时间', 'All time')}</option>
+              <option value="1">${T('今天', 'Today')}</option>
+              <option value="7">${T('一周', 'Week')}</option>
+              <option value="30">${T('一月', 'Month')}</option>
+              <option value="90">${T('三月', '3 months')}</option>
+              <option value="180">${T('半年', '6 months')}</option>
+              <option value="365">${T('一年', 'Year')}</option>
             </select>
-            <select class="cwpe-ws-select" id="cwpe-ws-type" title="类型" aria-label="类型">
-              <option value="">全部类型</option>
-              <option value="scene">场景</option>
-              <option value="video">视频</option>
-              <option value="web">网页</option>
+            <select class="cwpe-ws-select" id="cwpe-ws-type" title="${T('类型', 'Type')}" aria-label="${T('类型', 'Type')}">
+              <option value="">${T('全部类型', 'All types')}</option>
+              <option value="scene">${T('场景', 'Scene')}</option>
+              <option value="video">${T('视频', 'Video')}</option>
+              <option value="web">${T('网页', 'Web')}</option>
               <option value="gif">GIF</option>
             </select>
           </div>
-          <div class="cwpe-ws-tags" id="cwpe-ws-tags" role="group" aria-label="标签筛选"></div>
+          <div class="cwpe-ws-tags" id="cwpe-ws-tags" role="group" aria-label="${T('标签筛选', 'Filter by tag')}"></div>
           <div class="cwpe-ws-notice" id="cwpe-ws-notice" hidden></div>
           <div class="cwpe-ws-meta" id="cwpe-ws-meta"></div>
           <div class="cwpe-grid cwpe-ws-grid" id="cwpe-ws-grid"></div>
           <div class="cwpe-ws-dl" id="cwpe-ws-dl" hidden></div>
-          <div class="cwpe-ws-dialog" id="cwpe-ws-login" role="dialog" aria-modal="false" aria-label="Steam 登录" hidden>
+          <div class="cwpe-ws-dialog" id="cwpe-ws-login" role="dialog" aria-modal="false" aria-label="${T('Steam 登录', 'Steam sign-in')}" hidden>
             <div class="cwpe-ws-dialog-card">
               <div class="cwpe-ws-dlgtop">
                 <div class="cwpe-ws-dlgtabs" role="tablist">
-                  <button class="cwpe-ws-dlgtab" type="button" role="tab" data-ws="login-tab-qr">扫码登录</button>
-                  <button class="cwpe-ws-dlgtab" type="button" role="tab" data-ws="login-tab-pw">账号密码</button>
+                  <button class="cwpe-ws-dlgtab" type="button" role="tab" data-ws="login-tab-qr">${T('扫码登录', 'QR code')}</button>
+                  <button class="cwpe-ws-dlgtab" type="button" role="tab" data-ws="login-tab-pw">${T('账号密码', 'Username &amp; password')}</button>
                 </div>
-                <button class="cwpe-ws-close" type="button" data-ws="login-cancel" title="关闭" aria-label="关闭登录窗口">✕</button>
+                <button class="cwpe-ws-close" type="button" data-ws="login-cancel" title="${T('关闭', 'Close')}" aria-label="${T('关闭登录窗口', 'Close sign-in dialog')}">✕</button>
               </div>
               <div class="cwpe-ws-qrw" id="cwpe-ws-qrw">
-                <div class="cwpe-ws-dlgtip">用手机 Steam 应用扫描二维码确认登录（二维码仅用于登录，不会保存密码）。</div>
+                <div class="cwpe-ws-dlgtip">${T('用手机 Steam 应用扫描二维码确认登录（二维码仅用于登录，不会保存密码）。', 'Scan the QR code with the Steam mobile app to sign in (the code is only used for sign-in; no password is saved).')}</div>
                 <canvas class="cwpe-ws-qr" id="cwpe-ws-qr" width="0" height="0" hidden></canvas>
                 <div class="cwpe-ws-qrstatus" id="cwpe-ws-qrstatus"></div>
                 <div class="cwpe-ws-dlgbtns">
-                  <button class="cwpe-tbtn" type="button" data-ws="qr-refresh">刷新二维码</button>
-                  <button class="cwpe-tbtn" type="button" data-ws="login-cancel">取消</button>
+                  <button class="cwpe-tbtn" type="button" data-ws="qr-refresh">${T('刷新二维码', 'Refresh QR code')}</button>
+                  <button class="cwpe-tbtn" type="button" data-ws="login-cancel">${T('取消', 'Cancel')}</button>
                 </div>
               </div>
               <div class="cwpe-ws-pww" id="cwpe-ws-pww" hidden>
-                <div class="cwpe-ws-dlgtip">输入 Steam 账号密码，凭据只保存在本机（用于下载创意工坊物品）。</div>
-                <input class="cwpe-ws-input" id="cwpe-ws-user" type="text" placeholder="Steam 用户名或邮箱" autocomplete="username" spellcheck="false">
-                <input class="cwpe-ws-input" id="cwpe-ws-pass" type="password" placeholder="Steam 密码" autocomplete="current-password">
+                <div class="cwpe-ws-dlgtip">${T('输入 Steam 账号密码，凭据只保存在本机（用于下载创意工坊物品）。', 'Enter your Steam username and password. Credentials are stored only on this computer (used to download Workshop items).')}</div>
+                <input class="cwpe-ws-input" id="cwpe-ws-user" type="text" placeholder="${T('Steam 用户名或邮箱', 'Steam username or email')}" autocomplete="username" spellcheck="false">
+                <input class="cwpe-ws-input" id="cwpe-ws-pass" type="password" placeholder="${T('Steam 密码', 'Steam password')}" autocomplete="current-password">
                 <div class="cwpe-ws-error" id="cwpe-ws-loginerr" hidden></div>
                 <div class="cwpe-ws-dlgbtns">
-                  <button class="cwpe-tbtn cwpe-ws-primary" type="button" data-ws="login-submit">登录</button>
-                  <button class="cwpe-tbtn" type="button" data-ws="login-cancel">取消</button>
+                  <button class="cwpe-tbtn cwpe-ws-primary" type="button" data-ws="login-submit">${T('登录', 'Sign in')}</button>
+                  <button class="cwpe-tbtn" type="button" data-ws="login-cancel">${T('取消', 'Cancel')}</button>
                 </div>
               </div>
             </div>
           </div>
         </div>
-        <div class="cwpe-fpop" id="cwpe-fpop" role="group" aria-label="筛选壁纸" hidden></div>
+        <div class="cwpe-fpop" id="cwpe-fpop" role="group" aria-label="${T('筛选壁纸', 'Filter wallpapers')}" hidden></div>
       </div>
       <div class="cwpe-pane" data-pane="look" hidden>
         <div class="cwpe-lookbox" id="cwpe-lookbox"></div>
@@ -3084,6 +3086,20 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         <div class="cwpe-radiusbox" id="cwpe-radiusbox"></div>
       </div>
       <div class="cwpe-warn" id="cwpe-warn" hidden></div>`;
+  }
+
+  function buildUi() {
+    if (panel?.isConnected) return;
+    // 重建前先清掉上一套同名节点：重建路径（原生切换、守卫补建）会把引用置空再重建，
+    // 不清就会留下两套面板，一个开一个关，看起来像点了自己跳回去。
+    closeCropEditor();
+    for (const n of $$('.cwpe-panel, .cwpe-fab, #cwpe-tip, #cwpe-fpop')) n.remove();
+    panel = mk('div', 'cwpe-panel');
+    panel.id = 'cwpe-panel';
+    panel.setAttribute('role', 'region');
+    panel.setAttribute('aria-labelledby', 'cwpe-name');
+    panel.hidden = !state.panelOpen;
+    panel.innerHTML = panelHtml();
     document.body.appendChild(panel);
     syncAccent();
     if (updateReadyVersion) setUpdateReady(true, updateReadyVersion);
@@ -3136,10 +3152,10 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       }
     });
     const q = panel.querySelector('#cwpe-q');
-    q.setAttribute('aria-label', '搜索壁纸');
+    q.setAttribute('aria-label', T('搜索壁纸', "Search wallpapers"));
     if (q) q.value = cfg().cwpeFilterQuery || '';
     toTop = mk('button', 'cwpe-totop');
-    toTop.type = 'button'; toTop.setAttribute('aria-label', '回到顶部'); toTop.title = '回到顶部';
+    toTop.type = 'button'; toTop.setAttribute('aria-label', T('回到顶部', "Back to top")); toTop.title = T('回到顶部', "Back to top");
     toTop.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3.6"/><path d="M3.9 7.4L8 3.3l4.1 4.1"/></svg>';
     panel.appendChild(toTop);
     toTop.addEventListener('click', () => scrollPanelToTop());
@@ -3254,7 +3270,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     t = document.createElement('div');
     t.id = 'cwpe-tip';
     t.setAttribute('role', 'tooltip');
-    t.textContent = '壁纸';
+    t.textContent = T('壁纸', "Wallpaper");
     document.body.appendChild(t);
     return t;
   }
@@ -3265,7 +3281,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       const r = btn.getBoundingClientRect();
       if (!r.width) return;
       const t = tipEl();
-      t.textContent = btn.dataset.tip || btn.getAttribute('aria-label') || '壁纸';
+      t.textContent = btn.dataset.tip || btn.getAttribute('aria-label') || T('壁纸', "Wallpaper");
       t.style.visibility = 'hidden';
       t.dataset.on = '1';
       const tw = t.offsetWidth, th = t.offsetHeight;
@@ -3418,7 +3434,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     if (!b) {
       b = mk('button', 'cwpe-entry');
       b.type = 'button';
-      b.setAttribute('aria-label', '壁纸');
+      b.setAttribute('aria-label', T('壁纸', "Wallpaper"));
       b.dataset.cwpeEntry = '1';
       b.dataset.key = KEY;
       b.innerHTML = ICON.entry;
@@ -3474,19 +3490,19 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     if (!b) return;
     const ready = !!updateReadyVersion;
     if (b.firstElementChild && b.classList.contains('cwpe-entry--update') === ready &&
-        (b.dataset.version || '') === updateReadyVersion && b.dataset.tip !== '正在安装更新…') return;
+        (b.dataset.version || '') === updateReadyVersion && b.dataset.tip !== T('正在安装更新…', "Installing update…")) return;
     if (ready) {
       b.classList.add('cwpe-entry--update');
       b.dataset.version = updateReadyVersion;
-      b.dataset.tip = `壁纸引擎 ${updateReadyVersion ? 'v' + updateReadyVersion + ' ' : ''}已下载，点击安装`;
+      b.dataset.tip = T(`壁纸引擎 ${updateReadyVersion ? 'v' + updateReadyVersion + ' ' : ''}已下载，点击安装`, `Wallpaper Engine ${updateReadyVersion ? 'v' + updateReadyVersion + ' ' : ''}downloaded — click to install`);
       b.innerHTML = ICON.dl;
-      b.setAttribute('aria-label', '安装更新');
+      b.setAttribute('aria-label', T('安装更新', "Install update"));
     } else {
       b.classList.remove('cwpe-entry--update');
       delete b.dataset.version;
       delete b.dataset.tip;
       b.innerHTML = ICON.entry;
-      b.setAttribute('aria-label', '壁纸');
+      b.setAttribute('aria-label', T('壁纸', "Wallpaper"));
     }
   }
 
@@ -3496,7 +3512,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     const head = panel && panel.querySelector('.cwpe-dl');
     if (head) {
       head.hidden = !ready;
-      head.title = ready && v ? `安装壁纸引擎 v${v}` : '安装更新';
+      head.title = ready && v ? T(`安装壁纸引擎 v${v}`, `Install Wallpaper Engine v${v}`) : T('安装更新', "Install update");
     }
     paintEntryUpdate();
     paintUpdateNote();
@@ -3508,7 +3524,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       const b = panel && panel.querySelector('.cwpe-check');
       if (b && b.isConnected && !updateBusy) {
         b.disabled = false;
-        b.textContent = '检查更新';
+        b.textContent = T('检查更新', "Check for updates");
       }
     }, 5000);
   }
@@ -3539,11 +3555,11 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     releasePopupShown = true;
     const wrap = mk('div'); wrap.id = 'cwpe-relpop';
     const mask = mk('div', 'cwpe-rel-mask');
-    const card = mk('div', 'cwpe-rel'); card.setAttribute('role', 'dialog'); card.setAttribute('aria-modal', 'true'); card.setAttribute('aria-label', '更新内容');
-    const title = mk('div', 'cwpe-rel-title', '已更新到 v' + v);
+    const card = mk('div', 'cwpe-rel'); card.setAttribute('role', 'dialog'); card.setAttribute('aria-modal', 'true'); card.setAttribute('aria-label', T('更新内容', "What's new"));
+    const title = mk('div', 'cwpe-rel-title', T('已更新到 v', "Updated to v") + v);
     const body = mk('div', 'cwpe-rel-body', t);
     const actions = mk('div', 'cwpe-rel-actions');
-    const ok = mk('button', 'cwpe-rel-btn', '知道了'); ok.type = 'button';
+    const ok = mk('button', 'cwpe-rel-btn', T('知道了', "Got it")); ok.type = 'button';
     actions.appendChild(ok); card.append(title, body, actions); wrap.append(mask, card);
     document.body.appendChild(wrap);
     const close = () => {
@@ -3599,9 +3615,9 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     updateBusy = true;
     updateWatchSeq++;
     clearTimeout(updateLabelTimer);
-    if (nativeEntry) nativeEntry.dataset.tip = '正在安装更新…';
+    if (nativeEntry) nativeEntry.dataset.tip = T('正在安装更新…', "Installing update…");
     const btn = panel && panel.querySelector('.cwpe-check');
-    if (btn) { btn.disabled = true; btn.textContent = '正在安装…'; }
+    if (btn) { btn.disabled = true; btn.textContent = T('正在安装…', "Installing…"); }
     try {
       const res = await fetch(API('/cwpe/update/install'), { method: 'POST', signal: AbortSignal.timeout(20000) });
       const out = await res.json().catch(() => ({}));
@@ -3609,8 +3625,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       watchInstall(String(out.version || target || ''));
     } catch (err) {
       updateBusy = false;
-      const msg = '安装失败：' + ((err && err.message) || err);
-      if (btn) { btn.disabled = false; btn.textContent = '安装失败'; btn.title = msg; scheduleUpdateLabelReset(); }
+      const msg = T('安装失败：', "Installation failed: ") + ((err && err.message) || err);
+      if (btn) { btn.disabled = false; btn.textContent = T('安装失败', "Install failed"); btn.title = msg; scheduleUpdateLabelReset(); }
       try { await syncUpdateStatus(); } catch { /* ignore */ }
     }
   }
@@ -3625,7 +3641,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       const btn = panel && panel.querySelector('.cwpe-check');
       if (st && st.state === 'error') {
         updateBusy = false;
-        if (btn) { btn.disabled = false; btn.textContent = '更新失败'; btn.title = st.message || ''; scheduleUpdateLabelReset(); }
+        if (btn) { btn.disabled = false; btn.textContent = T('更新失败', "Update failed"); btn.title = st.message || ''; scheduleUpdateLabelReset(); }
         try { await syncUpdateStatus(); } catch { /* ignore */ }
         return;
       }
@@ -3634,18 +3650,18 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         // Codex 渲染器重载后要重新等宿主启动握手，迟迟不回时主界面就卡在启动图形上。
         updateBusy = false;
         updateWatchSeq++;
-        if (btn) { btn.disabled = false; btn.textContent = `已更新到 v${version}`; btn.title = '新版本已安装，壁纸引擎已就地换新'; }
+        if (btn) { btn.disabled = false; btn.textContent = T(`已更新到 v${version}`, `Updated to v${version}`); btn.title = T('新版本已安装，壁纸引擎已就地换新', "New version installed — Wallpaper Engine was swapped in place"); }
         try { await syncUpdateStatus(); } catch { /* ignore */ }
         return;
       }
       if (Date.now() - began > 15 * 60 * 1000) {
         updateBusy = false;
-        if (btn) { btn.disabled = false; btn.textContent = '更新超时，请重试'; scheduleUpdateLabelReset(); }
+        if (btn) { btn.disabled = false; btn.textContent = T('更新超时，请重试', "Update timed out. Try again"); scheduleUpdateLabelReset(); }
         try { await syncUpdateStatus(); } catch { /* ignore */ }
         return;
       }
       if (st && (st.state === 'installing' || st.state === 'restarting' || st.state === 'ready')) {
-        if (btn) btn.textContent = `正在安装 v${version}…`;
+        if (btn) btn.textContent = T(`正在安装 v${version}…`, `Installing v${version}…`);
       }
       setTimeout(tick, 1000);
     };
@@ -3663,7 +3679,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       if (st && st.notes && st.version) setUpdateNotes(st.version, st.notes);
       if (st && st.state === 'ready' && String(st.version) === String(version)) {
         setUpdateReady(true, version);
-        btn.textContent = '有新版本';
+        btn.textContent = T('有新版本', "Update available");
         updateWatchSeq++;
         scheduleUpdateLabelReset();
         return;
@@ -3671,14 +3687,14 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       if (st && st.state === 'error') {
         setUpdateReady(false);
         btn.disabled = false;
-        btn.textContent = '下载失败';
+        btn.textContent = T('下载失败', "Download failed");
         btn.title = st.message || '';
         updateWatchSeq++;
         scheduleUpdateLabelReset();
         return;
       }
       if (st && st.state === 'downloading') {
-        btn.textContent = `下载中 ${Math.round(Number(st.percent) || 0)}%`;
+        btn.textContent = T(`下载中 ${Math.round(Number(st.percent) || 0)}%`, `Downloading ${Math.round(Number(st.percent) || 0)}%`);
         setTimeout(tick, 800);
         return;
       }
@@ -3696,7 +3712,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       clearTimeout(updateLabelTimer);
       updateWatchSeq++;
       btn.disabled = true;
-      btn.textContent = '正在检查…';
+      btn.textContent = T('正在检查…', "Checking…");
     }
     try {
       checking ??= fetch(API('/cwpe/update'), { cache: 'no-store', signal: AbortSignal.timeout(15000) })
@@ -3708,10 +3724,10 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       if (!alive() || !btn.isConnected) return;
       if (typeof info.available !== 'boolean') throw new Error('update');
       setVersionLabel(info.current);
-      btn.title = `当前 v${info.current} · GitHub v${info.latest}`;
+      btn.title = T(`当前 v${info.current} · GitHub v${info.latest}`, `Current v${info.current} · GitHub v${info.latest}`);
       if (!info.available) {
         setUpdateNotes('', '');
-        if (manual) btn.textContent = `无需更新 v${info.current}`;
+        if (manual) btn.textContent = T(`无需更新 v${info.current}`, `Up to date: v${info.current}`);
         await syncUpdateStatus();
         return;
       }
@@ -3720,12 +3736,12 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       const same = st && String(st.version) === String(info.latest);
       if (st && st.state === 'ready' && same) {
         setUpdateReady(true, info.latest);
-        if (manual) btn.textContent = '有新版本';
+        if (manual) btn.textContent = T('有新版本', "Update available");
         return;
       }
       if (st && st.state === 'downloading' && same) {
         if (manual) {
-          btn.textContent = `下载中 ${Math.round(Number(st.percent) || 0)}%`;
+          btn.textContent = T(`下载中 ${Math.round(Number(st.percent) || 0)}%`, `Downloading ${Math.round(Number(st.percent) || 0)}%`);
           startedWatch = true;
           watchPrepare(info.latest);
         }
@@ -3739,17 +3755,17 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       if (st && st.notes && st.version) setUpdateNotes(st.version, st.notes);
       if (st && st.state === 'ready') {
         setUpdateReady(true, st.version || info.latest);
-        if (manual) btn.textContent = '有新版本';
+        if (manual) btn.textContent = T('有新版本', "Update available");
         return;
       }
       if (manual) {
         setUpdateReady(false);
-        btn.textContent = `下载中 ${Math.round(Number(st && st.percent) || 0)}%`;
+        btn.textContent = T(`下载中 ${Math.round(Number(st && st.percent) || 0)}%`, `Downloading ${Math.round(Number(st && st.percent) || 0)}%`);
         startedWatch = true;
         watchPrepare(info.latest);
       }
     } catch {
-      if (manual) btn.textContent = '检查失败，重试';
+      if (manual) btn.textContent = T('检查失败，重试', "Check failed. Retry");
     } finally {
       if (manual) {
         btn.disabled = false;
@@ -3816,9 +3832,9 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   }
   function syncPlayBtn() {
     const b = panel && panel.querySelector('#cwpe-play');
-    if (b) { b.innerHTML = state.playing ? ICON.pause : ICON.play; b.title = state.playing ? '暂停' : '播放'; }
+    if (b) { b.innerHTML = state.playing ? ICON.pause : ICON.play; b.title = state.playing ? T('暂停', "Pause") : T('播放', "Play"); }
   }
-  const typeBadge = (t) => ({ scene: '场景', web: '网页', video: '视频', image: '图片' }[t] || t || '');
+  const typeBadge = (t) => TYPE_LABEL[t] || t || '';
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   function syncToTop() {
@@ -3865,7 +3881,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     if (!st) return;
     const on = isFav(id);
     st.classList.toggle('on', on);
-    st.title = on ? '取消收藏' : '收藏';
+    st.title = on ? T('取消收藏', "Unfavorite") : T('收藏', "Favorite");
     st.setAttribute('aria-pressed', on ? 'true' : 'false');
   }
   /** 网格所在的滚动容器：重排前后把「第一张可见的壁纸」按原位置接回去。 */
@@ -3985,8 +4001,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     syncLibTabs(); syncToTop();
   }
   /* ── 筛选浮层 ─────────────────────────────────────────────── */
-  const FILTER_TYPES = [['', '全部'], ['scene', '场景'], ['video', '视频'], ['image', '图片'], ['web', '网页']];
-  const FILTER_RATINGS = [['', '全部'], ['Everyone', '通用'], ['Questionable', '敏感'], ['Mature', '成人']];
+  const FILTER_TYPES = [['', T('全部', "All")], ['scene', TYPE_LABEL.scene], ['video', TYPE_LABEL.video], ['image', TYPE_LABEL.image], ['web', TYPE_LABEL.web]];
+  const FILTER_RATINGS = [['', T('全部', "All")], ['Everyone', T('通用', "General")], ['Questionable', T('敏感', "Questionable")], ['Mature', T('成人', "Adult")]];
   function toggleFilter(force) {
     const f = document.getElementById('cwpe-fpop');
     if (!f) return;
@@ -4001,8 +4017,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     if (!f) return;
     const sec = (label, key, opts, cur) => '<div class="grp">' + label + '</div>'
       + opts.map(([v, n]) => '<button type="button" class="opt" data-fk="' + key + '" data-fv="' + v + '" aria-pressed="' + (v === cur) + '" data-on="' + (v === cur ? '1' : '0') + '">' + n + '</button>').join('');
-    f.innerHTML = sec('类型', 'type', FILTER_TYPES, state.filterType || '') + '<div class="sep"></div>'
-      + sec('分级', 'rating', FILTER_RATINGS, state.filterRating || '');
+    f.innerHTML = sec(T('类型', "Type"), 'type', FILTER_TYPES, state.filterType || '') + '<div class="sep"></div>'
+      + sec(T('分级', "Rating"), 'rating', FILTER_RATINGS, state.filterRating || '');
   }
   function placeFilter() {
     const f = document.getElementById('cwpe-fpop');
@@ -4044,7 +4060,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     const favorites = new Set(favList()), uploads = new Set(uploadedList());
     const filter = panel.querySelector('#cwpe-filterbtn');
     filter.firstChild.textContent = [FILTER_TYPES.find(([v]) => v && v === state.filterType)?.[1],
-      FILTER_RATINGS.find(([v]) => v && v === state.filterRating)?.[1]].filter(Boolean).join(' · ') || '筛选';
+      FILTER_RATINGS.find(([v]) => v && v === state.filterRating)?.[1]].filter(Boolean).join(' · ') || T('筛选', "Filters");
     const setn = (sel, n) => { const el = panel.querySelector(sel); if (el) el.textContent = String(n); };
     setn('#cwpe-alln', all.length);
     setn('#cwpe-favn', all.filter(w => favorites.has(w.id) || uploads.has(w.id)).length);
@@ -4071,22 +4087,22 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     root.id = 'cwpe-rename';
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-modal', 'true');
-    root.setAttribute('aria-label', '重命名壁纸');
+    root.setAttribute('aria-label', T('重命名壁纸', "Rename wallpaper"));
     root.style.cssText = 'position:fixed;inset:0;z-index:2147483030;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;color:#f3f4f6;';
     const box = document.createElement('div');
     box.style.cssText = 'display:flex;flex-direction:column;gap:10px;width:' + Math.min(380, Math.max(260, window.innerWidth - 32)) + 'px;padding:16px 18px;border-radius:12px;background:#17171c;border:1px solid rgba(255,255,255,.14);box-shadow:0 18px 60px rgba(0,0,0,.55);box-sizing:border-box;';
     const head = document.createElement('div');
     head.style.cssText = 'font-size:14px;font-weight:600;';
-    head.textContent = '重命名壁纸';
+    head.textContent = T('重命名壁纸', "Rename wallpaper");
     const input = document.createElement('input');
     input.type = 'text';
     input.value = String(w.title || w.id || '');
     input.maxLength = 80;
-    input.setAttribute('aria-label', '壁纸名称');
+    input.setAttribute('aria-label', T('壁纸名称', "Wallpaper name"));
     input.style.cssText = 'width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.18);background:#0f0f14;color:#f3f4f6;font:inherit;outline:none;';
     const msg = document.createElement('div');
     msg.style.cssText = 'font-size:11.5px;color:#9ca3af;min-height:17px;';
-    msg.textContent = '最多 80 个字符，回车保存';
+    msg.textContent = T('最多 80 个字符，回车保存', "Up to 80 characters. Press Enter to save");
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;';
     const mk = (label) => {
@@ -4095,8 +4111,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       b.style.cssText = 'padding:6px 12px;border-radius:7px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#f3f4f6;font:inherit;cursor:pointer;';
       return b;
     };
-    const cancel = mk('取消');
-    const ok = mk('保存');
+    const cancel = mk(T('取消', "Cancel"));
+    const ok = mk(T('保存', "Save"));
     row.append(cancel, ok);
     box.append(head, input, msg, row);
     root.append(box);
@@ -4105,10 +4121,10 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     const save = async () => {
       if (busy) return;
       const title = input.value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
-      if (!title) { msg.textContent = '名称不能为空'; msg.style.color = '#f87171'; input.focus(); return; }
-      if (Array.from(title).length > 80) { msg.textContent = '名称最多 80 个字符'; msg.style.color = '#f87171'; input.focus(); return; }
+      if (!title) { msg.textContent = T('名称不能为空', "Name cannot be empty"); msg.style.color = '#f87171'; input.focus(); return; }
+      if (Array.from(title).length > 80) { msg.textContent = T('名称最多 80 个字符', "Name must be 80 characters or fewer"); msg.style.color = '#f87171'; input.focus(); return; }
       busy = true;
-      ok.disabled = true; cancel.disabled = true; ok.textContent = '保存中…';
+      ok.disabled = true; cancel.disabled = true; ok.textContent = T('保存中…', "Saving…");
       try {
         const res = await fetch(API('/cwpe/rename'), {
           method: 'POST',
@@ -4124,8 +4140,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         void refreshAll();
       } catch (err) {
         busy = false;
-        ok.disabled = false; cancel.disabled = false; ok.textContent = '保存';
-        msg.textContent = '重命名失败：' + String((err && err.message) || err);
+        ok.disabled = false; cancel.disabled = false; ok.textContent = T('保存', "Save");
+        msg.textContent = T('重命名失败：', "Rename failed: ") + String((err && err.message) || err);
         msg.style.color = '#f87171';
       }
     };
@@ -4161,13 +4177,13 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     box.style.cssText = 'display:flex;flex-direction:column;gap:10px;width:min(400px,calc(100vw - 32px));padding:16px 18px;border-radius:12px;background:#17171c;color:#f5f5f7;border:1px solid rgba(255,255,255,.14);box-shadow:0 16px 48px rgba(0,0,0,.5);font:13px/1.45 "Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;';
     const title = document.createElement('div');
     title.style.cssText = 'font-size:14px;font-weight:600;';
-    title.textContent = '提供建议';
+    title.textContent = T('提供建议', "Send feedback");
     const hint = document.createElement('div');
     hint.style.cssText = 'font-size:12px;color:#c0c1c9;';
-    hint.textContent = '写几句就行。只把你写的内容发给作者，不带账号、设备或任何个人信息。';
+    hint.textContent = T('写几句就行。只把你写的内容发给作者，不带账号、设备或任何个人信息。', "A few lines is enough. Only what you write is sent to the author — no account, device, or personal information.");
     const ta = document.createElement('textarea');
     ta.maxLength = 1000; ta.rows = 5;
-    ta.placeholder = '哪里用着别扭，或者想要什么新功能？';
+    ta.placeholder = T('哪里用着别扭，或者想要什么新功能？', "Something awkward, or a feature you'd like to see?");
     ta.style.cssText = 'width:100%;box-sizing:border-box;min-height:112px;padding:9px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#f5f5f7;font:inherit;line-height:1.5;resize:vertical;';
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;align-items:center;gap:8px;';
@@ -4181,8 +4197,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         : 'padding:6px 12px;border-radius:7px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#f5f5f7;font:inherit;cursor:pointer;';
       return b;
     };
-    const cancel = mk('取消', false);
-    const send = mk('发送', true);
+    const cancel = mk(T('取消', "Cancel"), false);
+    const send = mk(T('发送', "Send"), true);
     const msg = document.createElement('div');
     msg.style.cssText = 'font-size:12px;min-height:16px;color:#f87171;';
     row.append(count, cancel, send);
@@ -4196,8 +4212,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     send.onclick = async () => {
       if (busy) return;
       const text = ta.value.trim();
-      if (!text) { msg.style.color = '#f87171'; msg.textContent = '先写一点内容再发送。'; ta.focus(); return; }
-      busy = true; send.disabled = true; send.textContent = '发送中…'; msg.textContent = '';
+      if (!text) { msg.style.color = '#f87171'; msg.textContent = T('先写一点内容再发送。', "Write something before sending."); ta.focus(); return; }
+      busy = true; send.disabled = true; send.textContent = T('发送中…', "Sending…"); msg.textContent = '';
       let out = null;
       try {
         const r = await fetch(API('/cwpe/feedback'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }), signal: AbortSignal.timeout(20000) });
@@ -4207,15 +4223,15 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       if (out && out.ok) {
         ta.disabled = true; ta.style.opacity = '.7';
         send.hidden = true;
-        cancel.textContent = '完成';
+        cancel.textContent = T('完成', "Done");
         msg.style.color = '#3fa76b';
-        msg.textContent = '已发送，谢谢你的反馈，我们会及时处理。';
+        msg.textContent = T('已发送，谢谢你的反馈，我们会及时处理。', "Sent — thanks for your feedback. We'll look into it.");
         cancel.focus();
         return;
       }
-      send.disabled = false; send.textContent = '发送';
+      send.disabled = false; send.textContent = T('发送', "Send");
       msg.style.color = '#f87171';
-      msg.textContent = (out && out.error === 'not-configured') ? '反馈通道还没开通，暂时收不到。' : '没发出去，检查网络后再试。';
+      msg.textContent = (out && out.error === 'not-configured') ? T('反馈通道还没开通，暂时收不到。', "Feedback isn't enabled yet.") : T('没发出去，检查网络后再试。', "Couldn't send — check your connection and try again.");
     };
     cancel.onclick = () => closeFeedbackDialog();
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFeedbackDialog(); } };
@@ -4228,14 +4244,14 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     const el = panel && panel.querySelector('#cwpe-hero');
     if (!el) return;
     const w = state.current;
-    if (!w) { el.dataset.empty = '1'; el.title = ''; el.innerHTML = '<span>还没选壁纸</span>'; return; }
+    if (!w) { el.dataset.empty = '1'; el.title = ''; el.innerHTML = T('<span>还没选壁纸</span>', "<span>No wallpaper selected</span>"); return; }
     delete el.dataset.empty;
     const img = w.preview ? BASE + w.preview : '';
     const full = (w.title || w.id) + ' · ' + typeBadge(w.type) + (w.contentrating ? ' · ' + w.contentrating : '');
     el.title = full;
     el.innerHTML = (img ? '<img src="' + esc(img) + '" alt="">' : '') + '<div class="sh"></div>'
       + '<div class="cap"><span class="nm">' + esc(w.title || w.id) + '</span>'
-      + (isRenameable(w) ? '<button type="button" class="cwpe-ren" data-act="rename" title="重命名选中的上传壁纸" aria-label="重命名">重命名</button>' : '')
+      + (isRenameable(w) ? T('<button type="button" class="cwpe-ren" data-act="rename" title="重命名选中的上传壁纸" aria-label="重命名">重命名</button>', "<button type=\"button\" class=\"cwpe-ren\" data-act=\"rename\" title=\"Rename the selected uploaded wallpaper\" aria-label=\"Rename\">Rename</button>") : '')
       + '<span class="sub">'
       + esc(typeBadge(w.type)) + (w.contentrating ? ' · ' + esc(w.contentrating) : '') + '</span></div>';
   }
@@ -4335,8 +4351,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     const o = opts && typeof opts === 'object' ? opts : {};
     const pending = !!o.pending;
     const w = o.wallpaper || state.current;
-    if (!w) { setWarn('先选一张壁纸再调整显示范围'); return; }
-    if (!canCrop(w)) { setWarn('裁剪暂时只支持图片和视频壁纸'); return; }
+    if (!w) { setWarn(T('先选一张壁纸再调整显示范围', "Select a wallpaper before adjusting the visible area")); return; }
+    if (!canCrop(w)) { setWarn(T('裁剪暂时只支持图片和视频壁纸', "Cropping is only available for image and video wallpapers")); return; }
     closeCropEditor();
     const docW = Math.max(320, window.innerWidth || 1280), docH = Math.max(240, window.innerHeight || 720);
     const aspect = docW / docH;
@@ -4352,13 +4368,13 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     root.id = 'cwpe-crop';
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-modal', 'true');
-    root.setAttribute('aria-label', '选择壁纸显示范围');
+    root.setAttribute('aria-label', T('选择壁纸显示范围', "Choose the wallpaper's visible area"));
     root.style.cssText = 'position:fixed;inset:0;z-index:2147483020;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;color:#f3f4f6;';
     const box = document.createElement('div');
     box.style.cssText = 'display:flex;flex-direction:column;gap:10px;width:' + boxW + 'px;max-width:94vw;max-height:94vh;min-height:0;padding:16px 18px;border-radius:12px;background:#17171c;border:1px solid rgba(255,255,255,.14);box-shadow:0 18px 60px rgba(0,0,0,.55);overflow:hidden;box-sizing:border-box;';
     const head = document.createElement('div');
     head.style.cssText = 'display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;';
-    head.innerHTML = '<b style="font-size:14px;">选择显示范围</b><span style="font-size:11.5px;color:#9ca3af;">滚轮或滑块缩放，拖动移动；比例固定为窗口 ' + docW + '×' + docH + '</span>';
+    head.innerHTML = T('<b style="font-size:14px;">选择显示范围</b><span style="font-size:11.5px;color:#9ca3af;">滚轮或滑块缩放，拖动移动；比例固定为窗口 ', "<b style=\"font-size:14px;\">Select visible area</b><span style=\"font-size:11.5px;color:#9ca3af;\">Scroll or drag to zoom and pan; the aspect ratio is fixed to the window ") + docW + '×' + docH + '</span>';
     const rowEl = document.createElement('div');
     rowEl.style.cssText = 'display:flex;align-items:flex-start;gap:' + sideGap + 'px;flex-wrap:nowrap;min-height:0;flex:0 1 auto;';
     const stage = document.createElement('div');
@@ -4386,7 +4402,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     side.style.cssText = 'display:' + (showSide ? 'flex' : 'none') + ';flex-direction:column;gap:6px;width:' + sideW + 'px;flex:none;';
     const pvLabel = document.createElement('div');
     pvLabel.style.cssText = 'font-size:11.5px;color:#9ca3af;';
-    pvLabel.textContent = '铺满窗口效果 ' + docW + '×' + docH;
+    pvLabel.textContent = T('铺满窗口效果 ', "Window preview ") + docW + '×' + docH;
     const pvBox = document.createElement('div');
     const PVW = 200;
     const PVH = Math.max(60, Math.round(PVW * docH / docW));
@@ -4404,15 +4420,15 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     pvBox.append(pvMedia);
     const pvNote = document.createElement('div');
     pvNote.style.cssText = 'font-size:11px;color:#6b7280;line-height:1.35;max-width:' + PVW + 'px;';
-    pvNote.textContent = '比例始终与窗口一致，放大、拖动只改变取景范围和位置。';
+    pvNote.textContent = T('比例始终与窗口一致，放大、拖动只改变取景范围和位置。', "The aspect ratio always matches the window; zooming and dragging only change the framing and position.");
     side.append(pvLabel, pvBox, pvNote);
     rowEl.append(stage, side);
     const zoomBar = document.createElement('div');
     zoomBar.style.cssText = 'display:flex;align-items:center;gap:8px;flex:0 0 auto;font-size:11.5px;color:#9ca3af;';
-    zoomBar.innerHTML = '<span>缩放</span>';
+    zoomBar.innerHTML = T('<span>缩放</span>', "<span>Zoom</span>");
     const zoomInput = document.createElement('input');
     zoomInput.type = 'range'; zoomInput.id = 'cwpe-crop-zoom'; zoomInput.min = '1'; zoomInput.max = '8'; zoomInput.step = '0.05'; zoomInput.value = '1';
-    zoomInput.setAttribute('aria-label', '裁剪缩放');
+    zoomInput.setAttribute('aria-label', T('裁剪缩放', "Crop zoom"));
     zoomInput.style.cssText = 'flex:1 1 auto;min-width:80px;accent-color:#fff;';
     const zoomVal = document.createElement('span');
     zoomVal.id = 'cwpe-crop-zoomval';
@@ -4424,14 +4440,14 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     const info = document.createElement('span');
     info.id = 'cwpe-crop-info';
     info.style.cssText = 'flex:1 1 160px;min-width:0;font-size:11.5px;color:#9ca3af;';
-    info.textContent = '载入图片中…';
+    info.textContent = T('载入图片中…', "Loading image…");
     const mkBtn = (label, act) => {
       const b = document.createElement('button');
       b.type = 'button'; b.textContent = label; b.dataset.crop = act;
       b.style.cssText = 'padding:6px 12px;border-radius:7px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#f3f4f6;font:inherit;cursor:pointer;';
       return b;
     };
-    foot.append(info, mkBtn('恢复整张', 'clear'), mkBtn('取消', 'cancel'), mkBtn('完成', 'ok'));
+    foot.append(info, mkBtn(T('恢复整张', "Reset to full image"), 'clear'), mkBtn(T('取消', "Cancel"), 'cancel'), mkBtn(T('完成', "Done"), 'ok'));
     box.append(head, rowEl, zoomBar, foot);
     root.append(box);
     document.body.appendChild(root);
@@ -4472,7 +4488,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       zoomInput.value = String(zoom);
       zoomVal.textContent = Math.round(zoom * 100) + '%';
       const nw = Math.round(crop.w * iw), nh = Math.round(crop.h * ih);
-      info.textContent = '所选区域 ' + nw + '×' + nh + ' 像素 · 窗口比例 ' + docW + ':' + docH + ' · 缩放 ' + Math.round(zoom * 100) + '%';
+      info.textContent = T('所选区域 ', "Selected area ") + nw + '×' + nh + T(' 像素 · 窗口比例 ', " px · Window ratio ") + docW + ':' + docH + T(' · 缩放 ', " · Zoom ") + Math.round(zoom * 100) + '%';
       paintPreview();
     };
     const init = () => {
@@ -4570,7 +4586,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         return;
       }
       if (act === 'ok') {
-        if (!frameW) { info.textContent = '图片还没载入好，稍等…'; return; }
+        if (!frameW) { info.textContent = T('图片还没载入好，稍等…', "The image isn't ready yet — one moment…"); return; }
         const cr = cropNow();
         const cw = Math.max(1e-5, Math.min(1, cr.w));
         const ch = Math.max(1e-5, Math.min(1, cr.h));
@@ -4661,16 +4677,16 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     gridDirty = false;
     const o = state.online;
     const frag = document.createDocumentFragment();
-    const info = o.loading ? '正在搜索…' : o.error ? o.error
-      : o.loaded ? ('第 ' + o.page + ' / ' + o.lastPage + ' 页' + (o.q ? ' · ' + o.q : ''))
-      : '输入关键词搜索 Wallhaven 壁纸';
+    const info = o.loading ? T('正在搜索…', "Searching…") : o.error ? o.error
+      : o.loaded ? (T('第 ', "Page ") + o.page + ' / ' + o.lastPage + T(' 页', "") + (o.q ? ' · ' + o.q : ''))
+      : T('输入关键词搜索 Wallhaven 壁纸', "Enter a keyword to search Wallhaven wallpapers");
     const infoBar = mk('div', 'cwpe-onbar');
     const infoEl = mk('span', 'cwpe-oninfo', info);
     infoEl.title = info;
     infoBar.appendChild(infoEl);
     frag.appendChild(infoBar);
     if (!o.items.length && !o.loading && !o.error) {
-      frag.appendChild(mk('div', 'cwpe-empty', o.loaded ? '没有搜到壁纸，换个关键词试试' : '在上面的搜索框输入关键词（如 anime、nature），或者直接看热门'));
+      frag.appendChild(mk('div', 'cwpe-empty', o.loaded ? T('没有搜到壁纸，换个关键词试试', "No wallpapers found — try another keyword") : T('在上面的搜索框输入关键词（如 anime、nature），或者直接看热门', "Enter a keyword in the search box above (e.g. anime, nature), or browse popular")));
     }
     for (const it of o.items) {
       const item = mk('div', 'cwpe-item cwpe-onitem');
@@ -4686,9 +4702,9 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         item.appendChild(pic);
       }
       item.insertAdjacentHTML('beforeend', '<div class="meta"><div class="nm">' + esc(it.resolution || ('#' + it.id)) + '</div></div>');
-      const add = mk('button', 'cwpe-onadd', '下载');
+      const add = mk('button', 'cwpe-onadd', T('下载', "Download"));
       add.type = 'button'; add.dataset.act = 'online-get';
-      add.setAttribute('aria-label', '下载 ' + (it.resolution || it.id));
+      add.setAttribute('aria-label', T('下载 ', "Download ") + (it.resolution || it.id));
       item.appendChild(add);
       frag.appendChild(item);
     }
@@ -4698,19 +4714,19 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       return b;
     };
     const foot = mk('div', 'cwpe-onbar cwpe-onfoot');
-    foot.appendChild(pageBtn('online-prev', '上一页', o.loading || o.page <= 1));
+    foot.appendChild(pageBtn('online-prev', T('上一页', "Previous"), o.loading || o.page <= 1));
     const pin = mk('input', 'cwpe-pagein');
     pin.type = 'number'; pin.id = 'cwpe-page-input';
     pin.min = '1'; pin.max = String(Math.max(1, o.lastPage || 1));
     pin.value = String(o.page || 1);
-    pin.setAttribute('aria-label', '页码'); pin.setAttribute('inputmode', 'numeric');
+    pin.setAttribute('aria-label', T('页码', "Page number")); pin.setAttribute('inputmode', 'numeric');
     pin.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); searchOnline(Number(pin.value)); }
     });
     foot.appendChild(pin);
-    foot.appendChild(mk('span', 'cwpe-onpages', '/ ' + Math.max(1, o.lastPage || 1) + ' 页'));
-    foot.appendChild(pageBtn('online-go', '前往', o.loading));
-    foot.appendChild(pageBtn('online-next', '下一页', o.loading || o.page >= o.lastPage || !o.loaded));
+    foot.appendChild(mk('span', 'cwpe-onpages', '/ ' + Math.max(1, o.lastPage || 1) + T(' 页', "")));
+    foot.appendChild(pageBtn('online-go', T('前往', "Go"), o.loading));
+    foot.appendChild(pageBtn('online-next', T('下一页', "Next"), o.loading || o.page >= o.lastPage || !o.loaded));
     frag.appendChild(foot);
     grid.replaceChildren(frag);
   }
@@ -4722,8 +4738,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     const title = 'wallhaven-' + (item.dataset.oid || '');
     const warn = panel && panel.querySelector('#cwpe-warn');
     const say = (msg) => { if (warn) { warn.hidden = false; warn.textContent = msg; } };
-    btn.disabled = true; btn.textContent = '下载中…';
-    say('正在下载：' + title + '…');
+    btn.disabled = true; btn.textContent = T('下载中…', "Downloading…");
+    say(T('正在下载：', "Downloading: ") + title + '…');
     try {
       const res = await fetch(API('/cwpe/wallhaven/download'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -4737,14 +4753,14 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         const list = uploadedList();
         if (!list.includes(entryId)) saveCfg({ cwpeUploaded: list.concat(entryId) });
       }
-      say('已下载：' + title);
+      say(T('已下载：', "Downloaded: ") + title);
       if (entryId) { state.libFilter = 'fav'; saveCfg({ cwpeLibTab: 'fav' }); }
       await refreshAll();
       if (entryId) selectWallpaper(entryId);
-      setTimeout(() => { if (warn && warn.textContent === '已下载：' + title) warn.hidden = true; }, 3000);
+      setTimeout(() => { if (warn && warn.textContent === T('已下载：', "Downloaded: ") + title) warn.hidden = true; }, 3000);
     } catch (err) {
-      say('下载失败：' + String((err && err.message) || err));
-      btn.disabled = false; btn.textContent = '下载';
+      say(T('下载失败：', "Download failed: ") + String((err && err.message) || err));
+      btn.disabled = false; btn.textContent = T('下载', "Download");
     }
   }
   // 本地卡片和创意工坊一样用原生动图：直接取 WE 项目里的 preview.gif。
@@ -4782,29 +4798,29 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     const list = filteredList(favorites);
     const filtering = state.filterType || state.filterRating || state.query;
     if (!list.length && (state.libFilter !== 'fav' || filtering)) {
-      const empty = !state.inventory ? '还没连上壁纸服务'
-        : filtering ? '没有符合条件的壁纸'
-        : '没有可用壁纸';
+      const empty = !state.inventory ? T('还没连上壁纸服务', "Not connected to the wallpaper service yet")
+        : filtering ? T('没有符合条件的壁纸', "No wallpapers match the current filters")
+        : T('没有可用壁纸', "No wallpapers available");
       grid.innerHTML = '<div class="cwpe-empty">' + empty + (filtering && state.inventory ?
-        '<br><button class="cwpe-tbtn" data-act="clear-filters">清除搜索与筛选</button>' : '') + '</div>';
+        T('<br><button class="cwpe-tbtn" data-act="clear-filters">清除搜索与筛选</button>', "<br><button class=\"cwpe-tbtn\" data-act=\"clear-filters\">Clear search and filters</button>") : '') + '</div>';
       return;
     }
     const frag = document.createDocumentFragment();
     if (state.libFilter === 'fav') {
       const upDir = (state.inventory && state.inventory.uploadDir) || '';
       const dirBar = mk('div', 'cwpe-updir');
-      dirBar.innerHTML = '<span class="cwpe-updir-label">默认保存位置</span>'
-        + '<span class="cwpe-updir-path" title="' + esc(upDir) + '">' + esc(upDir || '（尚未获取）') + '</span>'
-        + '<button class="cwpe-tbtn" data-act="pickupdir" title="选择新的保存位置，现有上传文件会一起迁移">更改…</button>'
-        + '<button class="cwpe-tbtn" data-act="resetupdir" title="恢复到默认上传位置">恢复默认</button>';
+      dirBar.innerHTML = T('<span class="cwpe-updir-label">默认保存位置</span>', "<span class=\"cwpe-updir-label\">Default save location</span>")
+        + '<span class="cwpe-updir-path" title="' + esc(upDir) + '">' + esc(upDir || T('（尚未获取）', "(not set)")) + '</span>'
+        + T('<button class="cwpe-tbtn" data-act="pickupdir" title="选择新的保存位置，现有上传文件会一起迁移">更改…</button>', "<button class=\"cwpe-tbtn\" data-act=\"pickupdir\" title=\"Choose a new save location; existing uploads will be moved automatically\">Change…</button>")
+        + T('<button class="cwpe-tbtn" data-act="resetupdir" title="恢复到默认上传位置">恢复默认</button>', "<button class=\"cwpe-tbtn\" data-act=\"resetupdir\" title=\"Restore the default upload location\">Restore default</button>");
       frag.appendChild(dirBar);
       const up = mk('button', 'cwpe-upcard');
       up.type = 'button'; up.dataset.act = 'upload';
-      up.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 11.4V3.2"/><path d="M4.6 6.6L8 3.2l3.4 3.4"/><path d="M3 12.8h10"/></svg><span>上传本地壁纸</span><small>JPG / PNG · 图片 ≤ 50MB　MP4 · 视频 ≤ 60 秒、≤ 100MB<br>上传后可选显示边框</small>';
+      up.innerHTML = T('<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 11.4V3.2"/><path d="M4.6 6.6L8 3.2l3.4 3.4"/><path d="M3 12.8h10"/></svg><span>上传本地壁纸</span><small>JPG / PNG · 图片 ≤ 50MB　MP4 · 视频 ≤ 60 秒、≤ 100MB<br>上传后可选显示边框</small>', "<svg viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M8 11.4V3.2\"/><path d=\"M4.6 6.6L8 3.2l3.4 3.4\"/><path d=\"M3 12.8h10\"/></svg><span>Upload local wallpaper</span><small>JPG / PNG · image ≤ 50 MB; MP4 · video ≤ 60 s, ≤ 100 MB<br>You can choose the visible frame after uploading</small>");
       frag.appendChild(up);
     }
     if (!list.length) {
-      const tip = mk('div', 'cwpe-upempty', '还没有收藏或上传过壁纸');
+      const tip = mk('div', 'cwpe-upempty', T('还没有收藏或上传过壁纸', "No favorites or uploads yet"));
       frag.appendChild(tip);
     }
     const curId = state.current && state.current.id;
@@ -4836,13 +4852,13 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       }
       const pick = mk('button', 'cwpe-pick');
       pick.dataset.act = 'pick';
-      pick.setAttribute('aria-label', '使用壁纸：' + (w.title || w.id));
+      pick.setAttribute('aria-label', T('使用壁纸：', "Use wallpaper: ") + (w.title || w.id));
       pick.setAttribute('aria-pressed', String(w.id === curId));
       it.appendChild(pick);
       const on = favorites.has(w.id);
       it.insertAdjacentHTML('beforeend', '<button class="cwpe-star' + (on ? ' on' : '') + '"'
-        + ' title="' + (on ? '取消收藏' : '收藏') + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + ICON.star + '</button>'
-        + '<button class="cwpe-del" data-del="' + esc(w.id) + '" title="从壁纸库移除" aria-label="从壁纸库移除">' + ICON.del + '</button>');
+        + ' title="' + (on ? T('取消收藏', "Unfavorite") : T('收藏', "Favorite")) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + ICON.star + '</button>'
+        + '<button class="cwpe-del" data-del="' + esc(w.id) + T('" title="从壁纸库移除" aria-label="从壁纸库移除">', "\" title=\"Remove from library\" aria-label=\"Remove from library\">") + ICON.del + '</button>');
       const star = it.querySelector('.cwpe-star');
       if (star) star.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); toggleFav(w.id); });
       frag.appendChild(it);
@@ -4865,7 +4881,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   }
   function syncTitle() {
     const nm = panel && panel.querySelector('#cwpe-name');
-    if (nm) nm.textContent = '壁纸引擎';
+    if (nm) nm.textContent = T('壁纸引擎', "Wallpaper Engine");
   }
   function step(delta) {
     const list = visibleWallpapers();
@@ -4902,10 +4918,10 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         try { v.removeAttribute('src'); v.load(); } catch { /* ignore */ }
         fn(val);
       };
-      timer = setTimeout(() => finish(rejectP, new Error('读取视频时长超时')), 10000);
+      timer = setTimeout(() => finish(rejectP, new Error(T('读取视频时长超时', "Timed out reading video duration"))), 10000);
       v.preload = 'metadata';
       v.onloadedmetadata = () => finish(resolveP, Number(v.duration) || 0);
-      v.onerror = () => finish(rejectP, new Error('浏览器无法解码这个视频（建议使用 H.264 编码的 MP4）'));
+      v.onerror = () => finish(rejectP, new Error(T('浏览器无法解码这个视频（建议使用 H.264 编码的 MP4）', "The browser can't decode this video (an H.264-encoded MP4 is recommended)")));
       v.src = url;
     });
   }
@@ -4919,28 +4935,28 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     const isImage = type === 'image/jpeg' || type === 'image/png';
     const isVideo = type === 'video/mp4';
     if (!isImage && !isVideo) {
-      showErr('不支持的格式：' + (type || '未知') + '（仅支持 JPG / PNG 图片和 MP4 视频）');
+      showErr(T('不支持的格式：', "Unsupported format: ") + (type || T('未知', "unknown")) + T('（仅支持 JPG / PNG 图片和 MP4 视频）', " (only JPG / PNG images and MP4 videos are supported)"));
       return;
     }
     if (isImage && file.size > UPLOAD_MAX_IMAGE_MB * 1024 * 1024) {
-      showErr('图片过大（上限 ' + UPLOAD_MAX_IMAGE_MB + 'MB，当前 ' + (file.size / 1048576).toFixed(1) + 'MB）');
+      showErr(T('图片过大（上限 ', "Image too large (limit ") + UPLOAD_MAX_IMAGE_MB + T('MB，当前 ', " MB, current ") + (file.size / 1048576).toFixed(1) + T('MB）', " MB)"));
       return;
     }
     if (isVideo) {
       if (file.size > UPLOAD_MAX_VIDEO_MB * 1024 * 1024) {
-        showErr('视频过大（上限 ' + UPLOAD_MAX_VIDEO_MB + 'MB，当前 ' + (file.size / 1048576).toFixed(1) + 'MB）');
+        showErr(T('视频过大（上限 ', "Video too large (limit ") + UPLOAD_MAX_VIDEO_MB + T('MB，当前 ', " MB, current ") + (file.size / 1048576).toFixed(1) + T('MB）', " MB)"));
         return;
       }
       let sec = 0;
-      try { sec = await readVideoDuration(file); } catch (err) { showErr('读取视频信息失败：' + (err && err.message || err)); return; }
-      if (!Number.isFinite(sec) || !(sec > 0)) { showErr('读不到这个视频的时长（请换一个常规 MP4）'); return; }
+      try { sec = await readVideoDuration(file); } catch (err) { showErr(T('读取视频信息失败：', "Failed to read video info: ") + (err && err.message || err)); return; }
+      if (!Number.isFinite(sec) || !(sec > 0)) { showErr(T('读不到这个视频的时长（请换一个常规 MP4）', "Couldn't read this video's duration — try a regular MP4")); return; }
       if (sec > UPLOAD_MAX_VIDEO_SECONDS + 0.05) {
-        showErr('视频时长 ' + sec.toFixed(1) + ' 秒，超过上限 ' + UPLOAD_MAX_VIDEO_SECONDS + ' 秒');
+        showErr(T('视频时长 ', "Video length ") + sec.toFixed(1) + T(' 秒，超过上限 ', "s, exceeding the limit of ") + UPLOAD_MAX_VIDEO_SECONDS + T(' 秒', "s"));
         return;
       }
     }
     try {
-      if (warn) { warn.hidden = false; warn.textContent = '正在上传：' + file.name + '…'; }
+      if (warn) { warn.hidden = false; warn.textContent = T('正在上传：', "Uploading: ") + file.name + '…'; }
       const res = await fetch(API('/cwpe/upload?title=' + encodeURIComponent(file.name.slice(0, 60))), {
         method: 'POST', headers: { 'Content-Type': type }, body: file,
       });
@@ -4971,11 +4987,11 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         await refreshAll();
         fresh = pickFresh();
       }
-      if (!fresh) { showErr('上传完成，但壁纸列表还没刷新出来，请稍后重试'); return; }
+      if (!fresh) { showErr(T('上传完成，但壁纸列表还没刷新出来，请稍后重试', "Upload finished, but the wallpaper list hasn't refreshed yet — try again shortly")); return; }
       // 先只打开框选，用户点「完成 / 恢复整张」才真正应用；取消则保持原来的壁纸。
       openCropEditor({ wallpaper: fresh, pending: true });
     } catch (err) {
-      showErr('上传失败：' + (err && err.message || err));
+      showErr(T('上传失败：', "Upload failed: ") + (err && err.message || err));
     }
   }
   async function postUploadDir(body) {
@@ -4987,39 +5003,39 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     return { ok: res.ok && out && out.ok !== false, out };
   }
   async function pickUploadDir() {
-    setWarn('正在打开目录选择框…');
+    setWarn(T('正在打开目录选择框…', "Opening folder picker…"));
     let picked;
     try {
       picked = await (await fetch(API('/cwpe/pick-folder'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ description: '选择上传壁纸的默认保存位置' }),
+        body: JSON.stringify({ description: T('选择上传壁纸的默认保存位置', "Choose the default save location for uploaded wallpapers") }),
       })).json();
     } catch (err) {
-      setWarn('打不开选择框：' + (err && err.message || err));
+      setWarn(T('打不开选择框：', "Couldn't open the picker: ") + (err && err.message || err));
       return;
     }
     if (!picked || !picked.ok) {
-      setWarn(picked && picked.error === 'cancelled' ? '已取消选择' : '没有选中目录');
+      setWarn(picked && picked.error === 'cancelled' ? T('已取消选择', "Selection cancelled") : T('没有选中目录', "No folder selected"));
       return;
     }
-    setWarn('正在切换保存位置：' + picked.path + '…');
+    setWarn(T('正在切换保存位置：', "Switching save location: ") + picked.path + '…');
     let r;
     try { r = await postUploadDir({ dir: picked.path, migrate: true }); }
-    catch (err) { setWarn('切换失败：' + (err && err.message || err)); return; }
-    if (!r.ok) { setWarn('切换失败：' + (r.out && r.out.error || '未知错误')); return; }
+    catch (err) { setWarn(T('切换失败：', "Switch failed: ") + (err && err.message || err)); return; }
+    if (!r.ok) { setWarn(T('切换失败：', "Switch failed: ") + (r.out && r.out.error || T('未知错误', "Unknown error"))); return; }
     await refreshAll();
     const moved = r.out && typeof r.out.migrated === 'number' ? r.out.migrated : 0;
-    setWarn('已切换到：' + (r.out.dir || picked.path) + (moved ? '（迁移了 ' + moved + ' 个文件）' : ''));
+    setWarn(T('已切换到：', "Switched to: ") + (r.out.dir || picked.path) + (moved ? T('（迁移了 ', " (") + moved + T(' 个文件）', " files migrated)") : ''));
     setTimeout(() => setWarn(''), 4000);
   }
   async function resetUploadDir() {
-    setWarn('正在恢复默认保存位置…');
+    setWarn(T('正在恢复默认保存位置…', "Restoring the default save location…"));
     let r;
     try { r = await postUploadDir({ reset: true, migrate: true }); }
-    catch (err) { setWarn('恢复失败：' + (err && err.message || err)); return; }
-    if (!r.ok) { setWarn('恢复失败：' + (r.out && r.out.error || '未知错误')); return; }
+    catch (err) { setWarn(T('恢复失败：', "Restore failed: ") + (err && err.message || err)); return; }
+    if (!r.ok) { setWarn(T('恢复失败：', "Restore failed: ") + (r.out && r.out.error || T('未知错误', "Unknown error"))); return; }
     await refreshAll();
-    setWarn('已恢复默认保存位置：' + (r.out.dir || ''));
+    setWarn(T('已恢复默认保存位置：', "Restored the default save location: ") + (r.out.dir || ''));
     setTimeout(() => setWarn(''), 4000);
   }
   let refreshRetry = 0;
@@ -5048,7 +5064,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         return;
       }
       refreshRetry = 0;
-      if (warn) { warn.hidden = false; warn.textContent = '连接壁纸服务失败（127.0.0.1:' + PORT + '）：' + err.message; }
+      if (warn) { warn.hidden = false; warn.textContent = T('连接壁纸服务失败（127.0.0.1:', "Failed to connect to the wallpaper service (127.0.0.1:") + PORT + T('）：', "): ") + err.message; }
       if (typeof showCspChip === 'function') showCspChip();
     }
   }
@@ -5067,7 +5083,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       // 隐藏期间停掉的转码轮询，回前台后接着等（仅当确实有等待中的副本任务）。
       const h = document.getElementById(LAYER_ID);
       const pv = h && h.querySelector('video');
-      if (pv && pv.isConnected && /正在生成|排队中/.test(String(state.fpsNote || ''))) {
+      if (pv && pv.isConnected && state.fpsBusy) {
         planTranscode(state.current, pv, Number(state.fpsTarget) || 0, playback);
       }
     }
@@ -5127,22 +5143,22 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     window.__CWPE_CSP_BLOCKED__ = true;
     if (cspChip && cspChip.isConnected) return;
     if (!document.body || state.native) return;   // 等守护循环下次调；一键原生下壁纸本来就不该出现
-    const b = mk('div', 'cwpe-csp-chip', '壁纸未加载 · 点此修复');
-    b.title = '页面在注入之前就加载完了，CSP 挡住了壁纸。点一下重载页面（正在生成的回复会中断）。';
+    const b = mk('div', 'cwpe-csp-chip', T('壁纸未加载 · 点此修复', "Wallpaper didn't load · Click to repair"));
+    b.title = T('页面在注入之前就加载完了，CSP 挡住了壁纸。点一下重载页面（正在生成的回复会中断）。', "The page finished loading before injection, and CSP blocked the wallpaper. Click to reload the page (replies being generated will be interrupted).");
     b.style.cssText = ['position:fixed', 'left:10px', 'bottom:14px', 'z-index:2147483000', 'padding:4px 10px',
       'border-radius:999px', 'cursor:pointer', 'background:rgba(120,60,20,.72)', 'color:#ffe9d6',
       'font:11px/16px system-ui,"Segoe UI",sans-serif', 'border:1px solid rgba(255,190,120,.45)',
       'box-shadow:0 2px 8px rgba(0,0,0,.35)', 'user-select:none'].join(';');
     b.addEventListener('click', (e) => {
-      e.stopPropagation(); b.textContent = '正在修复…';
+      e.stopPropagation(); b.textContent = T('正在修复…', "Repairing…");
       try {
         if (typeof window.__cwpeHost === 'function') {
           window.__cwpeHost(JSON.stringify({ t: 'repair' }));
-          setTimeout(() => { if (b.isConnected && window.__CWPE_CSP_BLOCKED__) b.textContent = '修复请求已发出…'; }, 2500);
+          setTimeout(() => { if (b.isConnected && window.__CWPE_CSP_BLOCKED__) b.textContent = T('修复请求已发出…', "Repair request sent…"); }, 2500);
           return;
         }
       } catch { /* ignore */ }
-      b.textContent = '壁纸未加载，请重启 Codex 后再试';
+      b.textContent = T('壁纸未加载，请重启 Codex 后再试', "The wallpaper didn't load. Restart Codex and try again.");
     });
     document.body.appendChild(b);
     cspChip = b;
@@ -5157,7 +5173,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     try { last = Number(sessionStorage.getItem(AUTO_REPAIR_KEY) || 0); } catch { last = 0; }
     if (last && Date.now() - last < 30000) return;
     try { sessionStorage.setItem(AUTO_REPAIR_KEY, String(Date.now())); } catch { /* ignore */ }
-    if (cspChip) cspChip.textContent = '壁纸未加载 · 自动修复中…';
+    if (cspChip) cspChip.textContent = T('壁纸未加载 · 自动修复中…', "Wallpaper didn't load · Auto-repairing…");
     try { window.__cwpeHost(JSON.stringify({ t: 'repair' })); } catch { /* ignore */ }
   }
   function hideCspChip() {
@@ -5168,8 +5184,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   function buildNativeChip() {
     document.querySelectorAll('.cwpe-native-chip').forEach((n) => n.remove());
     if (!document.body) return;
-    const b = mk('div', 'cwpe-native-chip', '壁纸');
-    b.title = '当前是原生界面 · 点一下恢复壁纸引擎';
+    const b = mk('div', 'cwpe-native-chip', T('壁纸', "Wallpaper"));
+    b.title = T('当前是原生界面 · 点一下恢复壁纸引擎', "Native interface is active · Click to restore Wallpaper Engine");
     b.style.cssText = ['position:fixed', 'left:10px', 'bottom:56px', 'z-index:2147483000', 'padding:3px 9px',
       'border-radius:999px', 'background:rgba(20,20,24,.55)', 'color:#e6e6ea',
       'font:11px/16px system-ui,"Segoe UI",sans-serif', 'border:1px solid rgba(255,255,255,.18)',
@@ -5258,19 +5274,19 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     try { await fetch(API('/cwpe/tutorial-done'), { method: 'POST' }); } catch { /* ignore */ }
   }
   async function connectLibrary() {
-    setWarn('正在打开目录选择框…');
+    setWarn(T('正在打开目录选择框…', "Opening folder picker…"));
     let picked;
     try {
       picked = await (await fetch(API('/cwpe/pick-folder'), { method: 'POST' })).json();
     } catch (err) {
-      setWarn('打不开选择框：' + err.message + '（也可以把路径填进 data/connect.json）');
+      setWarn(T('打不开选择框：', "Couldn't open the picker: ") + err.message + T('（也可以把路径填进 data/connect.json）', " (you can also put the path in data/connect.json)"));
       return;
     }
     if (!picked || !picked.ok) {
-      setWarn(picked && picked.error === 'cancelled' ? '已取消选择' : '没有选中目录');
+      setWarn(picked && picked.error === 'cancelled' ? T('已取消选择', "Selection cancelled") : T('没有选中目录', "No folder selected"));
       return;
     }
-    setWarn('正在连接：' + picked.path);
+    setWarn(T('正在连接：', "Connecting: ") + picked.path);
     let out;
     try {
       out = await (await fetch(API('/cwpe/connect'), {
@@ -5279,15 +5295,15 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     } catch {
       out = { ok: true, restart: true };   // 连上后 host 会主动重启，fetch 断在这里不算失败
     }
-    if (out && out.ok === false) { setWarn('这个目录用不了：' + (out.hint || out.error)); return; }
-    setWarn('已连接' + (out.workshopCount ? '（' + out.workshopCount + ' 张壁纸）' : '') + '，壁纸服务重启中…');
+    if (out && out.ok === false) { setWarn(T('这个目录用不了：', "That folder can't be used: ") + (out.hint || out.error)); return; }
+    setWarn(T('已连接', "Connected") + (out.workshopCount ? T('（', " (") + out.workshopCount + T(' 张壁纸）', " wallpapers)") : '') + T('，壁纸服务重启中…', ", restarting the wallpaper service…"));
     const p = await waitForHost(25000);
     await refreshAll(); await markTutorialDone(); hideTutorial(true);
-    setWarn(p && p.connected ? '壁纸库已连接，点任意一张就能用' : '服务已回来，但库里还是没有壁纸 —— 检查一下 Steam 里是否装了 Wallpaper Engine');
+    setWarn(p && p.connected ? T('壁纸库已连接，点任意一张就能用', "Library connected — pick any wallpaper to use it") : T('服务已回来，但库里还是没有壁纸 —— 检查一下 Steam 里是否装了 Wallpaper Engine', "The service is back, but the library is still empty — check that Wallpaper Engine is installed in Steam"));
     setTimeout(() => setWarn(''), 4000);
   }
 
-  const TUTORIAL_HTML = `
+  const TUTORIAL_HTML = T(`
     <div class="cwpe-tut-mask" id="cwpe-tut-mask"></div>
     <div class="cwpe-tut" id="cwpe-tut" role="dialog" aria-label="使用教程">
       <div class="cwpe-tut-title">第一次用：先把壁纸接上</div>
@@ -5302,7 +5318,22 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         <button class="cwpe-tut-btn" data-tut="skip">知道了</button>
       </div>
       <div class="cwpe-tut-note">没有 Wallpaper Engine 也能用：上传自己的图片或视频，玻璃、圆角、视差一样生效。</div>
-    </div>`;
+    </div>`, `
+    <div class="cwpe-tut-mask" id="cwpe-tut-mask"></div>
+    <div class="cwpe-tut" id="cwpe-tut" role="dialog" aria-label="How to use">
+      <div class="cwpe-tut-title">First time here? Let's get your wallpapers connected</div>
+      <ol class="cwpe-tut-steps">
+        <li><b>Open Steam</b>, make sure Wallpaper Engine is installed, and subscribe to a few wallpapers you like.</li>
+        <li>Click "Choose Steam folder" below and pick the folder that <b>contains the steamapps folder</b>.</li>
+        <li>Once connected, the wallpaper service restarts by itself (about 5 seconds). Go back to the Wallpaper tab and click any wallpaper to use it.</li>
+      </ol>
+      <div class="cwpe-tut-actions">
+        <button class="cwpe-tut-btn cwpe-tut-primary" data-tut="connect">Choose Steam folder</button>
+        <button class="cwpe-tut-btn" data-tut="upload">Upload your own image / video</button>
+        <button class="cwpe-tut-btn" data-tut="skip">Got it</button>
+      </div>
+      <div class="cwpe-tut-note">You can use it without Wallpaper Engine too: upload your own image or video, and glass, corners, and parallax still apply.</div>
+    </div>`);
 
   function buildTutorial() {
     if (document.getElementById('cwpe-tut')) return;
@@ -5323,8 +5354,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         return;
       }
       if (act === 'connect') {
-        btn.disabled = true; btn.textContent = '连接中…';
-        await connectLibrary(); btn.disabled = false; btn.textContent = '选择 Steam 目录';
+        btn.disabled = true; btn.textContent = T('连接中…', "Connecting…");
+        await connectLibrary(); btn.disabled = false; btn.textContent = T('选择 Steam 目录', "Choose Steam folder");
       }
     });
   }
@@ -5344,7 +5375,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     const info = document.getElementById('cwpe-tut-info');
     if (info && p.libraries && p.libraries.length) {
       const lib = p.libraries.find((l) => l.hasWorkshop || l.hasWallpaperEngine);
-      info.textContent = lib ? ('已发现：' + lib.steamRoot + (lib.workshopCount ? '（' + lib.workshopCount + ' 张）' : '')) : '';
+      info.textContent = lib ? (T('已发现：', "Found: ") + lib.steamRoot + (lib.workshopCount ? T('（', " (") + lib.workshopCount + T(' 张）', " items)") : '')) : '';
     }
   }
 
@@ -5377,10 +5408,9 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   const WS_SORTS = ['trend', 'mostrecent', 'lastupdated', 'totaluniquesubscribers', 'totalfavorited', 'timecreated'];
   const WS_DAYS = [0, 1, 7, 30, 90, 180, 365];
   const WS_TYPES = ['', 'scene', 'video', 'web', 'gif'];
-  const WS_TYPE_NAME = { scene: '场景', video: '视频', web: '网页', gif: 'GIF' };
-  const WS_TAGS = ['Anime', 'Game', 'Landscape', 'Nature', 'Sci-Fi', 'Fantasy', 'Cyberpunk', 'Abstract', 'Pixel art', 'Relaxing', 'Music', 'Technology'];
-  const WS_TAG_LABEL = { 'Anime': '动漫', 'Game': '游戏', 'Landscape': '风景', 'Nature': '自然', 'Sci-Fi': '科幻', 'Fantasy': '奇幻', 'Cyberpunk': '赛博朋克', 'Abstract': '抽象', 'Pixel art': '像素', 'Relaxing': '放松', 'Music': '音乐', 'Technology': '科技' };
-  const WS_TASK_LABEL = { queued: '排队中', authenticating: '登录中', downloading: '下载中', installing: '安装中', done: '已完成', failed: '失败' };
+    const WS_TAGS = ['Anime', 'Game', 'Landscape', 'Nature', 'Sci-Fi', 'Fantasy', 'Cyberpunk', 'Abstract', 'Pixel art', 'Relaxing', 'Music', 'Technology'];
+  const WS_TAG_LABEL = { 'Anime': T('动漫', "Anime"), 'Game': T('游戏', "Games"), 'Landscape': T('风景', "Scenery"), 'Nature': T('自然', "Nature"), 'Sci-Fi': T('科幻', "Sci-Fi"), 'Fantasy': T('奇幻', "Fantasy"), 'Cyberpunk': T('赛博朋克', "Cyberpunk"), 'Abstract': T('抽象', "Abstract"), 'Pixel art': T('像素', "Pixel art"), 'Relaxing': T('放松', "Relaxing"), 'Music': T('音乐', "Music"), 'Technology': T('科技', "Technology") };
+  const WS_TASK_LABEL = { queued: T('排队中', "Queueing"), authenticating: T('登录中', "Signing in"), downloading: T('下载中', "Downloading"), installing: T('安装中', "Installing"), done: T('已完成', "Done"), failed: T('失败', "Failed") };
   const wsCache = new Map();
   const ws = {
     q: '', sort: 'trend', days: 0, type: '', tags: [],
@@ -5394,7 +5424,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     qr: null, qrSeq: 0, qrBusy: false,
     tasks: [], tasksInit: false, tasksBusy: false, tasksErr: '', tasksSig: '',
     doneSeen: new Set(), starting: new Set(),
-    notice: '', noticeKind: 'info',
+    notice: '', noticeKind: 'info', noticeTag: '',
     ticker: 0, nextTasks: 0, nextQr: 0, nextProgress: 0,
   };
 
@@ -5405,10 +5435,10 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     return !!(alive() && panel && !panel.hidden && state.panelOpen && state.pane === 'wall' && state.libFilter === 'workshop' && !document.hidden);
   }
   function wsErrText(err) {
-    const raw = String((err && err.message) || err || '未知错误');
-    if (err && err.status === 404) return '创意工坊服务不可用（后端尚未升级）';
-    if (/^HTTP 404$/.test(raw)) return '创意工坊服务不可用（后端尚未升级）';
-    if (/Failed to fetch|NetworkError|Load failed|ECONNREFUSED/.test(raw)) return '无法连接壁纸服务（127.0.0.1:9327）';
+    const raw = String((err && err.message) || err || T('未知错误', "Unknown error"));
+    if (err && err.status === 404) return T('创意工坊服务不可用（后端尚未升级）', "Workshop service unavailable (backend not upgraded)");
+    if (/^HTTP 404$/.test(raw)) return T('创意工坊服务不可用（后端尚未升级）', "Workshop service unavailable (backend not upgraded)");
+    if (/Failed to fetch|NetworkError|Load failed|ECONNREFUSED/.test(raw)) return T('无法连接壁纸服务（127.0.0.1:9327）', "Cannot reach the wallpaper service (127.0.0.1:9327)");
     return raw;
   }
   async function wsRequest(path, opts) {
@@ -5428,7 +5458,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       res = await fetch(API(WS_BASE + path), init);
     } catch (err) {
       if (err && err.name === 'AbortError') throw err;
-      throw new Error('无法连接壁纸服务（127.0.0.1:9327）');
+      throw new Error(T('无法连接壁纸服务（127.0.0.1:9327）', "Cannot reach the wallpaper service (127.0.0.1:9327)"));
     }
     const text = await res.text();
     let data = null;
@@ -5492,7 +5522,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       frag.appendChild(b);
     }
     if (ws.tags.length) {
-      const c = mk('button', 'cwpe-ws-chip cwpe-ws-chip--clear', '清除标签');
+      const c = mk('button', 'cwpe-ws-chip cwpe-ws-chip--clear', T('清除标签', "Clear tags"));
       c.type = 'button'; c.dataset.ws = 'clear-tags';
       frag.appendChild(c);
     }
@@ -5506,15 +5536,22 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     box.textContent = msg;
     box.className = 'cwpe-ws-notice' + (msg ? ' cwpe-ws-notice--' + (ws.noticeKind || 'info') : '');
   }
-  function wsSetNotice(msg, kind) {
+  function wsSetNotice(msg, kind, tag) {
     ws.notice = String(msg || '');
     ws.noticeKind = kind || 'info';
+    ws.noticeTag = String(tag || '');
     wsRenderNotice();
   }
 
   function wsFmtCount(n) {
     const v = Number(n);
     if (!Number.isFinite(v) || v <= 0) return '';
+    if (LANG_EN) {
+      if (v >= 1e9) return (v / 1e9).toFixed(1).replace(/\.0$/, '') + 'B';
+      if (v >= 1e6) return (v / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+      if (v >= 1000) return (v / 1000).toFixed(1).replace(/\.0$/, '') + 'K';
+      return String(Math.round(v));
+    }
     if (v >= 100000000) return (v / 100000000).toFixed(1).replace(/\.0$/, '') + '亿';
     if (v >= 10000) return (v / 10000).toFixed(v >= 100000 ? 0 : 1).replace(/\.0$/, '') + '万';
     return String(Math.round(v));
@@ -5523,9 +5560,9 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     if (!it || typeof it !== 'object') return '';
     const parts = [];
     const subs = wsFmtCount(it.subscriptions);
-    if (subs) parts.push('订阅 ' + subs);
+    if (subs) parts.push(T('订阅 ', "Subscribers ") + subs);
     const favs = wsFmtCount(it.favorited);
-    if (favs) parts.push('收藏 ' + favs);
+    if (favs) parts.push(T('收藏 ', "Favorites ") + favs);
     return parts.join(' · ');
   }
   function wsCacheTouch(qs) {
@@ -5608,9 +5645,9 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       };
       wsCachePut(qs, out);
       wsApplyPage(out, !!append);
-      if (out.truncated) wsSetNotice('筛选标签组合过多，结果可能不完整。', 'warn');
-      else if (data.degraded) wsSetNotice('Steam 详情接口未返回完整数据，部分条目缺少统计信息（约 10 秒后重试可恢复）。', 'warn');
-      else if (ws.noticeKind === 'warn' && /^(筛选标签组合过多|Steam 详情接口未返回完整数据)/.test(ws.notice)) wsSetNotice('');
+      if (out.truncated) wsSetNotice(T('筛选标签组合过多，结果可能不完整。', "Too many filter tags — results may be incomplete."), 'warn', 'partial');
+      else if (data.degraded) wsSetNotice(T('Steam 详情接口未返回完整数据，部分条目缺少统计信息（约 10 秒后重试可恢复）。', "Steam details response was incomplete; some items lack stats (try again in about 10 seconds)."), 'warn', 'partial');
+      else if (ws.noticeKind === 'warn' && ws.noticeTag === 'partial') wsSetNotice('');
       wsRenderResults();
     }).catch((err) => {
       if (!alive() || seq !== ws.seq) return;
@@ -5618,7 +5655,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       if (ws.ctrl === ctrl) ws.ctrl = null;
       ws.loading = false;
       const msg = wsErrText(err);
-      if (append) { wsSetNotice('加载更多失败：' + msg, 'error'); wsRenderResults(); }
+      if (append) { wsSetNotice(T('加载更多失败：', "Load more failed: ") + msg, 'error'); wsRenderResults(); }
       else { ws.error = msg; wsRenderResults(); }
     });
   }
@@ -5630,21 +5667,21 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     let text = '';
     let retry = false;
     let cls = 'cwpe-ws-metatxt';
-    if (!ws.items.length && ws.loading) text = '搜索中…';
+    if (!ws.items.length && ws.loading) text = T('搜索中…', "Searching…");
     else if (!ws.items.length && ws.error) {
-      text = /不可用/.test(ws.error) ? ws.error : ('搜索失败：' + ws.error);
+      text = /不可用|unavailable/i.test(ws.error) ? ws.error : (T('搜索失败：', "Search failed: ") + ws.error);
       retry = true; cls += ' cwpe-ws-txt err';
-    } else if (!ws.loaded) text = '输入关键词搜索创意工坊壁纸';
-    else if (!ws.items.length) text = q ? ('没有匹配「' + q + '」的壁纸') : '没有结果';
+    } else if (!ws.loaded) text = T('输入关键词搜索创意工坊壁纸', "Search Workshop wallpapers");
+    else if (!ws.items.length) text = q ? (T('没有匹配「', "No results for \"") + q + T('」的壁纸', "\"")) : T('没有结果', "No results");
     else {
       const shown = ws.items.length;
       const total = ws.total || shown;
-      text = total > shown ? ('已显示 ' + shown + ' / 约 ' + total + ' 个结果') : ('共约 ' + total + ' 个结果');
-      if (ws.loading) text += ' · 加载中…';
+      text = total > shown ? (T('已显示 ', "Showing ") + shown + T(' / 约 ', " / about ") + total + T(' 个结果', " results")) : (T('共约 ', "About ") + total + T(' 个结果', " results"));
+      if (ws.loading) text += T(' · 加载中…', " · Loading…");
     }
     frag.appendChild(mk('span', cls, text));
     if (retry) {
-      const b = mk('button', 'cwpe-tbtn cwpe-ws-retry', '重试');
+      const b = mk('button', 'cwpe-tbtn cwpe-ws-retry', T('重试', "Retry"));
       b.type = 'button'; b.dataset.ws = 'retry-search';
       frag.appendChild(b);
     }
@@ -5654,14 +5691,14 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     if (!g) return;
     const frag = document.createDocumentFragment();
     if (!ws.items.length) {
-      if (ws.loaded && !ws.error) frag.appendChild(mk('div', 'cwpe-empty', '没有结果'));
+      if (ws.loaded && !ws.error) frag.appendChild(mk('div', 'cwpe-empty', T('没有结果', "No results")));
       g.replaceChildren(frag);
       return;
     }
     for (const it of ws.items) {
       if (!it || it.id === undefined || it.id === null) continue;
       const id = String(it.id);
-      const title = String(it.title || ('物品 ' + id));
+      const title = String(it.title || (T('物品 ', "Item ") + id));
       const type = String(it.type || '');
       const card = mk('div', 'cwpe-ws-card');
       card.dataset.wsItem = id;
@@ -5673,14 +5710,14 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         img.loading = 'lazy'; img.decoding = 'async'; img.alt = ''; img.draggable = false;
         img.addEventListener('error', () => {
           if (img.isConnected) img.remove();
-          if (thumb.isConnected && !thumb.querySelector('.cwpe-ws-nophoto')) thumb.appendChild(mk('span', 'cwpe-ws-nophoto', '无预览'));
+          if (thumb.isConnected && !thumb.querySelector('.cwpe-ws-nophoto')) thumb.appendChild(mk('span', 'cwpe-ws-nophoto', T('无预览', "No preview")));
         });
         img.src = API(WS_BASE + '/preview?u=' + encodeURIComponent(previewUrl));
         thumb.appendChild(img);
       } else {
-        thumb.appendChild(mk('span', 'cwpe-ws-nophoto', '无预览'));
+        thumb.appendChild(mk('span', 'cwpe-ws-nophoto', T('无预览', "No preview")));
       }
-      if (WS_TYPE_NAME[type]) thumb.appendChild(mk('span', 'cwpe-ws-type', WS_TYPE_NAME[type]));
+      if (TYPE_LABEL[type]) thumb.appendChild(mk('span', 'cwpe-ws-type', TYPE_LABEL[type]));
       const prog = mk('div', 'cwpe-ws-prog');
       prog.hidden = true;
       const bar = mk('div', 'cwpe-ws-prog-bar');
@@ -5695,7 +5732,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       info.appendChild(ttl);
       info.appendChild(mk('div', 'cwpe-ws-stats', wsStatsText(it) || '—'));
       const foot = mk('div', 'cwpe-ws-foot');
-      const dl = mk('button', 'cwpe-tbtn cwpe-ws-dlbtn', '下载');
+      const dl = mk('button', 'cwpe-tbtn cwpe-ws-dlbtn', T('下载', "Download"));
       dl.type = 'button';
       dl.dataset.ws = 'download';
       dl.dataset.itemId = id;
@@ -5705,7 +5742,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       frag.appendChild(card);
     }
     if (ws.hasMore) {
-      const more = mk('button', 'cwpe-tbtn cwpe-ws-more', ws.loading ? '加载中…' : '加载更多');
+      const more = mk('button', 'cwpe-tbtn cwpe-ws-more', ws.loading ? T('加载中…', "Loading…") : T('加载更多', "Load more"));
       more.type = 'button'; more.dataset.ws = 'more';
       more.disabled = !!ws.loading;
       frag.appendChild(more);
@@ -5732,23 +5769,23 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
   }
   function wsCardState(id) {
     const sid = String(id);
-    if (wsDownloaded(sid)) return { state: 'done', label: '已下载', disabled: true, progress: null };
+    if (wsDownloaded(sid)) return { state: 'done', label: T('已下载', "Downloaded"), disabled: true, progress: null };
     const task = ws.tasks.find((t) => t && String(t.itemId) === sid && t.status !== 'done' && t.status !== 'failed');
     if (task) {
       const st = String(task.status || '');
       const pct = Math.max(0, Math.min(100, Number(task.progress) || 0));
-      const label = WS_TASK_LABEL[st] || '下载中';
+      const label = WS_TASK_LABEL[st] || T('下载中', "Downloading");
       const overlay = st === 'downloading' && pct > 0 ? pct + '%' : label;
       return {
         state: 'pending',
-        label: st === 'downloading' && pct > 0 ? '下载中 ' + pct + '%' : label,
+        label: st === 'downloading' && pct > 0 ? T('下载中 ', "Downloading ") + pct + '%' : label,
         disabled: true,
         progress: st === 'downloading' || st === 'installing' ? pct : 0,
         overlay,
       };
     }
-    if (ws.starting.has(sid)) return { state: 'pending', label: '入队中…', disabled: true, progress: null };
-    return { state: '', label: '下载', disabled: false, progress: null };
+    if (ws.starting.has(sid)) return { state: 'pending', label: T('入队中…', "Queueing…"), disabled: true, progress: null };
+    return { state: '', label: T('下载', "Download"), disabled: false, progress: null };
   }
   function wsSyncCardStates() {
     const g = wsEl('cwpe-ws-grid');
@@ -5802,42 +5839,42 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     const tool = ws.tool;
     const inst = ws.install;
     if (!tool && ws.toolErr) {
-      addTxt(tr, '下载工具状态不可用：' + ws.toolErr, 'err');
-      addBtn(tr, '重试', 'tool-refresh');
-    } else if (!tool) addTxt(tr, '正在检查下载工具…', 'pending');
+      addTxt(tr, T('下载工具状态不可用：', "Download tool status unavailable: ") + ws.toolErr, 'err');
+      addBtn(tr, T('重试', "Retry"), 'tool-refresh');
+    } else if (!tool) addTxt(tr, T('正在检查下载工具…', "Checking download tool…"), 'pending');
     else if (inst.running) {
-      addTxt(tr, '正在安装 DepotDownloader… ' + Math.round(Number(inst.progress) || 0) + '%', 'pending');
+      addTxt(tr, T('正在安装 DepotDownloader… ', "Installing DepotDownloader… ") + Math.round(Number(inst.progress) || 0) + '%', 'pending');
       addBar(tr, inst.progress, false);
     } else if (!tool.supported) {
-      addTxt(tr, '当前平台没有 DepotDownloader 官方构建，无法下载。', 'err');
+      addTxt(tr, T('当前平台没有 DepotDownloader 官方构建，无法下载。', "No official DepotDownloader build is available for this platform — downloads are unavailable."), 'err');
     } else if (!tool.installed) {
-      addTxt(tr, '下载工具：未安装', 'warn');
-      addBtn(tr, '直连下载', 'install-direct');
-      addBtn(tr, '国内加速下载', 'install-auto');
-      if (inst.phase === 'failed' && inst.message) addTxt(tr, '安装失败：' + inst.message, 'err');
+      addTxt(tr, T('下载工具：未安装', "Download tool: not installed"), 'warn');
+      addBtn(tr, T('直连下载', "Direct download"), 'install-direct');
+      addBtn(tr, T('国内加速下载', "Accelerated download (China)"), 'install-auto');
+      if (inst.phase === 'failed' && inst.message) addTxt(tr, T('安装失败：', "Installation failed: ") + inst.message, 'err');
     } else {
-      addTxt(tr, '下载工具：已就绪' + (tool.version ? ' (' + tool.version + ')' : ''), 'ok');
-      addBtn(tr, '修复工具', 'repair');
-      if (ws.toolErr) addTxt(tr, '工具状态刷新失败：' + ws.toolErr, 'err');
+      addTxt(tr, T('下载工具：已就绪', "Download tool: ready") + (tool.version ? ' (' + tool.version + ')' : ''), 'ok');
+      addBtn(tr, T('修复工具', "Repair tool"), 'repair');
+      if (ws.toolErr) addTxt(tr, T('工具状态刷新失败：', "Tool status refresh failed: ") + ws.toolErr, 'err');
     }
     const cr = addRow();
     const cred = ws.cred;
     if (!cred && ws.credErr) {
-      addTxt(cr, '账号状态不可用：' + ws.credErr, 'err');
-      addBtn(cr, '重试', 'cred-refresh');
-    } else if (!cred) addTxt(cr, '正在检查 Steam 登录状态…', 'pending');
+      addTxt(cr, T('账号状态不可用：', "Account status unavailable: ") + ws.credErr, 'err');
+      addBtn(cr, T('重试', "Retry"), 'cred-refresh');
+    } else if (!cred) addTxt(cr, T('正在检查 Steam 登录状态…', "Checking Steam sign-in status…"), 'pending');
     else {
       if (cred.configured) {
         const verified = cred.verified === true;
-        addTxt(cr, (verified ? '已登录 Steam：' : '账号已保存·未验证：') + String(cred.username || ''), verified ? 'ok' : 'warn');
-        addBtn(cr, '清除账号', 'logout');
-        if (cred.lastError) addTxt(cr, '上次登录失败：' + String(cred.lastError), 'err');
+        addTxt(cr, (verified ? T('已登录 Steam：', "Signed in to Steam: ") : T('账号已保存·未验证：', "Saved account (unverified): ")) + String(cred.username || ''), verified ? 'ok' : 'warn');
+        addBtn(cr, T('清除账号', "Clear account"), 'logout');
+        if (cred.lastError) addTxt(cr, T('上次登录失败：', "Last sign-in failed: ") + String(cred.lastError), 'err');
       } else {
-        addTxt(cr, '未登录 Steam', 'warn');
-        addBtn(cr, '扫码登录', 'login-qr');
-        addBtn(cr, '账号密码', 'login-pw');
+        addTxt(cr, T('未登录 Steam', "Not signed in to Steam"), 'warn');
+        addBtn(cr, T('扫码登录', "QR sign-in"), 'login-qr');
+        addBtn(cr, T('账号密码', "Username & password"), 'login-pw');
       }
-      if (ws.credErr) addTxt(cr, '账号操作失败：' + ws.credErr, 'err');
+      if (ws.credErr) addTxt(cr, T('账号操作失败：', "Account action failed: ") + ws.credErr, 'err');
     }
     box.replaceChildren(frag);
   }
@@ -5898,7 +5935,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       } else {
         ws.install = { running: false, phase: 'failed', progress: 0, message: msg, startedAt: 0, everRunning: false };
         wsRenderAccount();
-        wsSetNotice('下载工具安装失败：' + msg, 'error');
+        wsSetNotice(T('下载工具安装失败：', "Download tool installation failed: ") + msg, 'error');
         return;
       }
     }
@@ -5927,9 +5964,9 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       const terminal = phase === 'done' || phase === 'failed';
       if (!inst.everRunning && !terminal) {
         if (Date.now() - (inst.startedAt || 0) < 5000) return;
-        ws.install = { running: false, phase: 'failed', progress: 0, message: '安装未能启动，请重试', startedAt: 0, everRunning: false };
+        ws.install = { running: false, phase: 'failed', progress: 0, message: T('安装未能启动，请重试', "Installation could not start. Please try again."), startedAt: 0, everRunning: false };
         wsRenderAccount();
-        wsSetNotice('下载工具安装失败：安装未能启动，请重试', 'error');
+        wsSetNotice(T('下载工具安装失败：安装未能启动，请重试', "Download tool installation failed: installation could not start. Please try again."), 'error');
         done = true;
         return;
       }
@@ -5942,17 +5979,17 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         everRunning: true,
       };
       wsRenderAccount();
-      if (phase === 'failed') wsSetNotice('下载工具安装失败：' + (d.message || '未知错误'), 'error');
-      else { wsSetNotice('下载工具安装完成', 'ok'); wsRefreshTool(); }
+      if (phase === 'failed') wsSetNotice(T('下载工具安装失败：', "Download tool installation failed: ") + (d.message || T('未知错误', "Unknown error")), 'error');
+      else { wsSetNotice(T('下载工具安装完成', "Download tool installed"), 'ok'); wsRefreshTool(); }
       done = true;
     } catch (err) {
       if (!alive() || (err && err.name === 'AbortError')) return;
       // 进度接口瞬断：下一轮继续，超过 5 秒没有跑起来由调用方兜底。
       const inst = ws.install;
       if (inst.running && !inst.everRunning && Date.now() - (inst.startedAt || 0) >= 5000) {
-        ws.install = { running: false, phase: 'failed', progress: 0, message: '安装未能启动，请重试', startedAt: 0, everRunning: false };
+        ws.install = { running: false, phase: 'failed', progress: 0, message: T('安装未能启动，请重试', "Installation could not start. Please try again."), startedAt: 0, everRunning: false };
         wsRenderAccount();
-        wsSetNotice('下载工具安装失败：安装未能启动，请重试', 'error');
+        wsSetNotice(T('下载工具安装失败：安装未能启动，请重试', "Download tool installation failed: installation could not start. Please try again."), 'error');
         done = true;
       }
     } finally {
@@ -5968,18 +6005,18 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     return st === 'pending' || st === 'idle' || st === '';
   }
   function wsQrStatusText(qr) {
-    if (!qr) return '正在生成二维码…';
+    if (!qr) return T('正在生成二维码…', "Generating QR code…");
     const st = String(qr.statusText || '');
-    if (st === 'connecting') return '正在连接 Steam…';
+    if (st === 'connecting') return T('正在连接 Steam…', "Connecting to Steam…");
     let m = /^con(\d+)$/.exec(st);
-    if (m) return '正在连接 Steam…（第 ' + m[1] + ' 次重试）';
+    if (m) return T('正在连接 Steam…（第 ', "Connecting to Steam… (retry ") + m[1] + T(' 次重试）', ")");
     m = /^retry(\d+)$/.exec(st);
-    if (m) return '连接失败，正在自动重连…（第 ' + m[1] + ' 次）';
-    if (qr.status === 'expired') return String(qr.error || '二维码已失效，请点击“刷新二维码”');
-    if (qr.status === 'error') return String(qr.error || '获取二维码失败，请稍后重试');
-    if (qr.status === 'success') return '扫码成功';
-    if (qr.status === 'pending') return (Array.isArray(qr.qr) && qr.qr.length) ? '等待扫码…' : '正在生成二维码…';
-    return '正在生成二维码…';
+    if (m) return T('连接失败，正在自动重连…（第 ', "Connection failed, reconnecting… (attempt ") + m[1] + T(' 次）', ")");
+    if (qr.status === 'expired') return String(qr.error || T('二维码已失效，请点击“刷新二维码”', "QR code expired — click \"Refresh QR code\""));
+    if (qr.status === 'error') return String(qr.error || T('获取二维码失败，请稍后重试', "Failed to get a QR code — try again shortly"));
+    if (qr.status === 'success') return T('扫码成功', "QR sign-in confirmed");
+    if (qr.status === 'pending') return (Array.isArray(qr.qr) && qr.qr.length) ? T('等待扫码…', "Waiting for scan…") : T('正在生成二维码…', "Generating QR code…");
+    return T('正在生成二维码…', "Generating QR code…");
   }
   function wsRenderLogin() {
     const dlg = wsEl('cwpe-ws-login');
@@ -6033,7 +6070,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     const st = dlg.querySelector('#cwpe-ws-qrstatus');
     if (st) st.textContent = wsQrStatusText(qr);
     const submit = dlg.querySelector('[data-ws="login-submit"]');
-    if (submit) { submit.disabled = !!ws.loginSubmitting; submit.textContent = ws.loginSubmitting ? '登录中…' : '登录'; }
+    if (submit) { submit.disabled = !!ws.loginSubmitting; submit.textContent = ws.loginSubmitting ? T('登录中…', "Signing in…") : T('登录', "Sign in"); }
   }
   function wsApplyQr(data) {
     const prev = ws.qr || {};
@@ -6049,7 +6086,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       const who = ws.qr.username;
       ws.qr = null; ws.loginOpen = false; ws.loginErr = ''; ws.qrBusy = false;
       wsRenderLogin();
-      wsSetNotice('扫码成功，已登录 Steam' + (who ? '：' + who : ''), 'ok');
+      wsSetNotice(T('扫码成功，已登录 Steam', "Signed in to Steam") + (who ? T('：', ": ") + who : ''), 'ok');
       wsRefreshCred();
       wsRefreshTool();
       return;
@@ -6127,8 +6164,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     const p = wsEl('cwpe-ws-pass');
     const username = u ? String(u.value || '').trim() : '';
     const password = p ? String(p.value || '') : '';
-    if (!username) { ws.loginErr = '请填写 Steam 用户名'; wsRenderLogin(); return; }
-    if (!password) { ws.loginErr = '请填写 Steam 密码'; wsRenderLogin(); return; }
+    if (!username) { ws.loginErr = T('请填写 Steam 用户名', "Please enter your Steam username"); wsRenderLogin(); return; }
+    if (!password) { ws.loginErr = T('请填写 Steam 密码', "Please enter your Steam password"); wsRenderLogin(); return; }
     ws.loginSubmitting = true; ws.loginErr = '';
     wsRenderLogin();
     try {
@@ -6137,7 +6174,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       ws.loginSubmitting = false;
       ws.loginOpen = false;
       if (p) p.value = '';
-      wsSetNotice('已保存 Steam 账号：' + String((out && out.username) || username), 'ok');
+      wsSetNotice(T('已保存 Steam 账号：', "Saved Steam account: ") + String((out && out.username) || username), 'ok');
       wsRenderLogin();
       wsRefreshCred();
       wsRefreshTool();
@@ -6157,11 +6194,11 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       if (!alive()) return;
       ws.cred = { configured: false, username: '', verified: false };
       ws.credErr = '';
-      wsSetNotice('已清除已保存的 Steam 账号', 'ok');
+      wsSetNotice(T('已清除已保存的 Steam 账号', "Saved Steam account cleared"), 'ok');
       wsRenderAccount();
     } catch (err) {
       if (!alive() || (err && err.name === 'AbortError')) return;
-      wsSetNotice('清除账号失败：' + wsErrText(err), 'error');
+      wsSetNotice(T('清除账号失败：', "Failed to clear account: ") + wsErrText(err), 'error');
     }
   }
 
@@ -6176,7 +6213,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       if (inp && inp.value) gvals.set(row.dataset.taskId || '', inp.value);
     });
     const frag = document.createDocumentFragment();
-    if (ws.tasksErr) frag.appendChild(mk('div', 'cwpe-ws-error', '下载任务状态不可用：' + ws.tasksErr));
+    if (ws.tasksErr) frag.appendChild(mk('div', 'cwpe-ws-error', T('下载任务状态不可用：', "Download task status unavailable: ") + ws.tasksErr));
     for (const t of ws.tasks) {
       if (!t) continue;
       const id = String(t.id);
@@ -6185,10 +6222,10 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       const row = mk('div', 'cwpe-ws-task');
       row.dataset.taskId = id;
       const top = mk('div', 'cwpe-ws-tasktop');
-      const title = mk('span', 'cwpe-ws-tasktitle', String(t.title || ('物品 ' + (t.itemId || id))));
+      const title = mk('span', 'cwpe-ws-tasktitle', String(t.title || (T('物品 ', "Item ") + (t.itemId || id))));
       title.title = title.textContent;
       top.appendChild(title);
-      let statusTxt = WS_TASK_LABEL[st] || st || '等待中';
+      let statusTxt = WS_TASK_LABEL[st] || st || T('等待中', "Waiting");
       if (st === 'downloading' && pct > 0) statusTxt += ' ' + pct + '%';
       top.appendChild(mk('span', 'cwpe-ws-taskstatus', statusTxt));
       row.appendChild(top);
@@ -6200,17 +6237,17 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         row.appendChild(bar);
       }
       if (t.errorMsg) row.appendChild(mk('div', 'cwpe-ws-error', String(t.errorMsg)));
-      else if (st === 'failed') row.appendChild(mk('div', 'cwpe-ws-error', '下载失败'));
+      else if (st === 'failed') row.appendChild(mk('div', 'cwpe-ws-error', T('下载失败', "Download failed")));
       if (t.guard && t.guard.message) {
         const g = mk('div', 'cwpe-ws-guard');
-        g.appendChild(mk('div', 'cwpe-ws-guardmsg', String(t.guard.message || '需要 Steam Guard 验证码')));
+        g.appendChild(mk('div', 'cwpe-ws-guardmsg', String(t.guard.message || T('需要 Steam Guard 验证码', "Steam Guard code required"))));
         const inp = document.createElement('input');
-        inp.className = 'cwpe-ws-input'; inp.type = 'text'; inp.placeholder = 'Steam Guard 验证码';
+        inp.className = 'cwpe-ws-input'; inp.type = 'text'; inp.placeholder = T('Steam Guard 验证码', "Steam Guard code");
         inp.autocomplete = 'one-time-code'; inp.spellcheck = false;
         inp.setAttribute('data-guard-input', '1');
-        inp.setAttribute('aria-label', 'Steam Guard 验证码');
+        inp.setAttribute('aria-label', T('Steam Guard 验证码', "Steam Guard code"));
         g.appendChild(inp);
-        const gb = mk('button', 'cwpe-tbtn', '提交验证码');
+        const gb = mk('button', 'cwpe-tbtn', T('提交验证码', "Submit code"));
         gb.type = 'button'; gb.dataset.ws = 'guard'; gb.dataset.taskId = id;
         g.appendChild(gb);
         row.appendChild(g);
@@ -6221,10 +6258,10 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         b.type = 'button'; b.dataset.ws = action; b.dataset.taskId = id;
         acts.appendChild(b);
       };
-      if (st === 'failed') { addAct('retry', '重试'); addAct('remove', '移除'); }
-      else if (st === 'done') addAct('remove', '移除');
-      else if (st === 'queued' || st === 'authenticating' || st === 'downloading') addAct('cancel', '取消');
-      else if (st === 'installing') { addAct('cancel', '取消'); }
+      if (st === 'failed') { addAct('retry', T('重试', "Retry")); addAct('remove', T('移除', "Remove")); }
+      else if (st === 'done') addAct('remove', T('移除', "Remove"));
+      else if (st === 'queued' || st === 'authenticating' || st === 'downloading') addAct('cancel', T('取消', "Cancel"));
+      else if (st === 'installing') { addAct('cancel', T('取消', "Cancel")); }
       row.appendChild(acts);
       frag.appendChild(row);
     }
@@ -6271,8 +6308,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
         if (!ws.doneSeen.has(k)) { ws.doneSeen.add(k); if (!first) fresh.push(t); }
       }
       if (fresh.length) {
-        const names = fresh.map((t) => String(t.title || ('#' + t.itemId))).join('、');
-        wsSetNotice('下载完成：' + names + '（已刷新壁纸库）', 'ok');
+        const names = fresh.map((t) => String(t.title || ('#' + t.itemId))).join(T('、', ", "));
+        wsSetNotice(T('下载完成：', "Download complete: ") + names + T('（已刷新壁纸库）', " (library refreshed)"), 'ok');
         try { await refreshAll(); } catch { /* ignore */ }
       }
     } catch (err) {
@@ -6298,14 +6335,14 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       await wsRequest('/downloads/' + action, { method: 'POST', body });
     } catch (err) {
       if (!alive() || (err && err.name === 'AbortError')) return;
-      wsSetNotice('操作失败：' + wsErrText(err), 'error');
+      wsSetNotice(T('操作失败：', "Action failed: ") + wsErrText(err), 'error');
     }
     if (alive()) wsPollTasks();
   }
   async function wsDownload(itemId) {
     if (!wsActive()) return;
     const id = String(itemId || '');
-    if (!/^\d{1,20}$/.test(id)) { wsSetNotice('无效的创意工坊物品 ID', 'error'); return; }
+    if (!/^\d{1,20}$/.test(id)) { wsSetNotice(T('无效的创意工坊物品 ID', "Invalid Workshop item ID"), 'error'); return; }
     if (ws.starting.has(id) || wsDownloaded(id)) return;
     if (ws.tasks.some((t) => t && String(t.itemId) === id && t.status !== 'done' && t.status !== 'failed')) return;
     ws.starting.add(id);
@@ -6316,11 +6353,11 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     try {
       await wsRequest('/download', { method: 'POST', body: { itemId: id, title } });
       if (!alive()) return;
-      wsSetNotice('已加入下载队列：' + title, 'ok');
+      wsSetNotice(T('已加入下载队列：', "Added to download queue: ") + title, 'ok');
     } catch (err) {
       if (!alive() || (err && err.name === 'AbortError')) return;
       ws.starting.delete(id);
-      wsSetNotice('下载失败：' + wsErrText(err), 'error');
+      wsSetNotice(T('下载失败：', "Download failed: ") + wsErrText(err), 'error');
       wsSyncCardStates();
       return;
     }
@@ -6454,7 +6491,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       const inp = row ? row.querySelector('[data-guard-input]') : null;
       const code = inp ? String(inp.value || '').trim() : '';
       if (!code) {
-        wsSetNotice('请输入 Steam Guard 验证码', 'error');
+        wsSetNotice(T('请输入 Steam Guard 验证码', "Please enter the Steam Guard code"), 'error');
         if (inp) inp.focus();
         return;
       }

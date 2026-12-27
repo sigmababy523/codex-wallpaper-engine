@@ -68,7 +68,7 @@ try {
   reply = { status: 200, body: { success: true } };
   out = await sendFeedback('想要定时换壁纸');
   assert.deepEqual(out, { ok: true, status: 200 });
-  assert.deepEqual(seen[0].body, { access_key: 'wf-key', subject: 'CodexWallpaper 使用者建议', message: '想要定时换壁纸', botcheck: '' });
+  assert.deepEqual(seen[0].body, { access_key: 'wf-key', subject: 'Codex Wallpaper Engine feedback', message: '想要定时换壁纸', botcheck: '' });
   assert.equal(seen[0].headers['x-forwarded-for'], undefined);
   reply = { status: 200, body: { success: false } };
   assert.equal((await sendFeedback('失败')).error, 'send-failed');
@@ -85,7 +85,7 @@ try {
   reply = { status: 200, body: { success: 'true', message: 'ok' } };
   out = await sendFeedback('自动换壁纸');
   assert.deepEqual(out, { ok: true, status: 200 });
-  assert.deepEqual(seen[0].body, { message: '自动换壁纸', _subject: 'CodexWallpaper 使用者建议', _captcha: 'false', _template: 'table' });
+  assert.deepEqual(seen[0].body, { message: '自动换壁纸', _subject: 'Codex Wallpaper Engine feedback', _captcha: 'false', _template: 'table' });
   reply = { status: 200, body: { success: 'false', message: 'bad' } };
   assert.equal((await sendFeedback('没发出去')).error, 'send-failed');
 
@@ -110,7 +110,7 @@ try {
   const cfg = feedbackConfig();
   assert.equal(cfg.provider, 'webhook');
   assert.equal(cfg.url, url);
-  assert.equal(cfg.subject, 'CodexWallpaper 使用者建议');
+  assert.equal(cfg.subject, 'Codex Wallpaper Engine feedback');
 
   // 8. acceptFeedback：先回执成功，后台再转发（FormSubmit 回执慢不能拖住界面）
   process.env.CWPE_FEEDBACK_PROVIDER = 'webhook';

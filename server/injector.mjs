@@ -24,6 +24,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { buildPayload, buildLegacyLoader, clientFile, readClient } from './inject-payload.mjs';
+import { getUiLanguage } from './i18n.mjs';
 import { rankCodexPages } from './lib/pages.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -85,25 +86,27 @@ const isCodexPage = (u) => {
 let payloadCache = { key: 'init', code: '', mode: 'legacy', size: 0 };
 
 function clientPayload() {
+  const lang = getUiLanguage();
   let st = null;
   try { st = statSync(CLIENT_FILE); } catch { st = null; }
   if (!st) {
-    if (payloadCache.key !== 'missing') {
-      payloadCache = { key: 'missing', code: buildLegacyLoader(APP_BASE), mode: 'legacy', size: 0 };
+    const missingKey = 'missing:' + lang;
+    if (payloadCache.key !== missingKey) {
+      payloadCache = { key: missingKey, lang, code: buildLegacyLoader(APP_BASE, lang), mode: 'legacy', size: 0 };
       log('读不到 wallpaper-page.js -> 退回页面内 fetch 加载器');
     }
     return payloadCache;
   }
-  const key = `${st.size}:${Math.round(st.mtimeMs)}`;
+  const key = `${st.size}:${Math.round(st.mtimeMs)}:${lang}`;
   if (payloadCache.key === key) return payloadCache;
   try {
     const src = readClient(CLIENT_FILE);
-    const code = buildPayload(src, { assetKey: key });
+    const code = buildPayload(src, { assetKey: key, lang });
     new vm.Script(code);   // 语法自检：带语法错的载荷会整个静默失效
-    payloadCache = { key, code, mode: 'inline', size: src.length };
-    log(`客户端源码就绪：inline ${src.length}B`);
+    payloadCache = { key, lang, code, mode: 'inline', size: src.length };
+    log(`客户端源码就绪：inline ${src.length}B（${lang}）`);
   } catch (err) {
-    payloadCache = { key, code: buildLegacyLoader(APP_BASE), mode: 'legacy', size: 0 };
+    payloadCache = { key, lang, code: buildLegacyLoader(APP_BASE, lang), mode: 'legacy', size: 0 };
     log(`客户端源码不可用（${err.message}）-> 退回页面内 fetch 加载器`);
   }
   return payloadCache;

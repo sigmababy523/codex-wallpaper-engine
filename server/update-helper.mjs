@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { getUiLanguage, ui } from './i18n.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const [installer, rootArg, version, oldPid] = process.argv.slice(2);
@@ -23,7 +24,8 @@ function runInstaller() {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn(installer, ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS'], { stdio: 'ignore', windowsHide: true });
+      const args = ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', `/LANG=${getUiLanguage()}`];
+      child = spawn(installer, args, { stdio: 'ignore', windowsHide: true });
     } catch (err) {
       resolve({ code: -1, error: String((err && err.message) || err) });
       return;
@@ -58,7 +60,7 @@ function startSupervisor() {
   await wait(1200);
   const r = await runInstaller();
   if (r.code !== 0) {
-    writeResult({ state: 'error', message: (r.error || `安装程序退出码 ${r.code}`).slice(0, 200) });
+    writeResult({ state: 'error', message: (r.error || ui(`安装程序退出码 ${r.code}`, `Installer exited with code ${r.code}`)).slice(0, 200) });
     return;
   }
   // 安装包已经落地到 Program Files；这次安装用的临时 setup 没用了，用户数据不在那里。
