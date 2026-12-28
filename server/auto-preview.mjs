@@ -14,11 +14,14 @@
  * serves it without any server-side route changes.
  */
 
-import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { execFile, spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 const W = 256;
 const H = 144;
@@ -32,8 +35,16 @@ const AFTER_BATCH_MS = 15000;
 const FAIL_COOLDOWN_MS = 30 * 60 * 1000;
 const BROWSER_RETRY_MS = 30 * 60 * 1000;
 const NAV_TIMEOUT_MS = 25000;
+const PROFILE_PREFIX = 'cwpe-preview-';
+const IS_WIN = process.platform === 'win32';
+const CLEANUP_WAIT_MS = 4000;
+const PROCESS_SCAN_TIMEOUT_MS = 15000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const errorText = (err) => String((err && err.message) || err);
+const pidAlive = (pid) => {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+};
 
 /* ── GIF encoder: 6×6×6 fixed cube + grays, GIF89a, own LZW ─────────────── */
 
@@ -246,9 +257,212 @@ export function findBrowser() {
   return null;
 }
 
-async function launchBrowser(browserPath) {
+/* ── preview browser lifecycle: one worker, hard-killed, orphans swept ───── */
+
+const liveSessions = new Set();
+let exitHookInstalled = false;
+
+function ensureExitHook() {
+  if (exitHookInstalled) return;
+  exitHookInstalled = true;
+  process.once('exit', () => {
+    for (const session of liveSessions) {
+      try { if (session.child.exitCode === null) killTreeSync(session.child.pid); } catch { /* ignore */ }
+      try { rmSync(session.profile, { recursive: true, force: true, maxRetries: 2, retryDelay: 80 }); } catch { /* next start sweeps */ }
+    }
+  });
+}
+
+const WIN_BROWSER_RE = /^(msedge|chrome|chromium|brave|opera|vivaldi|headless_shell)\.exe$/i;
+const POSIX_BROWSER_RE = /(msedge|chrome|chromium|brave|opera|vivaldi|headless[_-]?shell)$/i;
+
+/**
+ * A process is one of ours only when it is a known Chromium browser AND its
+ * command line carries a preview profile in `--user-data-dir=`. Matching the
+ * prefix as a plain substring would also hit the host app, a terminal, or the
+ * Node process itself whenever their command line happens to mention it.
+ */
+function isPreviewBrowserRow(row, needle, posix = false) {
+  if (!row) return false;
+  const pid = Number(row.pid);
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid || pid === process.ppid) return false;
+  const name = basename(String(row.name || '').trim());
+  if (!(posix ? POSIX_BROWSER_RE : WIN_BROWSER_RE).test(name)) return false;
+  const cmd = String(row.cmd || '');
+  if (!/--user-data-dir=/i.test(cmd)) return false;
+  return cmd.includes(needle);
+}
+
+/**
+ * Chromium children spawned via spawn() can outlive the direct child (launcher
+ * hand-off, host crash, blocked Browser.close...). Every preview browser runs
+ * with a unique `cwpe-preview-*` profile, so matching that command line is the
+ * reliable way back to the whole process tree on Windows and POSIX.
+ */
+async function listPreviewProcesses(filter) {
+  const needle = filter ? basename(String(filter)) : PROFILE_PREFIX;
+  if (IS_WIN) {
+    const script = [
+      "$ErrorActionPreference = 'SilentlyContinue'",
+      '$needle = $env:CWPE_SCAN_NEEDLE',
+      'Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($needle) } |',
+      '  ForEach-Object { [pscustomobject]@{ pid = [int]$_.ProcessId; name = [string]$_.Name; cmd = [string]$_.CommandLine } } |',
+      '  ConvertTo-Json -Compress',
+    ].join('\n');
+    const encoded = Buffer.from(script, 'utf16le').toString('base64');
+    const { stdout } = await execFileAsync('powershell.exe', [
+      '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded,
+    ], {
+      windowsHide: true, timeout: PROCESS_SCAN_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024,
+      env: { ...process.env, CWPE_SCAN_NEEDLE: needle },
+    });
+    const text = String(stdout || '').trim();
+    if (!text) return [];
+    let parsed;
+    try { parsed = JSON.parse(text); } catch { return []; }
+    const rows = Array.isArray(parsed) ? parsed : [parsed];
+    return rows
+      .filter((r) => isPreviewBrowserRow(r, needle))
+      .map((r) => ({ pid: Number(r.pid), name: String(r.name || ''), cmd: String(r.cmd || '') }));
+  }
+  const { stdout } = await execFileAsync('ps', ['-eo', 'pid=,args='], {
+    timeout: PROCESS_SCAN_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024,
+  });
+  const out = [];
+  for (const line of String(stdout || '').split(/\r?\n/)) {
+    const m = line.match(/^\s*(\d+)\s+(.*)$/);
+    if (!m) continue;
+    const pid = Number(m[1]);
+    const cmd = m[2];
+    if (isPreviewBrowserRow({ pid, name: cmd.split(/\s+/)[0] || '', cmd }, needle, true)) out.push({ pid, name: cmd.split(/\s+/)[0] || '', cmd });
+  }
+  return out;
+}
+
+async function killTree(pid) {
+  if (!pid || pid <= 1) return;
+  if (IS_WIN) {
+    try {
+      await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 8000 });
+    } catch {
+      try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+    }
+    return;
+  }
+  try { process.kill(-pid, 'SIGKILL'); } catch { /* not a group leader */ }
+  try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+}
+
+function killTreeSync(pid) {
+  if (!pid || pid <= 1) return;
+  if (IS_WIN) {
+    try { spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 8000, stdio: 'ignore' }); }
+    catch { /* ignore */ }
+    return;
+  }
+  try { process.kill(-pid, 'SIGKILL'); } catch { /* not a group leader */ }
+  try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+}
+
+async function waitGone(pids, ms) {
+  const deadline = Date.now() + ms;
+  let alive = pids.filter((pid) => pidAlive(pid));
+  while (alive.length && Date.now() < deadline) {
+    await sleep(100);
+    alive = alive.filter((pid) => pidAlive(pid));
+  }
+  return alive;
+}
+
+/**
+ * Kills preview browsers left behind by an earlier host process and deletes
+ * their temp profiles. It reports `ok: false` when something survives, so the
+ * worker never starts a new browser on top of an uncleaned one.
+ */
+async function sweepOrphans(log = () => {}) {
+  let procs;
+  try { procs = await listPreviewProcesses(); }
+  catch (err) { log('orphan scan failed: ' + errorText(err)); return { ok: false, scanFailed: true, remaining: -1, removed: 0, failed: 0 }; }
+  if (procs.length) {
+    log(`清理残留预览浏览器：发现 ${procs.length} 个进程`);
+    for (const p of procs) await killTree(p.pid);
+    let alive = await waitGone(procs.map((p) => p.pid), CLEANUP_WAIT_MS);
+    if (alive.length) {
+      for (const pid of alive) await killTree(pid);
+      alive = await waitGone(alive, 1500);
+    }
+    if (alive.length) {
+      log(`残留预览浏览器无法结束：${alive.slice(0, 8).join(', ')}`);
+      return { ok: false, remaining: alive.length, removed: 0, failed: 0 };
+    }
+  }
+  let removed = 0;
+  let failed = 0;
+  let names = [];
+  try { names = readdirSync(tmpdir()).filter((n) => n.startsWith(PROFILE_PREFIX)); } catch { /* ignore */ }
+  for (const name of names) {
+    try {
+      await rm(join(tmpdir(), name), { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+      removed++;
+    } catch { failed++; }
+  }
+  if (removed || failed) log(`清理残留预览配置目录：删除 ${removed} 个${failed ? `，${failed} 个仍被占用` : ''}`);
+  return { ok: true, remaining: 0, removed, failed };
+}
+
+/**
+ * Ends the browser (graceful first when asked) and verifies that nothing with
+ * this profile is left. Profile removal only counts as success when the dir is
+ * really gone, so repeated launches cannot pile up hundreds of them.
+ */
+async function releaseBrowserSession(session, log = () => {}, graceful = true) {
+  if (!session) return true;
+  const first = !session.closed;
+  session.closed = true;
+  if (graceful && first && session.cdp) {
+    try { await session.cdp.send('Browser.close', {}, undefined, 2000); } catch { /* expected */ }
+  }
+  try { session.cdp?.close(); } catch { /* ignore */ }
+  if (graceful) {
+    const until = Date.now() + 2500;
+    while (session.child.exitCode === null && Date.now() < until) await sleep(100);
+  }
+  if (session.child.exitCode === null && pidAlive(session.child.pid)) {
+    await killTree(session.child.pid);
+    await waitGone([session.child.pid], CLEANUP_WAIT_MS);
+  }
+  let procs = null;
+  try { procs = await listPreviewProcesses(session.profile); }
+  catch (err) { log('browser cleanup scan failed: ' + errorText(err)); }
+  if (procs && procs.length) {
+    for (const p of procs) await killTree(p.pid);
+    const alive = await waitGone(procs.map((p) => p.pid), CLEANUP_WAIT_MS);
+    if (alive.length) {
+      for (const pid of alive) await killTree(pid);
+      await waitGone(alive, 1000);
+    }
+    procs = procs.filter((p) => pidAlive(p.pid));
+    if (procs.length) log(`预览浏览器仍有进程未结束：${procs.map((p) => p.pid).join(', ')}`);
+  }
+  const childAlive = session.child.exitCode === null && pidAlive(session.child.pid);
+  const processesLeft = childAlive || (procs ? procs.length > 0 : false);
+  let dirRemoved = false;
+  if (!processesLeft) {
+    try {
+      await rm(session.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+      dirRemoved = true;
+    } catch { /* swept on next launch */ }
+  }
+  if (!processesLeft) liveSessions.delete(session);
+  const ok = !processesLeft && dirRemoved;
+  if (!ok) log(`browser cleanup incomplete${processesLeft ? ' (processes still alive)' : ''}${!dirRemoved && !processesLeft ? ' (profile locked)' : ''}`);
+  return ok;
+}
+
+async function launchBrowser(browserPath, log = () => {}) {
   if (typeof WebSocket !== 'function') throw new Error('this Node.js has no global WebSocket');
-  const profile = mkdtempSync(join(tmpdir(), 'cwpe-preview-'));
+  const profile = mkdtempSync(join(tmpdir(), PROFILE_PREFIX));
+  ensureExitHook();
   const args = [
     '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync',
@@ -262,11 +476,16 @@ async function launchBrowser(browserPath) {
   ];
   let child;
   try {
-    child = spawn(browserPath, args, { stdio: 'ignore', windowsHide: true });
+    child = spawn(browserPath, args, {
+      stdio: 'ignore', windowsHide: true,
+      detached: !IS_WIN, // own process group on POSIX so the whole tree can be killed
+    });
   } catch (err) {
     try { rmSync(profile, { recursive: true, force: true }); } catch { /* ignore */ }
     throw new Error('browser spawn failed: ' + err.message);
   }
+  const session = { child, profile, cdp: null, closed: false };
+  liveSessions.add(session);
   let exitNote = '';
   child.on('error', (err) => { exitNote = err.message; });
   child.on('exit', (code, signal) => { if (!exitNote) exitNote = `exit ${code}${signal ? '/' + signal : ''}`; });
@@ -281,8 +500,7 @@ async function launchBrowser(browserPath) {
     await sleep(100);
   }
   if (!lines) {
-    try { child.kill('SIGKILL'); } catch { /* ignore */ }
-    try { rmSync(profile, { recursive: true, force: true }); } catch { /* ignore */ }
+    await releaseBrowserSession(session, log, false);
     throw new Error('browser did not expose DevTools' + (exitNote ? ` (${exitNote})` : ''));
   }
   const cdp = new CDP(`ws://127.0.0.1:${lines[0]}${lines[1]}`);
@@ -290,23 +508,15 @@ async function launchBrowser(browserPath) {
     await cdp.connect();
   } catch (err) {
     cdp.close();
-    try { child.kill('SIGKILL'); } catch { /* ignore */ }
-    try { rmSync(profile, { recursive: true, force: true }); } catch { /* ignore */ }
+    await releaseBrowserSession(session, log, false);
     throw err;
   }
-  return { child, profile, cdp, closed: false };
+  session.cdp = cdp;
+  return session;
 }
 
-async function closeBrowser(session) {
-  if (!session || session.closed) return;
-  session.closed = true;
-  try { await session.cdp.send('Browser.close', {}, undefined, 2000); } catch { /* expected */ }
-  session.cdp.close();
-  for (let i = 0; i < 20 && session.child.exitCode === null; i++) await sleep(100);
-  if (session.child.exitCode === null) {
-    try { session.child.kill('SIGKILL'); } catch { /* ignore */ }
-  }
-  try { rmSync(session.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 120 }); } catch { /* OS cleanup */ }
+async function closeBrowser(session, log = () => {}) {
+  return releaseBrowserSession(session, log, true);
 }
 
 async function newPage(cdp) {
@@ -525,18 +735,31 @@ function readIndex(cacheDir) {
   }
 }
 
+function hasCaptureSource(item) {
+  const type = String((item && item.type) || '').toLowerCase();
+  if (type === 'scene') return Boolean(item.sceneLiveSrc || item.sceneVideo);
+  if (type === 'web') return Boolean(item.webLiveSrc);
+  if (type === 'video') return Boolean(item.media);
+  return false;
+}
+
 function collectCandidates(inv, cacheDir) {
   const index = readIndex(cacheDir);
   if (!index || !Array.isArray(index.we)) return [];
   const byId = new Map((inv.wallpapers || []).map((w) => [String(w.id), w]));
+  const seen = new Set();
   const out = [];
   for (const raw of index.we) {
     const type = String(raw.type || '').toLowerCase();
     if (type !== 'scene' && type !== 'video' && type !== 'web') continue;
     const id = String(raw.id || '');
     const dir = raw.dirAbs;
+    if (!id || !dir || seen.has(id)) continue;
     const w = byId.get(id);
-    if (!id || !dir || !w || previewExists(dir)) continue;
+    // No usable source means captureItem can only fail; without this filter
+    // every 30-minute retry would keep launching a browser for nothing.
+    if (!w || !hasCaptureSource(w) || previewExists(dir)) continue;
+    seen.add(id);
     let mtime = 0;
     try { mtime = statSync(dir).mtimeMs; } catch { /* keep 0 */ }
     out.push({ id, dir, type, w, mtime });
@@ -566,6 +789,7 @@ export function startAutoPreview(options = {}) {
   let timer = null;
   let active = null;
   let warnedBrowser = false;
+  let lastSweepAt = 0;
 
   if (disabled) return { stop() {} };
   if (typeof fetch !== 'function') {
@@ -574,6 +798,18 @@ export function startAutoPreview(options = {}) {
   }
 
   const failed = new Map();
+
+  async function ensureClean(tag) {
+    if (Date.now() - lastSweepAt < 5000) return true;
+    const swept = await sweepOrphans((m) => log('cleanup: ' + m));
+    if (swept.ok) {
+      lastSweepAt = Date.now();
+      return true;
+    }
+    lastSweepAt = 0;
+    log(`cleanup: ${tag}：仍有残留预览浏览器，暂不新开（remaining=${swept.remaining}）`);
+    return false;
+  }
 
   function schedule(ms) {
     if (stopped) return;
@@ -614,9 +850,15 @@ export function startAutoPreview(options = {}) {
       const todo = candidates.filter((c) => !failed.has(c.id)).slice(0, BATCH_MAX);
       if (!todo.length) return;
 
+      if (!(await ensureClean('prelaunch'))) {
+        delay = 60000;
+        return;
+      }
+
       let session = null;
+      let cleanupOk = true;
       try {
-        session = await launchBrowser(browser);
+        session = await launchBrowser(browser, (m) => log('cleanup: ' + m));
         active = session;
         const sid = await newPage(session.cdp);
         for (const c of todo) {
@@ -638,9 +880,22 @@ export function startAutoPreview(options = {}) {
       } finally {
         const s = session;
         if (active === s) active = null;
-        if (s) await closeBrowser(s);
+        if (s) {
+          try {
+            cleanupOk = await closeBrowser(s, (m) => log('cleanup: ' + m));
+          } catch (err) {
+            cleanupOk = false;
+            log('cleanup: ' + String(err && err.message || err).slice(0, 180));
+          }
+        }
       }
-      delay = AFTER_BATCH_MS;
+      if (!cleanupOk) {
+        lastSweepAt = 0;
+        delay = 60000;
+        log('cleanup: 预览浏览器清理未完成，下一轮先清扫，不再叠加新浏览器');
+      } else {
+        delay = AFTER_BATCH_MS;
+      }
     } catch (err) {
       delay = 60000;
       log('tick: ' + String(err && err.message || err).slice(0, 180));
@@ -659,7 +914,7 @@ export function startAutoPreview(options = {}) {
       if (active) {
         const s = active;
         active = null;
-        void closeBrowser(s);
+        void closeBrowser(s, (m) => log('cleanup: ' + m)).catch(() => {});
       }
     },
     _tickNow() { return tick(); },
@@ -669,5 +924,7 @@ export function startAutoPreview(options = {}) {
 export const __test = {
   W, H, FRAME_COUNT,
   encodeGif, frameMean, prepareFrames, lzw,
-  findBrowser, sceneLiveUrl, collectCandidates,
+  findBrowser, sceneLiveUrl, collectCandidates, hasCaptureSource,
+  listPreviewProcesses, sweepOrphans, launchBrowser, closeBrowser, releaseBrowserSession,
+  PROFILE_PREFIX, killTreeSync, isPreviewBrowserRow,
 };
