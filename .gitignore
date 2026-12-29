@@ -35,3 +35,6 @@ src/*.pre-squash.js
 
 # 反馈接收配置（含匿名 topic，随机生成，不进仓库）
 server/feedback.json
+
+# 多代理协作的本地状态
+.agent-teams/

@@ -2,6 +2,14 @@
 
 Newest first. Installers and older versions: [Releases](https://github.com/sigmababy523/codex-wallpaper-engine/releases). Older versions are documented in [RELEASE_NOTES.md](RELEASE_NOTES.md) (Chinese).
 
+## 2.4.2 · True zero-injection native mode + performance cleanup
+
+- Native mode reworked: switching to native now removes the injected styles, nodes and globals from the page and stops its timers and observers; the injector also removes the new-document scripts and bridge and closes all CDP connections, so the page runs as if the plugin were never installed.
+- Native mode is remembered: reloads and restarts no longer re-inject.
+- A small "Wallpaper" chip stays available in native mode (even after a reload), and the Start menu gains a "Restore Codex Wallpaper (after Native Mode)" shortcut.
+- Fixed switching back from native being reverted by a stale config snapshot; wallpaper and glass return after restoring.
+- Performance cleanups: host route lookup is indexed instead of scanning the route table; injector RPC timers are cleared when responses arrive; native-mode config reads are cached by file change; build scripts resolve terser from npm dependencies instead of a machine-local temp folder.
+
 ## 2.4.1 · Fix leftover Edge processes from auto preview
 
 - Fixed headless Edge / Chrome processes and temp profile folders piling up during automatic wallpaper previews: leftovers are cleaned before each batch, and no new browser launches until cleanup succeeds.

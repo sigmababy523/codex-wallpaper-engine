@@ -64,6 +64,8 @@ zh.CwpeLaunchShortcut=Codex（带壁纸）
 en.CwpeLaunchShortcut=Codex (with Wallpaper)
 zh.CwpeUninstallShortcut=卸载 Codex 壁纸引擎
 en.CwpeUninstallShortcut=Uninstall Codex Wallpaper Engine
+zh.CwpeRestoreShortcut=恢复 Codex 壁纸（原生模式用）
+en.CwpeRestoreShortcut=Restore Codex Wallpaper (after Native Mode)
 
 zh.CwpeTaskAutostart=开机自启（推荐，关掉的话每次开机要手动跑一次）
 en.CwpeTaskAutostart=Start with Windows (recommended — if unchecked, launch it manually after each restart)
@@ -114,6 +116,7 @@ Name: "{app}\cache"; Permissions: users-modify
 
 [Icons]
 Name: "{group}\{cm:CwpeLaunchShortcut}"; Filename: "{app}\server\setup\启动Codex.vbs"; WorkingDir: "{app}"
+Name: "{group}\{cm:CwpeRestoreShortcut}"; Filename: "{app}\server\setup\恢复壁纸.vbs"; WorkingDir: "{app}"
 Name: "{group}\{cm:CwpeUninstallShortcut}"; Filename: "{uninstallexe}"
 Name: "{app}\{cm:CwpeUninstallShortcut}"; Filename: "{uninstallexe}"; WorkingDir: "{app}"
 Name: "{autodesktop}\{cm:CwpeLaunchShortcut}"; Filename: "{app}\server\setup\启动Codex.vbs"; WorkingDir: "{app}"; Tasks: desktopicon

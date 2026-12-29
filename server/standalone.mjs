@@ -23,7 +23,7 @@ process.env.DSH_WE_SKIP_HOST_CHECK = '1';
 if (!process.env.DSH_WE_LOG_LEVEL) process.env.DSH_WE_LOG_LEVEL = 'info';
 // 独立数据目录：不与 DSH 里已装的同名插件共享 config.json / 缓存（双进程会互相竞写）。
 // 首次启动若没有历史配置，从 DSH 的数据目录做一次性种子（带上用户之前选中的壁纸）。
-import { existsSync, mkdirSync, copyFileSync } from 'node:fs';
+import { existsSync, mkdirSync, copyFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -119,11 +119,9 @@ try {
 }
 
 import http from 'node:http';
-import { appendFileSync, closeSync, createWriteStream, openSync, readFileSync, readSync, unlinkSync } from 'node:fs';
+import { appendFileSync, closeSync, createReadStream, createWriteStream, openSync, readFileSync, readSync, statSync, unlinkSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { applyConnectEnv, connect, pickFolder, preflight, writeConnect, readConnect } from './connect.mjs';
-import { createReadStream } from 'node:fs';
-import { statSync } from 'node:fs';
 import { createMp4ProbeKit } from './node_modules/dsh-plugin-wallpaper-engine/lib/media/mp4-probe.js';
 import * as transcode from './transcode.mjs';
 import { patchRenderer } from './patch-renderer.mjs';
@@ -197,6 +195,29 @@ function imageMagicOk(abs, ext) {
 // ── webServer shim ────────────────────────────────────────────────────────────
 function createRouter(log) {
   const routes = [];
+  // 精确路由 O(1) 索引，前缀路由按首段分桶：每个请求不再线性扫全表。
+  // 语义与原实现一致：路径最长者胜出，等长时先注册者胜出。
+  const exact = new Map();           // path -> route
+  const prefixBuckets = new Map();   // 首段 -> route[]
+  let seq = 0;
+  const firstSeg = (p) => (p === '/' ? '' : p.slice(1).split('/')[0]);
+  const allowed = (r, method) => !r.methods || r.methods.includes(method);
+  const better = (r, best) => {
+    if (!best) return true;
+    if (r.path.length !== best.path.length) return r.path.length > best.path.length;
+    return r.seq < best.seq;
+  };
+  const unindex = (route) => {
+    if (route.kind === 'exact') {
+      if (exact.get(route.path) === route) exact.delete(route.path);
+      return;
+    }
+    const bucket = prefixBuckets.get(firstSeg(route.path));
+    if (!bucket) return;
+    const i = bucket.indexOf(route);
+    if (i >= 0) bucket.splice(i, 1);
+    if (!bucket.length) prefixBuckets.delete(firstSeg(route.path));
+  };
   return {
     register(spec) {
       const path = spec && typeof spec.path === 'string' ? spec.path : null;
@@ -211,18 +232,27 @@ function createRouter(log) {
       const methods = spec.method
         ? (Array.isArray(spec.method) ? spec.method : [spec.method]).map((m) => String(m).toUpperCase())
         : null;
-      const dup = routes.some((r) => r.path === path && r.kind === kind);
+      const dup = kind === 'exact'
+        ? exact.has(path)
+        : routes.some((r) => r.path === path && r.kind === kind);
       if (dup) {
         const err = new Error(`webserver: duplicate ${kind} route for path ${path}`);
         err.route = { path };
         err.path = path;
         throw err;
       }
-      const route = { path, kind, methods, handler };
+      const route = { path, kind, methods, handler, seq: seq++ };
       routes.push(route);
+      if (kind === 'exact') exact.set(path, route);
+      else {
+        const key = firstSeg(path);
+        const bucket = prefixBuckets.get(key);
+        if (bucket) bucket.push(route); else prefixBuckets.set(key, [route]);
+      }
       return () => {
         const i = routes.indexOf(route);
         if (i >= 0) routes.splice(i, 1);
+        unindex(route);
       };
     },
     dispatch(req) {
@@ -232,10 +262,15 @@ function createRouter(log) {
         pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname;
       } catch { /* keep '/' */ }
       let best = null;
-      for (const r of routes) {
-        if (r.methods && !r.methods.includes(method)) continue;
-        if (r.kind === 'exact' ? pathname !== r.path : !(pathname === r.path || pathname.startsWith(r.path + '/'))) continue;
-        if (!best || r.path.length > best.path.length) best = r;
+      const ex = exact.get(pathname);
+      if (ex && allowed(ex, method)) best = ex;
+      const bucket = prefixBuckets.get(firstSeg(pathname));
+      if (bucket) {
+        for (const r of bucket) {
+          if (!allowed(r, method)) continue;
+          if (!(pathname === r.path || pathname.startsWith(r.path + '/'))) continue;
+          if (better(r, best)) best = r;
+        }
       }
       return best;
     },
@@ -597,6 +632,44 @@ async function main() {
   router.register({
     kind: 'exact', path: '/cwpe/health', method: 'GET',
     handler: (_req, res) => { res.writeHead(204, { 'Cache-Control': 'no-store' }); res.end(); },
+  });
+
+  // ── 原生态（零注入）开关 ────────────────────────────────────────────────
+  // 客户端点「原生」→ {on:true}：宿主记 latch，注入器下次启动也不注入；
+  // 外部恢复 → {on:false}：宿主置 restore=true，注入器再接入时把页面本地配置切回玻璃。
+  const NATIVE_MODE_FILE = join(DATA_DIR, 'native-mode.json');
+  // 注入器每 1.2s 轮询一次本路由：文件没变就不重复读盘/解析（mtime+size 判定）。
+  let nativeCache = { mtimeMs: -1, size: -1, val: { on: false, restore: false, at: 0 } };
+  const readNativeMode = () => {
+    try {
+      const st = statSync(NATIVE_MODE_FILE);
+      if (st.mtimeMs === nativeCache.mtimeMs && st.size === nativeCache.size) return nativeCache.val;
+      const o = JSON.parse(readFileSync(NATIVE_MODE_FILE, 'utf8'));
+      const val = { on: o && o.on === true, restore: o && o.restore === true, at: Number(o && o.at) || 0 };
+      nativeCache = { mtimeMs: st.mtimeMs, size: st.size, val };
+      return val;
+    } catch { nativeCache = { mtimeMs: -1, size: -1, val: { on: false, restore: false, at: 0 } }; return nativeCache.val; }
+  };
+  const writeNativeMode = (o) => {
+    try {
+      mkdirSync(DATA_DIR, { recursive: true });
+      writeFileSync(NATIVE_MODE_FILE, JSON.stringify(o), 'utf8');
+      nativeCache = { mtimeMs: -1, size: -1, val: nativeCache.val };   // 失效，下一次读走磁盘
+    } catch { /* ignore */ }
+  };
+  router.register({
+    kind: 'exact', path: '/cwpe/native', method: ['GET', 'POST'],
+    handler: async (req, res) => {
+      if (req.method === 'GET') { sendJson(res, { ok: true, ...readNativeMode() }); return; }
+      const body = await readBody(req);
+      if (body && body.on === true) writeNativeMode({ on: true, restore: false, at: Date.now() });
+      else if (body && body.on === false) writeNativeMode({ on: false, restore: true, at: Date.now() });
+      else if (body && body.restoreDone === true) {
+        const cur = readNativeMode();
+        writeNativeMode({ on: cur.on, restore: false, at: Date.now() });
+      }
+      sendJson(res, { ok: true, ...readNativeMode() });
+    },
   });
 
   // ── 视频壁纸的抽帧副本 ───────────────────────────────────────────────────

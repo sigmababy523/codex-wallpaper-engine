@@ -41,7 +41,20 @@ const PRUNE_PATHS = [
 ];
 
 // 仅处理本项目发布文件。开发目录保持可读，不重写任何第三方依赖。
-const { minify } = createRequire(new URL('../data/_min/package.json', import.meta.url))('terser');
+// terser 解析顺序：仓库根 devDependencies → 旧的本地缓存（data/_min）。npm install 之后干净克隆也能打包。
+function resolveTerser() {
+  const candidates = [
+    join(ROOT, 'node_modules', 'terser', 'package.json'),
+    join(ROOT, 'data', '_min', 'node_modules', 'terser', 'package.json'),
+  ];
+  const pkgFile = candidates.find((p) => existsSync(p));
+  if (!pkgFile) {
+    console.error('[build] 找不到 terser。在仓库根目录执行 npm install（devDependencies 里有 terser）后再打包。');
+    process.exit(1);
+  }
+  return createRequire(pkgFile)('terser');
+}
+const { minify } = resolveTerser();
 let scriptBytes = 0;
 
 /** 递归复制 server\，rel 是相对 server\ 的路径（剪枝名单按它匹配）。 */

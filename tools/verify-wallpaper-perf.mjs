@@ -116,12 +116,33 @@ try {
   await page.setViewport({ width: 800, height: 480, deviceScaleFactor: 1.5 });
   await page.waitForFunction(() => document.querySelector('#cwpe-layer canvas').width === 1380, { timeout: 3000 });
   assert.equal(await page.$eval('#cwpe-layer canvas', c => c.height), 900);
-  await page.evaluate(() => {
-    window.__CWPE_RESTORE_NATIVE__();
-    window.__CWPE_RESTORE_WALLPAPER__();
-  });
-  await page.waitForFunction(() => document.querySelector('#cwpe-layer canvas')?.width === 1380);
   const listeners = await page.evaluate(() => stats.listeners);
+  assert.equal(listeners, 1);
+  assert.ok(await page.evaluate(() => Math.abs(__CWPE_PAR__.tx - __CWPE_PAR__.x) < 0.05));
+  // 一键原生 = 深退场：控件、样式、类名、--cwpe-* 变量、挂在 window 上的全局全清掉，
+  // 只留注入器的 __cwpeHost（宿主自己会解绑）和左下角「壁纸」返回胶囊。
+  const residue = await page.evaluate(async () => {
+    window.__CWPE_RESTORE_NATIVE__();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    return {
+      client: !!window.__CWPE_BOOTED__,
+      layer: !!document.querySelector('#cwpe-layer'),
+      panel: !!document.querySelector('.cwpe-panel'),
+      entry: !!document.querySelector('.cwpe-entry'),
+      style: !!document.getElementById('cwpe-style'),
+      globals: Object.getOwnPropertyNames(window).filter(k => /^__cwpe/i.test(k) && k !== '__cwpeHost'),
+      nodes: document.querySelectorAll('[id^="cwpe-"], [class*="cwpe-"]').length,
+      vars: Array.from(document.querySelectorAll('*')).filter(el => Array.from(el.style || []).some(p => p.startsWith('--cwpe-'))).length,
+      htmlClass: document.documentElement.className,
+      nativeFlag: localStorage.getItem('cwpe-native'),
+      mode: JSON.parse(localStorage.getItem('cwpe-config-v1') || '{}').cwpeMode,
+      chip: document.querySelector('.cwpe-native-chip')?.textContent || '',
+    };
+  });
+  assert.deepEqual(residue, {
+    client: false, layer: false, panel: false, entry: false, style: false, globals: [],
+    nodes: 1, vars: 0, htmlClass: '', nativeFlag: '1', mode: 'native', chip: '壁纸',
+  });
   console.log(mode, { ...initial, listeners });
   assert.deepEqual(errors, []);
   assert.deepEqual(initial.corners, [255, 255]);
@@ -130,8 +151,6 @@ try {
   assert.equal(initial.iconChanges, 0);
   assert.equal(initial.styleReads, 2000);
   assert.ok(initial.offsetWrites > 0 && initial.offsetWrites <= 125);
-  assert.ok(await page.evaluate(() => Math.abs(__CWPE_PAR__.tx - __CWPE_PAR__.x) < 0.05));
-  assert.equal(listeners, 1);
 } finally {
   await browser.close();
 }

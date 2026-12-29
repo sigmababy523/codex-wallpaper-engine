@@ -1459,8 +1459,8 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       }
       try { ensurePlates(); glassSyncLater(120); } catch { /* ignore */ }
     } else {
-      saveCfg({ cwpeMode: 'native' });
-      enterNative();
+      enterNative();   // 深原生：客户端整体退场，此后不再碰这个页面
+      return;
     }
     syncModeSeg(); syncBadges();
   }
@@ -1523,7 +1523,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       for (const [val, name] of MODE_OPTIONS) {
         const b = mk('button', null, name);
         b.type = 'button'; b.dataset.mode = val;
-        b.addEventListener('click', () => { applyMode(val); syncAllPanes(); });
+        b.addEventListener('click', () => { applyMode(val); if (val !== 'native') syncAllPanes(); });
         seg.appendChild(b);
       }
       modeRow.appendChild(seg); g.appendChild(modeRow);
@@ -2348,13 +2348,16 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       try { enforceRadius(true); } catch { /* ignore */ }
     });
   }
+  const ROUTE_ORIG_KEY = '__CWPE_ROUTE_ORIG__';
   function hookRouteChanges() {
     window.__CWPE_ROUTE_SYNC__ = markSwitch;
     window.addEventListener('popstate', markSwitch, { signal: life });
     if (window.__CWPE_ROUTE_HOOKED__) return;
     window.__CWPE_ROUTE_HOOKED__ = true;
+    // 存一份原函数：进入原生时要能把 history 还原成没被动过的样子。
+    const origin = window[ROUTE_ORIG_KEY] || (window[ROUTE_ORIG_KEY] = { pushState: history.pushState, replaceState: history.replaceState });
     const wrap = (name) => {
-      const orig = history[name];
+      const orig = origin[name];
       if (typeof orig !== 'function') return;
       history[name] = function patched(...args) {
         const out = orig.apply(this, args);
@@ -2363,6 +2366,14 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       };
     };
     wrap('pushState'); wrap('replaceState');
+  }
+  function unhookRouteChanges() {
+    try {
+      const origin = window[ROUTE_ORIG_KEY];
+      if (!origin) return;
+      if (typeof origin.pushState === 'function') history.pushState = origin.pushState;
+      if (typeof origin.replaceState === 'function') history.replaceState = origin.replaceState;
+    } catch { /* ignore */ }
   }
   const CONTENT = 'main, [class*="ComposerLayoutRoot"]';
   const CONTENT_CHILDREN = 'main *, [class*="ComposerLayoutRoot"] *';
@@ -3813,7 +3824,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       setPlaying(next);
     }
     else if (act === 'allon') { if (!e.isTrusted) return; applyMode('glass'); syncAllPanes(); }
-    else if (act === 'native') { if (!e.isTrusted) return; applyMode('native'); syncAllPanes(); }
+    else if (act === 'native') { if (!e.isTrusted) return; applyMode('native'); }
     else if (act === 'filter') { e.stopPropagation(); toggleFilter(); }
     else if (act === 'fapply') toggleFilter(false);
     else if (act === 'upload') { const f = panel && panel.querySelector('#cwpe-file'); if (f) f.click(); }
@@ -5193,32 +5204,96 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       'backdrop-filter:none', 'box-shadow:none'].join(';');
     b.onmouseenter = () => { b.style.opacity = '.95'; };
     b.onmouseleave = () => { b.style.opacity = '.32'; };
-    b.addEventListener('click', (e) => { e.stopPropagation(); exitNative(); });
+    b.addEventListener('click', (e) => { e.stopPropagation(); nativeChipRestore(); });
     document.body.appendChild(b);
   }
-  /** 一键原生（软）：三个外观层全关，但 🖼 按钮和面板留着 —— 调东西不能有前置条件。 */
+  /** 原生胶囊点击：写回玻璃配置 → 通知宿主解除原生态。
+   *  深退场时 DISPOSE 已把定时器/观察器停掉，原地 exitNative 出来的界面是死的；
+   *  由注入器重新注入一份新客户端接管页面（旧胶囊在新客户端 boot 时清掉），客户端自身不刷新页面。 */
+  function nativeChipRestore() {
+    try {
+      saveCfg({
+        cwpeMode: 'glass',
+        cwpeWallpaper: true, glass: true, cwpeRadius: true, cwpeGlassPanels: true,
+        cwpeGlassMsgs: true, cwpeGlassSidebar: true, cwpeGlassTitlebar: true, cwpeGlassComposer: true,
+      });
+    } catch { /* ignore */ }
+    try { state.native = false; setNativeFlag(false); } catch { /* ignore */ }
+    try { notifyNative(false); } catch { /* ignore */ }
+  }
+  /** 原生态的配置快照：外观层全关 + cwpeMode=native（下次启动由注入器识别原生，不注入）。 */
+  const NATIVE_CFG = {
+    cwpeMode: 'native',
+    cwpeWallpaper: false, glass: false, cwpeRadius: false, cwpeGlassPanels: false,
+    cwpeGlassMsgs: false, cwpeGlassSidebar: false, cwpeGlassTitlebar: false, cwpeGlassComposer: false,
+  };
+  /** 告诉宿主/注入器「现在是原生」：bridge 立即静默注入器，HTTP latch 让它在下次启动也不再注入。 */
+  function notifyNative(on) {
+    try { if (typeof window.__cwpeHost === 'function') window.__cwpeHost(JSON.stringify({ t: 'native', on: on !== false })); } catch { /* ignore */ }
+    try {
+      const body = JSON.stringify({ on: on !== false });
+      void fetch(API('/cwpe/native'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
+    } catch { /* ignore */ }
+  }
+  /** 清掉页面节点上由本客户端留下的全部痕迹：类名、data-cwpe-*、--cwpe-* 变量、节点。 */
+  function nativeTeardownDom() {
+    try { restoreInlineOverrides(); } catch { /* ignore */ }
+    try { restoreAllPanelGlass(); } catch { /* ignore */ }
+    try { teardownVisuals(); } catch { /* ignore */ }
+    const root = document.documentElement;
+    const scrub = (el) => {
+      if (!el || el.nodeType !== 1) return;
+      if (el.classList && el.classList.length) {
+        for (const cls of Array.from(el.classList)) if (cls.startsWith('cwpe-')) el.classList.remove(cls);
+      }
+      if (el.style && el.style.length) {
+        for (const prop of Array.from(el.style)) if (prop.startsWith('--cwpe-')) el.style.removeProperty(prop);
+      }
+      for (const attr of Array.from(el.attributes || [])) {
+        if (attr.name.startsWith('data-cwpe')) el.removeAttribute(attr.name);
+      }
+      for (const key of ['__cwpePanelPrev', '__cwpeBorderPrev', '__cwpeBgForced', '__cwpeBgOrig', '__cwpePlateObs']) {
+        try { delete el[key]; } catch { /* ignore */ }
+      }
+    };
+    if (root) scrub(root);
+    if (document.body) scrub(document.body);
+    for (const el of Array.from(document.querySelectorAll('[class*="cwpe-"], [style*="--cwpe"], [data-cwpe-glass-panel], [data-cwpe-glass-border], [data-cwpe-glass-sub], [data-cwpe-glass-kids]'))) scrub(el);
+    // 自己的 UI 节点
+    for (const sel of ['#' + LAYER_ID, '#' + STYLE_ID, '#' + CHAT_STYLE_ID, '.cwpe-panel', '.cwpe-fab', '.cwpe-entry', '.cwpe-csp-chip', '.cwpe-native-chip', '#cwpe-fpop', '#cwpe-update-dl', '#cwpe-tip', '#cwpe-probe']) {
+      for (const n of Array.from(document.querySelectorAll(sel))) n.remove();
+    }
+    for (const n of Array.from(document.querySelectorAll('[id^="cwpe-"]'))) n.remove();
+    // 悬停层等写在 body 上的内联样式（restoreInlineOverrides 已经还原主体，这里兜底一次）
+    if (document.body) {
+      if (document.body.__cwpeBgForced === 'set') document.body.style.removeProperty('background');
+      document.body.style.removeProperty('background-image');
+    }
+  }
+  /** 删掉本客户端和注入器 bridge 挂在 window 上的入口（注入器自己拆 CDP 绑定）。 */
+  function nativeReleaseGlobals() {
+    try { window.__CWPE_PANEL_OBSERVER__?.disconnect(); } catch { /* ignore */ }
+    unhookRouteChanges();
+    for (const k of Object.getOwnPropertyNames(window)) {
+      if (/^__cwpe/i.test(k)) { try { delete window[k]; } catch { /* ignore */ } }
+    }
+  }
+  /** 一键原生（深）：客户端整个退场，页面回到没注入过的样子；注入器收到信号后停止注入并断开连接。 */
   function enterNative() {
-    if (cfg().cwpeMode === 'native' && cfg().cwpeWallpaper === false && cfg().glass === false && cfg().cwpeRadius === false && cfg().cwpeGlassPanels === false
-      && cfg().cwpeGlassMsgs === false && cfg().cwpeGlassSidebar === false && cfg().cwpeGlassTitlebar === false && cfg().cwpeGlassComposer === false) return 'already-native';
-    saveCfg({
-      cwpeMode: 'native',
-      cwpeWallpaper: false, glass: false, cwpeRadius: false, cwpeGlassPanels: false,
-      cwpeGlassMsgs: false, cwpeGlassSidebar: false, cwpeGlassTitlebar: false, cwpeGlassComposer: false,
-    });
-    window.__CWPE_NATIVE__ = true;   // 先落地标记，syncAllPanes 才能在这一次里把分段切换到「原生」
-    state.native = false;      // 不做「拆 UI」那套，面板必须一直在
-    setNativeFlag(false);      // 清掉旧版留下的硬撤标记
-    document.querySelectorAll('.cwpe-native-chip').forEach((n) => n.remove());
-    restoreInlineOverrides();  // 立刻还原 inline 覆盖，不等 enforceGlass 的 2.5 秒轮询
-    purgeInlineGlass();
-    stopWallpaper();
-    closeCropEditor();
-    const layerEl = document.getElementById(LAYER_ID);   // refreshAll 是异步的，等它会有 1-2 秒延迟感
-    if (layerEl) layerEl.remove();
-    document.documentElement.classList.remove('cwpe-on');
-    ensureStyle(); refreshAll(); syncAllPanes();
-    try { syncChrome(); } catch { /* ignore */ }
-    return 'native';
+    const wasNative = cfg().cwpeMode === 'native' && !window.__CWPE_ACTIVE__;
+    try { saveCfg(NATIVE_CFG); } catch { /* ignore */ }
+    try { setNativeFlag(true); } catch { /* ignore */ }
+    try { window.__CWPE_NATIVE__ = true; } catch { /* ignore */ }
+    state.native = true;
+    notifyNative(true);   // 先发信号：注入器立刻静默，后面拆 DOM 时不会再被兜底重建
+    try { window.__CWPE_DISPOSE__?.(); } catch { /* ignore */ }
+    try { nativeTeardownDom(); } catch { /* ignore */ }
+    nativeReleaseGlobals();
+    // 兜底：bridge 断掉后 Chromium 有时把 __cwpeHost 留在 window 上
+    try { delete window.__cwpeHost; } catch { /* ignore */ }
+    // 深退场清干净后，重新放回唯一的返回入口（左下角「壁纸」胶囊）
+    try { buildNativeChip(); } catch { /* ignore */ }
+    return wasNative ? 'already-native' : 'native';
   }
   /** 回到完整外观：壁纸 + 玻璃 + 圆角全开（幂等，重复调用不报错）。 */
   function exitNative() {
@@ -5241,10 +5316,9 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     })();
     return wasFull ? 'already-wallpaper' : 'wallpaper';
   }
-  /** 硬撤（逃生口，只在 CLI 用）：把客户端自己从页面里拆干净，连 🖼 按钮都不留。 */
+  /** 硬撤（逃生口，只在 CLI 用）：走一键原生的深退场。 */
   function hardTeardown() {
-    state.native = true; setNativeFlag(true); teardownVisuals(); buildNativeChip(); window.__CWPE_NATIVE__ = true;
-    return 'hard-native';
+    return enterNative();
   }
 
   // ── 连接壁纸库 / 首次教程 ──────────────────────────────────────────────
@@ -6522,15 +6596,27 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     nativeEntry?.remove();
     document.getElementById('cwpe-fpop')?.remove();
     document.getElementById('cwpe-tip')?.remove();
+    hdrObs?.disconnect(); hdrObs = null; hdrObsEl = null;
     window.__CWPE_ROUTE_SYNC__ = null;
   };
   function boot() {
     if (!alive()) return;
     if (document.readyState !== 'complete' || !document.body) { setTimeout(boot, 300); return; }
+    // 原生态：注入器本不该把客户端送进来（页面导航残留的新文档脚本可能晚到），
+    // 兜底识别后一声不吭地退出：不改 DOM、不建样式、不装 UI，只把注入器静默。
+    const bootCfg = cfg();
+    if (bootCfg.cwpeMode === 'native' || nativeWanted()) {
+      try { setNativeFlag(true); } catch { /* ignore */ }
+      state.native = true;
+      notifyNative(true);
+      try { delete window.__cwpeHost; } catch { /* ignore */ }
+      return;
+    }
     // 文档创建时还没有根节点，必须在此补记版本，避免同版补注入。
     if (KEY) document.documentElement.setAttribute('data-cwpe-client', KEY);
     const leftover = document.getElementById('cwpe-probe');   // 旧版调试注入的探针残留
     if (leftover) leftover.remove();
+    document.querySelectorAll('.cwpe-native-chip').forEach((n) => n.remove());   // 从原生切回后旧胶囊的残影
     dropObsoleteKeys();
     const c0 = cfg();
     state.filterType = c0.cwpeFilterType || '';
@@ -6584,15 +6670,13 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       ensureStyle(); refreshAll();
       return 'applied';
     };
-    if (nativeWanted()) setNativeFlag(false);   // 旧版「硬撤」的标记：现在原生只是三个开关全关
-    const bootMode = cfg().cwpeMode || 'glass';
-    if (bootMode !== 'native') {
+    {
       const c0 = cfg();
       if (c0.cwpeWallpaper === false && c0.glass === false && c0.cwpeRadius === false) {
         saveCfg({ cwpeWallpaper: true, glass: true, cwpeRadius: true, cwpeGlassPanels: true, cwpeGlassMsgs: true, cwpeGlassComposer: true, cwpeGlassSidebar: true, cwpeGlassTitlebar: true });
       }
     }
-    window.__CWPE_NATIVE__ = bootMode === 'native';
+    window.__CWPE_NATIVE__ = false;
     startOfficialThemeWatch();
     state.fpsTarget = fpsTargetFrom(cfg().cwpeWallpaperFps); ensureStyle(); buildUi(); refreshAll(); startParallax(); ensureNativeEntry();
     if (state.libFilter === 'online') searchOnline(1);

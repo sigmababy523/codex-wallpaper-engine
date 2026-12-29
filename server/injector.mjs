@@ -40,6 +40,261 @@ const BRIDGE = '__cwpeHost';       // 页面 -> 注入器的回传通道（胶�
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// ── 原生态（零注入）闸门 ─────────────────────────────────────────────────────
+// 用户切到原生后：客户端自己拆干净 + 注入器摘掉新文档脚本 / binding 并断开
+// 全部 CDP 连接。宿主把原生态记在 data/native-mode.json（latch），下次启动
+// 注入器先读它，原生就不连页面。恢复由 POST /cwpe/native {on:false} 触发：
+// 宿主置 restore=true，注入器再接入时先把页面本地配置切回玻璃模式。
+let nativeOn = false;
+let nativeQuiesced = false;
+let nativeBusy = false;
+let restorePending = false;
+let restoreEpoch = false;
+const restoredTargets = new Set();
+
+/** 把页面的本地配置从原生切回玻璃模式（恢复壁纸时由注入器在页面里执行）。 */
+const RESTORE_EXPR = `(() => {
+  // 先让页面里的上一代/休眠客户端彻底退场，并摘掉它的释放钩子：
+  // 它的 flushCfgWrite 会把休眠前缓存的原生配置快照写回 localStorage，
+  // 把刚切回的玻璃配置整份盖掉（恢复后又被弹回原生）。
+  try { window.__CWPE_DISPOSE__?.(); } catch { /* ignore */ }
+  try { window.__CWPE_DISPOSE__ = null; } catch { /* ignore */ }
+  try {
+    localStorage.removeItem('cwpe-native');
+    const K = 'cwpe-config-v1';
+    let c = {};
+    try { c = JSON.parse(localStorage.getItem(K) || '{}') || {}; } catch { c = {}; }
+    c.cwpeMode = 'glass';
+    c.cwpeWallpaper = true; c.glass = true; c.cwpeRadius = true;
+    c.cwpeGlassPanels = true; c.cwpeGlassMsgs = true; c.cwpeGlassSidebar = true;
+    c.cwpeGlassTitlebar = true; c.cwpeGlassComposer = true;
+    localStorage.setItem(K, JSON.stringify(c));
+    return 'ok';
+  } catch { return 'err'; }
+})()`;
+
+const notifyRestoreDone = () => {
+  restorePending = false;
+  void fetch(`${APP_BASE}/cwpe/native`, {
+    method: 'POST', cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ restoreDone: true }),
+  }).catch(() => {});
+};
+/** 恢复请求：注入任何客户端代码之前，先把当前 target 的本地配置从原生切回玻璃模式。 */
+async function ensureRestoreApplied(tag) {
+  if (!restorePending || restoredTargets.has(curTargetId)) return true;
+  if (!sock || sock.readyState !== 1) return false;
+  const rr = await ev(RESTORE_EXPR, false, 5000);
+  if (rr !== 'ok') { log(`恢复请求：切回配置失败（${String(rr).slice(0, 120)}）`); return false; }
+  restoredTargets.add(curTargetId);
+  log(`恢复请求：页面配置已切回玻璃模式（${tag}）`);
+  return true;
+}
+
+async function fetchHostNative() {
+  try {
+    const r = await fetch(`${APP_BASE}/cwpe/native`, { cache: 'no-store', signal: AbortSignal.timeout(2000) });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return { on: j.on === true, restore: j.restore === true };
+  } catch { return null; }
+}
+
+/** 摘掉所有窗口的新文档脚本 / binding，断开全部 CDP 连接；页面回到「没注入过」的状态。 */
+async function quiesceNative(why) {
+  if (nativeBusy) return;
+  nativeBusy = true;
+  try {
+    const jobs = [];
+    if (sock && sock.readyState === 1) {
+      const id = scriptId;
+      jobs.push((async () => {
+        if (id) await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: id }, 2500).catch(() => {});
+        await send('Runtime.removeBinding', { name: BRIDGE }, 2500).catch(() => {});
+        // removeBinding 后 Chromium 有时仍把 __cwpeHost 留在 window 上：补一刀删掉
+        await send('Runtime.evaluate', { expression: "try{delete window.__cwpeHost}catch(e){}" }, 1500).catch(() => {});
+      })());
+    }
+    for (const sat of satellites.values()) {
+      if (sat.ws && sat.ws.readyState === 1) {
+        const id = sat.scriptId;
+        jobs.push((async () => {
+          if (id) await satSend(sat, 'Page.removeScriptToEvaluateOnNewDocument', { identifier: id }, 2500).catch(() => {});
+          await satSend(sat, 'Runtime.removeBinding', { name: BRIDGE }, 2500).catch(() => {});
+          await satSend(sat, 'Runtime.evaluate', { expression: "try{delete window.__cwpeHost}catch(e){}" }, 1500).catch(() => {});
+        })());
+      }
+    }
+    await Promise.allSettled(jobs);
+    dropSock('native');
+    for (const sat of satellites.values()) { try { sat.ws.close(); } catch { /* ignore */ } }
+    satellites.clear();
+    scriptId = null; scriptKey = '';
+    liveScriptIds.clear();
+    saveScriptStore({});
+    nativeQuiesced = true;
+    log(`原生模式（${why}）：已摘脚本 / 解绑 bridge / 断开全部 CDP，注入器静默`);
+    // 静默期间把页面级账本清掉：恢复后按全新接入处理。
+    firstAttach = true; autoRepairs = 0; lastRepairAt = 0; lastRepairDocBorn = 0;
+    lastReloadAt = 0; lastRepairFailed = 0; injectFailStreak = 0;
+  } finally { nativeBusy = false; }
+}
+
+/** 看宿主原生态；on=true 就拆，restore=true 就准备恢复（只在新一轮 restore 时置 pending）。 */
+async function watchNative() {
+  if (nativeBusy) return;
+  const st = await fetchHostNative();
+  if (!st) return;
+  if (st.restore) {
+    if (!restoreEpoch) {
+      restoreEpoch = true;
+      unquiesceNative('宿主恢复请求');
+    }
+    restorePending = true;
+    return;
+  }
+  restoreEpoch = false;
+  if (st.on) {
+    if (!nativeOn) { nativeOn = true; }
+    if (!nativeQuiesced) await quiesceNative('宿主原生态');
+  } else if (nativeOn || nativeQuiesced) {
+    unquiesceNative('宿主原生态已清');
+  }
+}
+
+function unquiesceNative(why) {
+  nativeOn = false; nativeQuiesced = false;
+  closeChipConn();
+  restoredTargets.clear();   // 新一轮恢复：每个 target 都要再切一次配置
+  log(`${why}：恢复注入`);
+}
+
+// ── 原生模式下的返回胶囊 ─────────────────────────────────────────────────────
+// 原生模式下客户端注入被摘掉、页面一重载就没有回玻璃的入口了。这里用一条独立的
+// 轻量 CDP 连接只挂「壁纸」胶囊的新文档脚本（不注入客户端、不碰页面配置），点胶囊
+// 只 console.log 一个标记，注入器收到后摘脚本、关连接，走正常恢复流程。
+const NATIVE_CHIP_SRC = `(() => {
+  try {
+    const add = () => {
+      try {
+        if (!document.body || document.querySelector('.cwpe-native-chip')) return;
+        const zh = /^zh/i.test(navigator.language || 'zh');
+        const b = document.createElement('div');
+        b.className = 'cwpe-native-chip';
+        b.textContent = zh ? '壁纸' : 'Wallpaper';
+        b.title = zh ? '当前是原生界面 · 点一下恢复壁纸引擎' : 'Native interface is active · Click to restore Wallpaper Engine';
+        b.style.cssText = ['position:fixed', 'left:10px', 'bottom:56px', 'z-index:2147483000', 'padding:3px 9px',
+          'border-radius:999px', 'background:rgba(20,20,24,.55)', 'color:#e6e6ea',
+          'font:11px/16px system-ui,"Segoe UI",sans-serif', 'border:1px solid rgba(255,255,255,.18)',
+          'cursor:pointer', 'opacity:.3', 'transition:opacity .15s', 'user-select:none',
+          'backdrop-filter:none', 'box-shadow:none'].join(';');
+        b.onmouseenter = () => { b.style.opacity = '.95'; };
+        b.onmouseleave = () => { b.style.opacity = '.32'; };
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          try { console.log('cwpe-native-chip-restore'); } catch {}
+        });
+        document.body.appendChild(b);
+      } catch {}
+    };
+    if (document.body) add();
+    else document.addEventListener('DOMContentLoaded', add, { once: true });
+  } catch {}
+})()`;
+
+let chipConn = null;
+
+function chipRpc(conn, method, params = {}, timeoutMs = 3000) {
+  return new Promise((resolve, reject) => {
+    const id = ++conn.seq;
+    const timer = setTimeout(() => {
+      if (conn.waiters.has(id)) { conn.waiters.delete(id); reject(new Error('chip timeout ' + method)); }
+    }, timeoutMs);
+    timer.unref?.();
+    const done = (fn) => (v) => { clearTimeout(timer); fn(v); };
+    conn.waiters.set(id, { resolve: done(resolve), reject: done(reject) });
+    try { conn.ws.send(JSON.stringify({ id, method, params })); }
+    catch (e) { conn.waiters.delete(id); clearTimeout(timer); reject(e); }
+  });
+}
+
+function closeChipConn() {
+  const c = chipConn;
+  chipConn = null;
+  if (!c) return;
+  try { c.ws.close(); } catch { /* ignore */ }
+  c.waiters.forEach((w) => { try { w.reject(new Error('chip closed')); } catch { /* ignore */ } });
+  c.waiters.clear();
+}
+
+async function openChipConn() {
+  if (chipConn && chipConn.ws.readyState === 1) return true;
+  const pages = await listPages();
+  const page = pages[0];
+  if (!page || !page.webSocketDebuggerUrl) return false;
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  const opened = await new Promise((resolve) => {
+    const t = setTimeout(() => resolve(false), 3000);
+    ws.onopen = () => { clearTimeout(t); resolve(true); };
+    ws.onerror = () => { clearTimeout(t); resolve(false); };
+  });
+  if (!opened) { try { ws.close(); } catch { /* ignore */ } return false; }
+  const c = { ws, seq: 0, waiters: new Map(), scriptId: null };
+  chipConn = c;
+  ws.onmessage = (e) => {
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    if (m.id && c.waiters.has(m.id)) {
+      const w = c.waiters.get(m.id); c.waiters.delete(m.id);
+      if (m.error) w.reject(new Error(JSON.stringify(m.error))); else w.resolve(m.result);
+      return;
+    }
+    if (m.method === 'Runtime.consoleAPICalled') {
+      const args = (m.params && m.params.args) || [];
+      if (args.some((a) => a && a.value === 'cwpe-native-chip-restore')) void requestNativeRestoreFromChip();
+    }
+  };
+  ws.onclose = () => {
+    if (chipConn === c) chipConn = null;
+    c.waiters.forEach((w) => { try { w.reject(new Error('chip closed')); } catch { /* ignore */ } });
+    c.waiters.clear();
+  };
+  await chipRpc(c, 'Page.enable', {}, 3000).catch(() => {});
+  await chipRpc(c, 'Runtime.enable', {}, 3000).catch(() => {});
+  const r = await chipRpc(c, 'Page.addScriptToEvaluateOnNewDocument', { source: NATIVE_CHIP_SRC }, 4000).catch(() => null);
+  c.scriptId = (r && r.identifier) || null;
+  await chipRpc(c, 'Runtime.evaluate', { expression: NATIVE_CHIP_SRC, returnByValue: true }, 3000).catch(() => {});
+  return true;
+}
+
+async function nativeChipTick() {
+  if (!nativeOn) { closeChipConn(); return; }
+  if (chipConn && chipConn.ws.readyState === 1) return;
+  closeChipConn();
+  await openChipConn();
+}
+
+async function requestNativeRestoreFromChip() {
+  log('原生胶囊：恢复壁纸请求');
+  const c = chipConn;
+  chipConn = null;
+  if (c) {
+    if (c.scriptId) await chipRpc(c, 'Page.removeScriptToEvaluateOnNewDocument', { identifier: c.scriptId }, 1500).catch(() => {});
+    try { c.ws.close(); } catch { /* ignore */ }
+    c.waiters.forEach((w) => { try { w.reject(new Error('chip closed')); } catch { /* ignore */ } });
+    c.waiters.clear();
+  }
+  restorePending = true; restoreEpoch = true;
+  unquiesceNative('原生胶囊点击');
+  try {
+    await fetch(`${APP_BASE}/cwpe/native`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"on":false}',
+      signal: AbortSignal.timeout(2000),
+    });
+  } catch { /* ignore */ }
+}
+
+setInterval(() => { void watchNative(); }, 1200);
+
 /** 单实例：同一个 injector.mjs 只留一个进程。
  *  宿主看护和 standalone 心跳看护会各自拉起注入器，多出来的实例同时连页面、
  *  同时重载，会把 Codex 启动导航打断（ERR_ABORTED，表现为启动报错）。 */
@@ -175,12 +430,13 @@ function send(method, params = {}, timeoutMs = 8000) {
   return new Promise((resolve, reject) => {
     if (!sock || sock.readyState !== 1) { reject(new Error('no page ws')); return; }
     const id = ++seq;
-    waiters.set(id, { resolve, reject });
-    try { sock.send(JSON.stringify({ id, method, params })); }
-    catch (err) { waiters.delete(id); reject(err); return; }
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       if (waiters.has(id)) { waiters.delete(id); reject(new Error('timeout ' + method)); }
     }, timeoutMs);
+    const done = (fn) => (v) => { clearTimeout(timer); fn(v); };
+    waiters.set(id, { resolve: done(resolve), reject: done(reject) });
+    try { sock.send(JSON.stringify({ id, method, params })); }
+    catch (err) { waiters.delete(id); clearTimeout(timer); reject(err); }
   });
 }
 
@@ -220,6 +476,8 @@ function dropSock(why) {
 }
 
 async function injectNow(tag) {
+  if (nativeOn) { log(`${tag} 跳过：原生态（不注入）`); return false; }
+  if (!(await ensureRestoreApplied(tag))) return false;
   const p = clientPayload();
   const legacy = p.mode === 'legacy';
   const out = await ev(p.code, legacy, legacy ? 25000 : 12000);
@@ -229,6 +487,7 @@ async function injectNow(tag) {
     return false;
   }
   log(`${tag} -> ${p.mode}${text ? ' ' + text.slice(0, 40) : ''}`);
+  if (restorePending) notifyRestoreDone();
   return true;
 }
 
@@ -346,6 +605,8 @@ async function waitDocumentComplete(ms = RELOAD_READY_WAIT_MS) {
  * 否则读到的是旧文档的 blocked —— 拿这个假信号再重载就成死循环了。
  */
 async function repairReload(why, { docBornAt = 0, force = false } = {}) {
+  if (nativeOn) return false;
+  if (restorePending) return false;
   // 主界面正常（客户端已在、没被 CSP 挡）时没有要修的东西：重载 Codex 渲染器有风险
   // —— 渲染器重载后要重新等宿主启动握手，迟迟不回就卡在启动图形上，只能重启 Codex。
   const now = await readState().catch(() => null);
@@ -433,6 +694,12 @@ async function isLoginView() {
 async function prepare() {
   await send('Page.enable', {}, 4000).catch(() => {});
   await send('Page.setLifecycleEventsEnabled', { enabled: true }, 4000).catch(() => {});
+  // 恢复请求：先把页面本地配置从原生切回玻璃（确认落盘），再走正常注入。
+  let restoredNow = false;
+  if (restorePending && !restoredTargets.has(curTargetId)) {
+    restoredNow = await ensureRestoreApplied('prepare');
+    if (!restoredNow) return;
+  }
   // bypass 先设：之后这个 target 的任何导航都会带着它，重载后的新文档才干净。
   const bypassed = await send('Page.setBypassCSP', { enabled: true }, 4000).then(() => true).catch((err) => {
     log(`CSP bypass 失败：${err.message}`);
@@ -445,7 +712,7 @@ async function prepare() {
   // 不等它 complete、也不做一遍注定被 CSP 拦掉的 inline 注入 ——
   // 直接 bypass + 重载，新文档带着 bypass 和文档脚本一次到位。
   const quick = await readState();
-  if (quick && !quick.booted && !quick.blocked && !quick.draftLen && quick.ageMs < COLD_DOC_MS) {
+  if (!restoredNow && quick && !quick.booted && !quick.blocked && !quick.draftLen && quick.ageMs < COLD_DOC_MS) {
     if (await repairReload(`冷启动直载 age=${quick.ageMs}ms`, { docBornAt: quick.docBornAt })) return;
   }
 
@@ -460,6 +727,7 @@ async function prepare() {
       return;
     }
     log(`客户端已在（bypass=${bypassed}）`);
+    if (restorePending) notifyRestoreDone();
     return;
   }
 
@@ -488,15 +756,24 @@ async function prepare() {
 
   // 冷文档（Codex 刚起来 / 页面刚建）：bypass + 重载，几秒后壁纸自己出来。
   // 用户正在输入框里打字时绝不重载：宁可留胶囊让他自己点。
-  if (st.docBornAt && st.ageMs < COLD_DOC_MS && (st.cold || st.blocked) && !st.draftLen) {
+  if (!restoredNow && st.docBornAt && st.ageMs < COLD_DOC_MS && (st.cold || st.blocked) && !st.draftLen) {
     await injectNow('启动冷文档');
     if (await repairReload(`冷文档 age=${st.ageMs}ms`, { docBornAt: st.docBornAt })) return;
   }
   await injectNow('page ready');
+  if (restoredNow) {
+    restorePending = false;
+    void fetch(`${APP_BASE}/cwpe/native`, {
+      method: 'POST', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ restoreDone: true }),
+    }).catch(() => {});
+    log('恢复请求：注入完成（不重载页面）');
+    return;
+  }
   // 就地注入跑在「没 bypass 的老文档」里：客户端 booted 了，但它去拉宿主会被 CSP 拦。
   // 等它真拉一次再判，别把修复推迟到 15 秒后的探测轮。
   const after = await sleep(1200).then(() => readState()).catch(() => null);
-  if (after && after.blocked && after.ageMs < COLD_DOC_MS && !after.draftLen) {
+  if (!restoredNow && after && after.blocked && after.ageMs < COLD_DOC_MS && !after.draftLen) {
     if (await repairReload(`注入后被拦 age=${after.ageMs}ms`, { docBornAt: after.docBornAt })) return;
   }
   if (st.blocked) log(`这个文档已被 CSP 挡住（${short(st.title) || 'app://'}）：胶囊已挂出，点一下即修复`);
@@ -513,6 +790,7 @@ function openPage() {
 }
 
 async function openPageOnce() {
+  if (nativeOn) return false;
   const pages = await listPages();
   const page = pages[0];
   if (!page || !page.webSocketDebuggerUrl) return false;
@@ -538,6 +816,8 @@ async function openPageOnce() {
       return;
     }
     if (m.method === 'Page.loadEventFired') {
+      if (nativeOn) return;
+      if (restorePending && !restoredTargets.has(curTargetId)) return;
       loadingSince = Date.now();
       // binding 不跨导航存活；新文档脚本是 target 级的，导航后仍在。
       installBridge().then(() => ensureDocumentScript()).catch(() => {});
@@ -548,11 +828,24 @@ async function openPageOnce() {
     }
     // 页面里点了胶囊「修复」：先 bypass 再重载，这条是 100% 生效的那条路。
     if (m.method === 'Runtime.bindingCalled' && m.params && m.params.name === BRIDGE) {
-      let kind = 'unknown';
-      try { kind = (JSON.parse(String(m.params.payload || '')) || {}).t || 'unknown'; } catch { /* raw */ }
+      let msg = null;
+      try { msg = JSON.parse(String(m.params.payload || '')); } catch { /* raw */ }
+      const kind = (msg && msg.t) || 'unknown';
       if (kind === 'repair') {
         log('页面请求修复（胶囊）-> bypass + 重载');
         repairReload('用户点胶囊', { force: true }).catch((err) => log(`修复失败：${err.message}`));
+      } else if (kind === 'native') {
+        if (msg.on !== false) {
+          nativeOn = true;
+          // 页面自己也会 POST 一次，但页面可能被 CSP 挡住 fetch；注入器这边兜底写 latch。
+          void fetch(`${APP_BASE}/cwpe/native`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"on":true}',
+          }).catch(() => {});
+          log('页面请求原生（一键原生）-> 摘脚本 / 解绑 / 断开 CDP');
+          void quiesceNative('页面请求原生');
+        } else {
+          unquiesceNative('页面请求恢复');
+        }
       }
     }
   };
@@ -580,12 +873,13 @@ function satSend(sat, method, params = {}, timeoutMs = 6000) {
   return new Promise((resolve, reject) => {
     if (!sat.ws || sat.ws.readyState !== 1) { reject(new Error('satellite closed')); return; }
     const id = ++sat.counter;
-    sat.waiters.set(id, { resolve, reject });
-    try { sat.ws.send(JSON.stringify({ id, method, params })); }
-    catch (err) { sat.waiters.delete(id); reject(err); return; }
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       if (sat.waiters.has(id)) { sat.waiters.delete(id); reject(new Error('satellite timeout ' + method)); }
     }, timeoutMs);
+    const done = (fn) => (v) => { clearTimeout(timer); fn(v); };
+    sat.waiters.set(id, { resolve: done(resolve), reject: done(reject) });
+    try { sat.ws.send(JSON.stringify({ id, method, params })); }
+    catch (err) { sat.waiters.delete(id); clearTimeout(timer); reject(err); }
   });
 }
 
@@ -616,7 +910,21 @@ async function satInstall(sat) {
 }
 
 async function satinate(sat) {
+  let restoredNow = false;
+  if (restorePending && !restoredTargets.has(sat.targetId)) {
+    await satEval(sat, RESTORE_EXPR, 5000);
+    restoredTargets.add(sat.targetId);
+    restoredNow = true;
+    log(`恢复请求：satellite 配置已切回玻璃模式 ${short(sat.url)}`);
+  }
   await satInstall(sat);
+  if (restoredNow) {
+    const p0 = clientPayload();
+    const out = await satEval(sat, p0.code, p0.mode === 'legacy' ? 25000 : 12000);
+    const t = String(out ?? '');
+    log(t.startsWith('EXC ') || t.startsWith('ERR ') ? `satellite 恢复注入失败：${t.slice(0, 160)}` : `恢复请求：satellite 注入完成 ${short(sat.url)}`);
+    return;
+  }
   const st = await satState(sat);
   const p = clientPayload();
   const want = (p && p.key) || '';
@@ -646,6 +954,8 @@ async function satinate(sat) {
 }
 
 async function syncSatellites() {
+  if (nativeOn) return;
+  if (restorePending) return;
   const pages = await listPages();
   const wanted = pages.filter((p) => {
     if (!p || !p.webSocketDebuggerUrl) return false;
@@ -681,6 +991,7 @@ async function syncSatellites() {
         return;
       }
       if (m.method === 'Page.loadEventFired') {
+        if (nativeOn || restorePending) return;
         // 导航后 binding 不存活，新文档脚本仍在；补 binding + 兜底注入
         satSend(sat, 'Runtime.addBinding', { name: BRIDGE }, 4000).catch(() => {});
         satState(sat).then(async (st) => {
@@ -704,6 +1015,8 @@ async function syncSatellites() {
 
 // ── 探测与修复 ───────────────────────────────────────────────────────────────
 async function probeAndRepair() {
+  if (nativeOn) return false;
+  if (restorePending && !(await ensureRestoreApplied('probe'))) return false;
   const pages = await listPages();
   if (!pages.length) { dropSock('no page'); return false; }
   if (!sock || sock.readyState !== 1 || sockUrl !== pages[0].webSocketDebuggerUrl) {
@@ -780,6 +1093,8 @@ async function checkHost() {
     child.unref();
   } catch (err) { log(`spawn host failed: ${err.message}`); }
 }
+// 启动先看宿主原生态：on=true 就直接静默，连一次页面都不碰。
+await watchNative();
 checkHost();
 setInterval(checkHost, 15000);
 
@@ -792,6 +1107,7 @@ setInterval(() => {
 // 连续失败退避到 60 秒。节奏一律按进程启动时间算，别拿单轮耗时算。
 const PROCESS_STARTED_AT = Date.now();
 async function loopProbe() {
+  if (nativeOn) { setTimeout(loopProbe, 3000); return; }
   const startedAt = Date.now();
   try { await probeAndRepair(); } catch (err) { log(`probe 异常：${err.message}`); }
   try { await syncSatellites(); } catch (err) { log(`satellite 异常：${err.message}`); }
@@ -806,6 +1122,7 @@ loopProbe();
 let backoff = 150;
 for (;;) {
   try {
+    if (nativeOn) { await nativeChipTick(); await sleep(700); backoff = 150; continue; }
     if (!sock || sock.readyState !== 1) {
       const ok = await openPage();
       if (!ok) { await sleep(backoff); backoff = Math.min(backoff * 2, 1000); continue; }
