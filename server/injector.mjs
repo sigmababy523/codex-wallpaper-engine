@@ -169,32 +169,175 @@ function unquiesceNative(why) {
   log(`${why}：恢复注入`);
 }
 
-// ── 原生模式下的返回胶囊 ─────────────────────────────────────────────────────
+// ── 原生模式下的返回入口 ─────────────────────────────────────────────────────
 // 原生模式下客户端注入被摘掉、页面一重载就没有回玻璃的入口了。这里用一条独立的
-// 轻量 CDP 连接只挂「壁纸」胶囊的新文档脚本（不注入客户端、不碰页面配置），点胶囊
-// 只 console.log 一个标记，注入器收到后摘脚本、关连接，走正常恢复流程。
+// 轻量 CDP 连接只挂入口按钮的新文档脚本（不注入客户端、不碰页面配置），按钮与
+// 玻璃模式的 .cwpe-entry 同一颗：右上 36×36 图标、同位、同悬停、同 tooltip，
+// 只是全部内联样式（样式表已随客户端退场）。点击只 console.log 一个标记，注入器
+// 收到后摘脚本、关连接，走正常恢复流程。
 const NATIVE_CHIP_SRC = `(() => {
   try {
+    const cur = document.querySelector('.cwpe-native-chip');
+    if (cur && cur.__cwpeNativeChipWired) return;
+    const ICON = '<svg class="Icon-X4VkKC" data-no-autosize="true" aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"><rect x="1.9" y="3.1" width="12.2" height="9.8" rx="1.7"/><circle cx="5.7" cy="6.5" r="1.1"/><path d="M2.6 11.7l3-3 2.5 2.5 2.3-2.3 3 3"/></svg>';
+    const zh = /^zh/i.test(navigator.language || 'zh');
+    let anchor = null;
+    const born = Date.now();
+    const imp = (el, map) => { for (const k in map) el.style.setProperty(k, map[k], 'important'); return el; };
+    const home = () => { const r = document.getElementById('root'); return r && r.isConnected ? r : (document.body || document.documentElement); };
+    const headerEl = () => document.querySelector('[data-app-shell-titlebar="true"]') || document.querySelector('header.shell-header-controls');
+    const headerAnchor = () => {
+      const header = headerEl();
+      if (!header) return null;
+      const boxes = [];
+      for (const el of header.querySelectorAll('[class*="capsule"]')) {
+        if (el.classList.contains('cwpe-native-chip') || el.querySelector('.cwpe-native-chip')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 20 || r.height < 18) continue;
+        if (r.top < 0 || r.top > 130) continue;
+        if (r.right < innerWidth - 260 || r.right > innerWidth + 1) continue;
+        if (!el.querySelector('button,[role="button"]') && !el.matches('button,[role="button"]')) continue;
+        boxes.push(r);
+      }
+      boxes.sort((a, b) => b.right - a.right);
+      let a = boxes[0];
+      for (const r of boxes.slice(1)) {
+        if (r.right >= a.left - 12 && r.left < a.left && Math.abs(r.top + r.bottom - a.top - a.bottom) < 10) a = r;
+      }
+      return a;
+    };
+    const headerClearLeft = (top, size, limit) => {
+      let left = limit;
+      const header = headerEl();
+      if (!header) return left;
+      const obs = [];
+      for (const el of header.querySelectorAll('button, [role="button"], a[href], input, [role="status"]')) {
+        if (el.closest('.cwpe-native-chip')) continue;
+        const q = el.getBoundingClientRect();
+        if (q.width < 16 || q.height < 16 || q.height > 60) continue;
+        if (q.top >= top + size || q.bottom <= top) continue;
+        obs.push(q);
+      }
+      for (const q of obs.sort((a, b) => b.right - a.right)) {
+        if (q.right <= left - 4 || q.left >= left + size) continue;
+        left = Math.max(8, Math.round(q.left - 6 - size));
+      }
+      return left;
+    };
+    const entryPos = () => {
+      const size = 36;
+      const head = headerAnchor();
+      if (head) {
+        const ht = Math.round((head.top + head.bottom) / 2 - size / 2);
+        const hl = Math.max(8, headerClearLeft(ht, size, Math.round(head.left - 8 - size)));
+        anchor = { right: innerWidth - hl, top: Math.max(4, Math.min(ht, innerHeight - size - 4)) };
+      }
+      if (anchor) return { left: Math.max(4, innerWidth - anchor.right), top: anchor.top };
+      if (Date.now() - born < 6000) return null;
+      const tb = document.querySelector('[data-app-shell-titlebar="true"]');
+      const top = Math.max(40, Math.round((tb ? tb.getBoundingClientRect().bottom : 82) - 41));
+      return { left: headerClearLeft(top, size, Math.max(4, innerWidth - size - 12)), top };
+    };
+    const place = (b) => {
+      const p = entryPos();
+      if (!p) { b.style.setProperty('visibility', 'hidden', 'important'); return; }
+      b.style.removeProperty('visibility');
+      if (b.dataset.px === String(p.left) && b.dataset.py === String(p.top)) {
+        const m = b.getBoundingClientRect();
+        const dx = Math.round(p.left - m.left), dy = Math.round(p.top - m.top);
+        if (!dx && !dy) return;
+        b.dataset.px = String(p.left + dx); b.dataset.py = String(p.top + dy);
+        b.style.setProperty('left', (p.left + dx) + 'px', 'important');
+        b.style.setProperty('top', (p.top + dy) + 'px', 'important');
+        return;
+      }
+      b.dataset.px = String(p.left); b.dataset.py = String(p.top);
+      b.style.setProperty('left', p.left + 'px', 'important');
+      b.style.setProperty('top', p.top + 'px', 'important');
+      const m = b.getBoundingClientRect();
+      const dx = Math.round(p.left - m.left), dy = Math.round(p.top - m.top);
+      if (dx || dy) {
+        b.dataset.px = String(p.left + dx); b.dataset.py = String(p.top + dy);
+        b.style.setProperty('left', (p.left + dx) + 'px', 'important');
+        b.style.setProperty('top', (p.top + dy) + 'px', 'important');
+      }
+    };
     const add = () => {
       try {
-        if (!document.body || document.querySelector('.cwpe-native-chip')) return;
-        const zh = /^zh/i.test(navigator.language || 'zh');
-        const b = document.createElement('div');
-        b.className = 'cwpe-native-chip';
-        b.textContent = zh ? '壁纸' : 'Wallpaper';
-        b.title = zh ? '当前是原生界面 · 点一下恢复壁纸引擎' : 'Native interface is active · Click to restore Wallpaper Engine';
-        b.style.cssText = ['position:fixed', 'left:10px', 'bottom:56px', 'z-index:2147483000', 'padding:3px 9px',
-          'border-radius:999px', 'background:rgba(20,20,24,.55)', 'color:#e6e6ea',
-          'font:11px/16px system-ui,"Segoe UI",sans-serif', 'border:1px solid rgba(255,255,255,.18)',
-          'cursor:pointer', 'opacity:.3', 'transition:opacity .15s', 'user-select:none',
-          'backdrop-filter:none', 'box-shadow:none'].join(';');
-        b.onmouseenter = () => { b.style.opacity = '.95'; };
-        b.onmouseleave = () => { b.style.opacity = '.32'; };
-        b.addEventListener('click', (e) => {
-          e.stopPropagation();
-          try { console.log('cwpe-native-chip-restore'); } catch {}
-        });
-        document.body.appendChild(b);
+        if (!document.body) return;
+        let b = document.querySelector('.cwpe-native-chip');
+        if (!b) {
+          b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'cwpe-native-chip';
+          b.setAttribute('aria-label', zh ? '壁纸' : 'Wallpaper');
+          b.innerHTML = ICON;
+          imp(b, {
+            position: 'fixed', 'z-index': '2147483000', width: '36px', height: '36px', margin: '0', padding: '0',
+            border: '0', 'border-radius': '8px', display: 'grid', 'place-items': 'center', background: 'transparent',
+            color: 'inherit', cursor: 'pointer', outline: 'none', isolation: 'isolate', transition: 'background 100ms ease',
+            '-webkit-app-region': 'no-drag',
+          });
+          const svg = b.querySelector('svg');
+          if (svg) imp(svg, { width: '16px', height: '16px', display: 'block', position: 'relative', 'z-index': '1' });
+          let tip = null, tipTimer = 0;
+          const hideTip = () => { clearTimeout(tipTimer); if (tip) { tip.remove(); tip = null; } };
+          const showTip = () => {
+            clearTimeout(tipTimer);
+            tipTimer = setTimeout(() => {
+              if (!b.isConnected) return;
+              const r = b.getBoundingClientRect();
+              if (!r.width) return;
+              if (!tip) {
+                tip = document.createElement('div');
+                tip.className = 'cwpe-native-chip-tip';
+                tip.setAttribute('role', 'tooltip');
+                tip.textContent = zh ? '壁纸' : 'Wallpaper';
+                imp(tip, {
+                  position: 'fixed', 'z-index': '2147483000', 'pointer-events': 'none', background: 'rgb(31,31,31)',
+                  color: '#fff', 'border-radius': '16px', padding: '6px 12px', 'font-size': '14px', 'line-height': '18px',
+                  'font-weight': '430', 'white-space': 'nowrap', 'box-shadow': '0 8px 18px rgba(15,23,42,.2)',
+                  opacity: '0', transform: 'translateY(-2px)', transition: 'opacity 120ms ease, transform 120ms ease',
+                });
+                document.body.appendChild(tip);
+              }
+              const tw = tip.offsetWidth, th = tip.offsetHeight;
+              let left = Math.round(r.left + r.width / 2 - tw / 2);
+              let top = Math.round(r.bottom + 2);
+              left = Math.max(8, Math.min(left, innerWidth - tw - 8));
+              if (top + th > innerHeight - 8) top = Math.round(r.top - th - 2);
+              tip.style.setProperty('left', left + 'px', 'important');
+              tip.style.setProperty('top', top + 'px', 'important');
+              tip.style.setProperty('opacity', '1', 'important');
+              tip.style.setProperty('transform', 'none', 'important');
+            }, 280);
+          };
+          b.onpointerenter = () => { b.style.setProperty('background', 'rgba(31,31,31,.08)', 'important'); showTip(); };
+          b.onpointerleave = () => { b.style.setProperty('background', 'transparent', 'important'); hideTip(); };
+          b.onpointerdown = hideTip;
+          b.onfocus = showTip;
+          b.onblur = hideTip;
+          b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); hideTip(); try { console.log('cwpe-native-chip-restore'); } catch {} };
+          home().appendChild(b);
+        }
+        if (b.__cwpeNativeChipWired) return;
+        b.__cwpeNativeChipWired = true;
+        place(b);
+        const tick = () => {
+          if (!b.isConnected) {
+            // 客户端已回来（玻璃模式）→ 入口交给它，自己退场；否则多半是首屏
+            // 清理扫掉了还没进 #root 的按钮，挂回根节点继续待命。
+            if (document.documentElement.getAttribute('data-cwpe-client')) { clearInterval(pid); window.removeEventListener('resize', tick); hideTip(); return; }
+            const h0 = home();
+            if (h0) { h0.appendChild(b); place(b); }
+            return;
+          }
+          const h = home();
+          if (h && b.parentElement !== h) h.appendChild(b);
+          if (!document.hidden) place(b);
+        };
+        window.addEventListener('resize', tick);
+        const pid = setInterval(tick, 1000);
       } catch {}
     };
     if (document.body) add();
@@ -953,10 +1096,10 @@ async function satinate(sat) {
   await satSend(sat, 'Page.reload', { ignoreCache: false }, 8000).catch((err) => log(`satellite 重载失败：${err.message}`));
 }
 
-async function syncSatellites() {
+async function syncSatellites(pagesArg) {
   if (nativeOn) return;
   if (restorePending) return;
-  const pages = await listPages();
+  const pages = pagesArg || await listPages();
   const wanted = pages.filter((p) => {
     if (!p || !p.webSocketDebuggerUrl) return false;
     if (sockUrl && p.webSocketDebuggerUrl === sockUrl) return false;
@@ -1014,10 +1157,10 @@ async function syncSatellites() {
 }
 
 // ── 探测与修复 ───────────────────────────────────────────────────────────────
-async function probeAndRepair() {
+async function probeAndRepair(pagesArg) {
   if (nativeOn) return false;
   if (restorePending && !(await ensureRestoreApplied('probe'))) return false;
-  const pages = await listPages();
+  const pages = pagesArg || await listPages();
   if (!pages.length) { dropSock('no page'); return false; }
   if (!sock || sock.readyState !== 1 || sockUrl !== pages[0].webSocketDebuggerUrl) {
     const ok = await openPage();
@@ -1109,8 +1252,9 @@ const PROCESS_STARTED_AT = Date.now();
 async function loopProbe() {
   if (nativeOn) { setTimeout(loopProbe, 3000); return; }
   const startedAt = Date.now();
-  try { await probeAndRepair(); } catch (err) { log(`probe 异常：${err.message}`); }
-  try { await syncSatellites(); } catch (err) { log(`satellite 异常：${err.message}`); }
+  const pages = await listPages();   // 一轮只问一次 /json/list，探测与伴生窗共用
+  try { await probeAndRepair(pages); } catch (err) { log(`probe 异常：${err.message}`); }
+  try { await syncSatellites(pages); } catch (err) { log(`satellite 异常：${err.message}`); }
   const fast = Date.now() - PROCESS_STARTED_AT < 60000 ? 2000 : 15000;
   const delay = injectFailStreak >= 4 ? 60000 : fast;
   if (Date.now() - startedAt > 30000) log(`probe 单轮耗时 ${Date.now() - startedAt}ms`);

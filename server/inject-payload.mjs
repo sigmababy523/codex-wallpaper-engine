@@ -34,7 +34,7 @@ export function readClient(file) {
 // 兼容没有释放钩子的旧版本。
 const RESET_SELECTORS = [
   '#cwpe-layer', '#cwpe-style', '#cwpe-chat',
-  '.cwpe-fab', '.cwpe-panel', '.cwpe-native-chip', '.cwpe-csp-chip',
+  '.cwpe-fab', '.cwpe-panel', '.cwpe-native-chip', '.cwpe-native-chip-tip', '.cwpe-csp-chip',
 ];
 const resetClient = `
     window.__CWPE_DISPOSE__?.();

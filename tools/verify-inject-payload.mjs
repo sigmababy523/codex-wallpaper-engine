@@ -81,8 +81,8 @@ ok('执行后写入 assetKey', s1.win.__CWPE_ASSET_KEY__ === 'k1', String(s1.win
 ok('执行后 booted=false（由客户端自己翻 true）', s1.win.__CWPE_BOOTED__ === false);
 ok('源码被执行到', s1.win.__RUNS__ === 1, String(s1.win.__RUNS__));
 ok('执行前清掉 __CWPE_ACTIVE__', s1.win.__ACTIVE_LEAK__ === undefined);
-ok('重置选择器全覆盖', s1.queried.length === 7 && new Set(s1.queried).size === 7, JSON.stringify(s1.queried));
-ok('旧节点被摘掉', s1.removed.length === 7, JSON.stringify(s1.removed));
+ok('重置选择器全覆盖', s1.queried.length === 8 && new Set(s1.queried).size === 8, JSON.stringify(s1.queried));
+ok('旧节点被摘掉', s1.removed.length === 8, JSON.stringify(s1.removed));
 
 // 同一页面再注入一次（换代/重注入）：不能因为上一代留下的 __CWPE_ACTIVE__ 而跳过
 run(s1.ctx, code);

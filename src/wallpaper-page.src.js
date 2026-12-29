@@ -103,6 +103,45 @@
     const root = document.documentElement;
     if (root.dataset.theme !== mode) root.dataset.theme = mode;
   }
+  // 通过 App 的 app-host RPC 写官方外观设置：主进程 nativeTheme 跟着变，
+  // 右上角原生窗口按钮（最小化 / 最大化 / 关闭）的符号色才跟页面亮暗一致。
+  // 只在读到的原生亮暗和要设置的不一致时才写，避免无谓地改官方设置。
+  function syncNativeAppearance(mode) {
+    if (!OFFICIAL_THEMES.has(mode)) return;
+    try {
+      if (matchMedia('(prefers-color-scheme: dark)').matches === (mode === 'dark')) return;
+    } catch { return; }
+    try {
+      const ch = new MessageChannel();
+      const port = ch.port1;
+      let settled = false;
+      let peerPush = 0;
+      let timer = 0;
+      const done = (ok) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try { port.close(); } catch { /* ignore */ }
+        // 官方外观已经等于面板选择：基准跟着更新，之后官方真的改了才会作废覆盖。
+        if (ok && cfg().cwpeOfficialThemeBase !== mode) saveCfg({ cwpeOfficialThemeBase: mode });
+      };
+      port.onmessage = (ev) => {
+        const m = ev.data;
+        if (!Array.isArray(m)) return;
+        if (m[0] === 'push') {
+          peerPush += 1;
+          try { port.postMessage(['resolve', peerPush, null]); } catch { /* ignore */ }
+        } else if (m[0] === 'resolve' || m[0] === 'reject' || m[0] === 'abort') {
+          done(m[0] === 'resolve');
+        }
+      };
+      port.start();
+      window.postMessage({ type: 'connect-app-host', port: ch.port2 }, location.origin, [ch.port2]);
+      port.postMessage(['push', ['pipeline', 0, ['services', 'settings', 'write'], ['appearanceTheme', mode]]]);
+      port.postMessage(['pull', 1]);
+      timer = setTimeout(() => done(false), 1500);
+    } catch { /* ignore */ }
+  }
   function applyOfficialTheme(mode) {
     if (!OFFICIAL_THEMES.has(mode)) return;
     // 记下 App 官方自己的亮暗：官方之后换了，面板覆盖就作废（见 startOfficialThemeWatch）。
@@ -111,6 +150,7 @@
     saveCfg({ cwpeOfficialTheme: mode, cwpeOfficialThemeBase: base });
     setOfficialThemeDom(mode);
     syncOfficialThemeUI();
+    syncNativeAppearance(mode);
     try { ensureStyle(); } catch { /* ignore */ }
   }
   function startOfficialThemeWatch() {
@@ -122,7 +162,7 @@
       saveCfg({ cwpeOfficialTheme: '', cwpeOfficialThemeBase: '' });
       mode = '';
     }
-    if (OFFICIAL_THEMES.has(mode)) setOfficialThemeDom(mode);
+    if (OFFICIAL_THEMES.has(mode)) { setOfficialThemeDom(mode); syncNativeAppearance(mode); }
     syncOfficialThemeUI();
     if (themeWatchArmed || !document.documentElement) return;
     themeWatchArmed = true;
@@ -136,6 +176,7 @@
         syncOfficialThemeUI();
       } else if (OFFICIAL_THEMES.has(base) && cur === base) {
         setOfficialThemeDom(want);
+        syncNativeAppearance(want);
       } else {
         saveCfg({ cwpeOfficialTheme: '', cwpeOfficialThemeBase: '' });
         syncOfficialThemeUI();
@@ -2175,9 +2216,65 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     }
     delete el.dataset.cwpeGlassBorder;
   }
+  // Shadow DOM 里的预览组件（DIFFS-CONTAINER 等）：底色写在组件自己的 @layer 样式里，light DOM 规则够不着。
+  // 覆盖样式必须自己进 @layer 并且排在组件层前面：!important 在层叠里是「先声明的层赢」，
+  // 不进层的 !important 反而输给组件带层的 !important（实测 pre 的 --diffs-bg 就是这么顶不动的）。
+  // 预览字体跟 App 的亮暗走（--codex-base-ink：亮主题 #1f1f1f / 暗主题 #ffffff），
+  // 不用 --cwpe-ink：那个按玻璃有效亮度算，亮主题配深色玻璃时仍是浅字，跟 App 正文对不上。
+  const SHADOW_GLASS_CSS = [
+    '@layer cwpe-shadow {',
+    '  :host { background-color: transparent !important; color: var(--codex-base-ink, #1f1f1f) !important;',
+    '    --diffs-fg: var(--codex-base-ink, #1f1f1f) !important;',
+    '    --diffs-fg-number: var(--color-token-text-tertiary, color-mix(in srgb, var(--codex-base-ink, #1f1f1f) 62%, transparent)) !important; }',
+    '  pre[data-file], pre[data-diff] {',
+    '    color: var(--codex-base-ink, #1f1f1f) !important;',
+    '    --diffs-fg: var(--codex-base-ink, #1f1f1f) !important;',
+    '    --diffs-fg-number: var(--color-token-text-tertiary, color-mix(in srgb, var(--codex-base-ink, #1f1f1f) 62%, transparent)) !important;',
+    '    --diffs-bg: transparent !important; --codex-diffs-surface: transparent !important;',
+    '    --codex-diffs-context-surface: transparent !important;',
+    '    --codex-diffs-hover-surface: color-mix(in srgb, var(--codex-base-ink, #1f1f1f) 8%, transparent) !important;',
+    '    background-color: transparent !important;',
+    '  }',
+    '}',
+  ].join('\n');
+  const SHADOW_HOST_TAGS = ['diffs-container'];
+  let shadowGlassCache = [];   // [{ host, root, style }]
+  function restoreShadowGlass() {
+    for (const it of shadowGlassCache) { try { it.style.remove(); } catch { /* ignore */ } }
+    shadowGlassCache = [];
+  }
+  function glassifyShadowRoots() {
+    const live = new Set();
+    for (const tag of SHADOW_HOST_TAGS) {
+      for (const host of document.getElementsByTagName(tag)) {
+        const sr = host.shadowRoot;
+        if (!sr) continue;
+        live.add(host);
+        let it = shadowGlassCache.find((x) => x.host === host && x.root === sr);
+        if (!it) {
+          for (const old of sr.querySelectorAll('style[data-cwpe-shadow-glass]')) old.remove();
+          const style = document.createElement('style');
+          style.setAttribute('data-cwpe-shadow-glass', '1');
+          style.textContent = SHADOW_GLASS_CSS;
+          sr.insertBefore(style, sr.firstChild);   // 放最前面，层序才排在组件自己的层之前
+          it = { host, root: sr, style };
+          shadowGlassCache.push(it);
+        } else if (sr.firstChild !== it.style) {
+          sr.insertBefore(it.style, sr.firstChild);
+        }
+      }
+    }
+    for (let i = shadowGlassCache.length - 1; i >= 0; i--) {
+      const it = shadowGlassCache[i];
+      if (live.has(it.host) && it.host.isConnected) continue;
+      try { it.style.remove(); } catch { /* ignore */ }
+      shadowGlassCache.splice(i, 1);
+    }
+  }
   function restoreAllPanelGlass() {
     for (const el of Array.from(document.querySelectorAll('[data-cwpe-glass-panel]'))) restorePanelGlass(el);
     for (const el of Array.from(document.querySelectorAll('[data-cwpe-glass-border]'))) restorePanelBorder(el);
+    restoreShadowGlass();
   }
   let panelSig = '';
   let panelCache = [];   // 已上玻璃的浮层面板；只改填充参数时原地更新，不再整树扫描
@@ -2202,6 +2299,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     // 结构没变、只是透明度/模糊/颜色变了：直接改上次那批元素，省掉一遍全 DOM 扫描。
     if (!force && !dirty && prevSig && panelCache.length && panelCache.every((it) => it.el.isConnected)) {
       for (const it of panelCache) applyPanelGlass(it.el, it.right ? fillRight : fillPanel);
+      glassifyShadowRoots();
       return;
     }
     const seen = new Set(); const nextCache = [];
@@ -2247,6 +2345,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
       }
     }
     panelCache = nextCache;
+    glassifyShadowRoots();
   }
   /** 把面板内部「宽条状」的实色底 / 渐变清掉：那些就是玻璃面板上的一道道黑带。 */
   function clearInnerFills(rootEl) {
@@ -2431,7 +2530,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
           if (glass && (node.closest(CONTENT) || node.querySelector(CONTENT))) changedContent.add(node);
           if (chromeMoving) continue;
           if (!switchFrame && has(node, '[class*="ComposerLayoutBody"]')) markSwitch();
-          hit ||= glass && !queued && has(node, PANEL_SELECTOR);
+          hit ||= glass && !queued && (has(node, PANEL_SELECTOR) || has(node, SHADOW_HOST_TAGS.join(',')));
         }
       }
       if (glass && flagsNeed) markGlassFlags();
@@ -5191,21 +5290,68 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     window.__CWPE_CSP_BLOCKED__ = false;
     if (cspChip) { cspChip.remove(); cspChip = null; }
   }
-  /** 原生模式下唯一的入口：左下角一枚半透明小胶囊，inline 样式，不依赖被删掉的样式表。 */
+  /** 原生模式下唯一的入口：与玻璃模式同一颗 36×36 顶栏图标按钮（样式表已随深退场删除，这里用 inline 样式复刻）。 */
   function buildNativeChip() {
-    document.querySelectorAll('.cwpe-native-chip').forEach((n) => n.remove());
+    document.querySelectorAll('.cwpe-native-chip, .cwpe-native-chip-tip').forEach((n) => n.remove());
     if (!document.body) return;
-    const b = mk('div', 'cwpe-native-chip', T('壁纸', "Wallpaper"));
-    b.title = T('当前是原生界面 · 点一下恢复壁纸引擎', "Native interface is active · Click to restore Wallpaper Engine");
-    b.style.cssText = ['position:fixed', 'left:10px', 'bottom:56px', 'z-index:2147483000', 'padding:3px 9px',
-      'border-radius:999px', 'background:rgba(20,20,24,.55)', 'color:#e6e6ea',
-      'font:11px/16px system-ui,"Segoe UI",sans-serif', 'border:1px solid rgba(255,255,255,.18)',
-      'cursor:pointer', 'opacity:.3', 'transition:opacity .15s', 'user-select:none',
-      'backdrop-filter:none', 'box-shadow:none'].join(';');
-    b.onmouseenter = () => { b.style.opacity = '.95'; };
-    b.onmouseleave = () => { b.style.opacity = '.32'; };
-    b.addEventListener('click', (e) => { e.stopPropagation(); nativeChipRestore(); });
-    document.body.appendChild(b);
+    const b = mk('button', 'cwpe-native-chip');
+    b.type = 'button';
+    b.setAttribute('aria-label', T('壁纸', "Wallpaper"));
+    b.innerHTML = ICON.entry;
+    imp(b, {
+      position: 'fixed', 'z-index': '2147483000', width: '36px', height: '36px', margin: '0', padding: '0',
+      border: '0', 'border-radius': '8px', display: 'grid', 'place-items': 'center', background: 'transparent',
+      color: 'inherit', cursor: 'pointer', outline: 'none', isolation: 'isolate', transition: 'background 100ms ease',
+      '-webkit-app-region': 'no-drag',
+    });
+    const svg = b.querySelector('svg');
+    if (svg) imp(svg, { width: '16px', height: '16px', display: 'block', position: 'relative', 'z-index': '1' });
+    let tip = null, tipTimer = 0;
+    const hideTip = () => { clearTimeout(tipTimer); if (tip) { tip.remove(); tip = null; } };
+    const showTip = () => {
+      clearTimeout(tipTimer);
+      tipTimer = setTimeout(() => {
+        if (!b.isConnected) return;
+        const r = b.getBoundingClientRect();
+        if (!r.width) return;
+        if (!tip) {
+          tip = document.createElement('div');
+          tip.className = 'cwpe-native-chip-tip';
+          tip.setAttribute('role', 'tooltip');
+          tip.textContent = T('壁纸', "Wallpaper");
+          imp(tip, {
+            position: 'fixed', 'z-index': '2147483000', 'pointer-events': 'none', background: 'rgb(31,31,31)',
+            color: '#fff', 'border-radius': '16px', padding: '6px 12px', 'font-size': '14px', 'line-height': '18px',
+            'font-weight': '430', 'white-space': 'nowrap', 'box-shadow': '0 8px 18px rgba(15,23,42,.2)',
+            opacity: '0', transform: 'translateY(-2px)', transition: 'opacity 120ms ease, transform 120ms ease',
+          });
+          document.body.appendChild(tip);
+        }
+        const tw = tip.offsetWidth, th = tip.offsetHeight;
+        let left = Math.round(r.left + r.width / 2 - tw / 2);
+        let top = Math.round(r.bottom + 2);
+        left = Math.max(8, Math.min(left, innerWidth - tw - 8));
+        if (top + th > innerHeight - 8) top = Math.round(r.top - th - 2);
+        tip.style.setProperty('left', left + 'px', 'important');
+        tip.style.setProperty('top', top + 'px', 'important');
+        tip.style.setProperty('opacity', '1', 'important');
+        tip.style.setProperty('transform', 'none', 'important');
+      }, 280);
+    };
+    b.onpointerenter = () => { b.style.setProperty('background', 'rgba(31,31,31,.08)', 'important'); showTip(); };
+    b.onpointerleave = () => { b.style.setProperty('background', 'transparent', 'important'); hideTip(); };
+    b.onpointerdown = hideTip;
+    b.onfocus = showTip;
+    b.onblur = hideTip;
+    b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); hideTip(); nativeChipRestore(); };
+    entryHome().appendChild(b);
+    placeEntry(b);
+    const tick = () => {
+      if (!b.isConnected) { clearInterval(pid); window.removeEventListener('resize', tick); hideTip(); return; }
+      if (!document.hidden) placeEntry(b);
+    };
+    window.addEventListener('resize', tick);
+    const pid = setInterval(tick, 1000);
   }
   /** 原生胶囊点击：写回玻璃配置 → 通知宿主解除原生态。
    *  深退场时 DISPOSE 已把定时器/观察器停掉，原地 exitNative 出来的界面是死的；
@@ -5260,7 +5406,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     if (document.body) scrub(document.body);
     for (const el of Array.from(document.querySelectorAll('[class*="cwpe-"], [style*="--cwpe"], [data-cwpe-glass-panel], [data-cwpe-glass-border], [data-cwpe-glass-sub], [data-cwpe-glass-kids]'))) scrub(el);
     // 自己的 UI 节点
-    for (const sel of ['#' + LAYER_ID, '#' + STYLE_ID, '#' + CHAT_STYLE_ID, '.cwpe-panel', '.cwpe-fab', '.cwpe-entry', '.cwpe-csp-chip', '.cwpe-native-chip', '#cwpe-fpop', '#cwpe-update-dl', '#cwpe-tip', '#cwpe-probe']) {
+    for (const sel of ['#' + LAYER_ID, '#' + STYLE_ID, '#' + CHAT_STYLE_ID, '.cwpe-panel', '.cwpe-fab', '.cwpe-entry', '.cwpe-csp-chip', '.cwpe-native-chip', '.cwpe-native-chip-tip', '#cwpe-fpop', '#cwpe-update-dl', '#cwpe-tip', '#cwpe-probe']) {
       for (const n of Array.from(document.querySelectorAll(sel))) n.remove();
     }
     for (const n of Array.from(document.querySelectorAll('[id^="cwpe-"]'))) n.remove();
@@ -5291,7 +5437,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     nativeReleaseGlobals();
     // 兜底：bridge 断掉后 Chromium 有时把 __cwpeHost 留在 window 上
     try { delete window.__cwpeHost; } catch { /* ignore */ }
-    // 深退场清干净后，重新放回唯一的返回入口（左下角「壁纸」胶囊）
+    // 深退场清干净后，重新放回唯一的返回入口（与玻璃模式同位的右上 36×36 壁纸入口）
     try { buildNativeChip(); } catch { /* ignore */ }
     return wasNative ? 'already-native' : 'native';
   }
@@ -6616,7 +6762,7 @@ ${SPEC}[data-slot="popover-content"] [cmdk-list] [class*="scrollSection-"]{max-h
     if (KEY) document.documentElement.setAttribute('data-cwpe-client', KEY);
     const leftover = document.getElementById('cwpe-probe');   // 旧版调试注入的探针残留
     if (leftover) leftover.remove();
-    document.querySelectorAll('.cwpe-native-chip').forEach((n) => n.remove());   // 从原生切回后旧胶囊的残影
+    document.querySelectorAll('.cwpe-native-chip, .cwpe-native-chip-tip').forEach((n) => n.remove());   // 从原生切回后旧入口的残影
     dropObsoleteKeys();
     const c0 = cfg();
     state.filterType = c0.cwpeFilterType || '';

@@ -2,6 +2,13 @@
 
 Newest first. Installers and older versions: [Releases](https://github.com/sigmababy523/codex-wallpaper-engine/releases). Older versions are documented in [RELEASE_NOTES.md](RELEASE_NOTES.md) (Chinese).
 
+## 2.4.3 · Unified entry, theme-aware contrast, more cleanup
+
+- The native-mode wallpaper entry now matches glass mode: the same 36×36 icon button at the top right (same hover tooltip and click-to-restore), instead of a small "Wallpaper" pill in the bottom-left corner; it stays the same after a reload.
+- File preview text now follows the app's light/dark setting (light text on dark, dark text on light), and the glass effect for panels and file previews reaches into Shadow DOM, so previews no longer sit on an opaque slab.
+- The minimize / maximize / close buttons at the top right now follow light/dark switches as well.
+- Lighter background work: the supervisor merges up to three tasklist calls per check into one; the injector fetches the page list once per probe cycle; version info is cached by file signature so update-status polling no longer re-reads and re-parses the file each time.
+
 ## 2.4.2 · True zero-injection native mode + performance cleanup
 
 - Native mode reworked: switching to native now removes the injected styles, nodes and globals from the page and stops its timers and observers; the injector also removes the new-document scripts and bridge and closes all CDP connections, so the page runs as if the plugin were never installed.

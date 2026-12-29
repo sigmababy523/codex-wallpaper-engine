@@ -12,7 +12,7 @@ import { request as httpRequest } from 'node:http';
 import { execFileSync, execSync, spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { codexMain, hasImage, portOpen, ps } from './lib/win.mjs';
+import { codexMain, imagesRunning, portOpen, ps } from './lib/win.mjs';
 import { ui } from './i18n.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -272,7 +272,7 @@ async function tick() {
 
   // Codex++ 管理器的真实镜像名是 codex-plus-plus.exe（Tauri 打包），
   // 老写法 'Codex++.exe' 永远匹配不到，等于没在判断 Codex++ 在不在。
-  const up = hasImage('codex-plus-plus.exe') || hasImage('Codex++.exe') || hasImage('ChatGPT.exe');
+  const up = imagesRunning(['codex-plus-plus.exe', 'Codex++.exe', 'ChatGPT.exe']).size > 0;
   if (up !== lastCodexUp) {
     lastCodexUp = up;
     log(`codex up=${up}`);

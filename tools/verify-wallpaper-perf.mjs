@@ -120,10 +120,11 @@ try {
   assert.equal(listeners, 1);
   assert.ok(await page.evaluate(() => Math.abs(__CWPE_PAR__.tx - __CWPE_PAR__.x) < 0.05));
   // 一键原生 = 深退场：控件、样式、类名、--cwpe-* 变量、挂在 window 上的全局全清掉，
-  // 只留注入器的 __cwpeHost（宿主自己会解绑）和左下角「壁纸」返回胶囊。
+  // 只留注入器的 __cwpeHost（宿主自己会解绑）和与玻璃模式同一颗的壁纸入口（右上 36×36 图标按钮）。
   const residue = await page.evaluate(async () => {
     window.__CWPE_RESTORE_NATIVE__();
     await new Promise(resolve => setTimeout(resolve, 50));
+    const chip = document.querySelector('.cwpe-native-chip');
     return {
       client: !!window.__CWPE_BOOTED__,
       layer: !!document.querySelector('#cwpe-layer'),
@@ -136,12 +137,16 @@ try {
       htmlClass: document.documentElement.className,
       nativeFlag: localStorage.getItem('cwpe-native'),
       mode: JSON.parse(localStorage.getItem('cwpe-config-v1') || '{}').cwpeMode,
-      chip: document.querySelector('.cwpe-native-chip')?.textContent || '',
+      chipTag: chip ? chip.tagName : '',
+      chipLabel: chip ? chip.getAttribute('aria-label') : '',
+      chipIcon: !!(chip && chip.querySelector('svg')),
+      chipText: chip ? chip.textContent : '',
     };
   });
   assert.deepEqual(residue, {
     client: false, layer: false, panel: false, entry: false, style: false, globals: [],
-    nodes: 1, vars: 0, htmlClass: '', nativeFlag: '1', mode: 'native', chip: '壁纸',
+    nodes: 1, vars: 0, htmlClass: '', nativeFlag: '1', mode: 'native',
+    chipTag: 'BUTTON', chipLabel: '壁纸', chipIcon: true, chipText: '',
   });
   console.log(mode, { ...initial, listeners });
   assert.deepEqual(errors, []);

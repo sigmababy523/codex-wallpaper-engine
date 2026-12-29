@@ -45,9 +45,16 @@ export function updateHelperEnv(env = process.env) {
   return next;
 }
 
+// updateStatus 每 10s 被每个窗口轮询一次：版本文件没变就别反复读盘 + JSON.parse。
+let versionDocCache = { sig: '', doc: null };
 function localVersionDoc() {
-  const file = existsSync(versionFile) ? versionFile : new URL('../package.json', import.meta.url);
-  return JSON.parse(readFileSync(file, 'utf8'));
+  const installed = existsSync(versionFile);
+  const file = installed ? versionFile : new URL('../package.json', import.meta.url);
+  const sig = `${installed ? 'v' : 'p'}:${fileSignature(file)}`;
+  if (versionDocCache.sig === sig) return versionDocCache.doc;
+  const doc = JSON.parse(readFileSync(file, 'utf8'));
+  versionDocCache = { sig, doc };
+  return doc;
 }
 
 export function localVersion() {

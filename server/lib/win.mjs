@@ -252,6 +252,30 @@ export function hasImage(image) {
   } catch { return false; }
 }
 
+/**
+ * 一次 tasklist 查多个镜像名：supervisor 每 5s 问一次「Codex 在不在」，
+ * 逐个 hasImage 会最坏拉起 3 个 tasklist 进程（36 次/分），这里合成一次。
+ * 返回命中的镜像名（小写）集合；tasklist 失败按空集。
+ */
+export function imagesRunning(images) {
+  const want = new Set((images || []).map((n) => String(n).toLowerCase()));
+  const hit = new Set();
+  if (!want.size) return hit;
+  try {
+    const out = execFileSync('tasklist', ['/NH', '/FO', 'CSV'], {
+      encoding: 'utf8', windowsHide: true, timeout: 6000,
+    });
+    for (const line of out.split(/\r?\n/)) {
+      const m = /^"([^"]+)"/.exec(line);
+      if (!m) continue;
+      const name = m[1].toLowerCase();
+      if (want.has(name)) hit.add(name);
+      if (hit.size === want.size) break;
+    }
+  } catch { /* ignore */ }
+  return hit;
+}
+
 /** 本机 node 候选：随包 runtime → Program Files → PATH。找不到返回空串。 */
 export function findNode(root) {
   const hits = [
